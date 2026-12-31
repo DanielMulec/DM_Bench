@@ -8,8 +8,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 import { heldOf } from "./held.ts";
-import { startedBy } from "./processes.ts";
-import type { ProcessIdentity } from "./processes.ts";
+import { trackDescendants } from "./processes.ts";
 
 class HostProgramFailed extends Data.TaggedError("HostProgramFailed")<{
   readonly message: string;
@@ -118,16 +117,15 @@ const addressOf = (child: ChildProcess, dataFolder: string) =>
 
 /**
  * The Host program in a process of its own, killed alone as the scope closes, by the id it had from its
- * start. What it had started, as `startedByIt` saw it at any call or a last look before the kill, is
- * then to end by itself; `outlivedIt` tells what did not and was killed.
+ * start. `outlivedIt` then gives what it had started that was left a while after, whether that was
+ * killed, ended just before, or could not be verified.
  */
 export const hostProgram = Effect.fnUntraced(function* (
   dataFolder: string,
   access: Redacted.Redacted<string>,
 ) {
   const program = join(import.meta.dirname, "../../../programs/host/src/main.ts");
-  const outlived: Array<ProcessIdentity> = [];
-  const { child, started } = yield* Effect.acquireRelease(
+  const { child, descendants } = yield* Effect.acquireRelease(
     Effect.sync(() => {
       const child = spawn(
         process.execPath,
@@ -137,19 +135,9 @@ export const hostProgram = Effect.fnUntraced(function* (
           stdio: ["pipe", "pipe", "inherit"],
         },
       );
-      return { child, started: startedBy(child) };
+      return { child, descendants: trackDescendants(child) };
     }),
-    Effect.fnUntraced(function* ({ child, started }) {
-      const lastLook = yield* Effect.exit(Effect.sync(started.look));
-      yield* killed(child).pipe(
-        Effect.ensuring(
-          Effect.map(started.endThoseLeft(), (left) => {
-            outlived.push(...left);
-          }),
-        ),
-      );
-      yield* lastLook;
-    }),
+    ({ child, descendants }) => descendants.endAfter(killed(child)),
   );
   const url = yield* addressOf(child, dataFolder).pipe(
     Effect.timeoutOption("1 minute"),
@@ -164,7 +152,7 @@ export const hostProgram = Effect.fnUntraced(function* (
   return {
     url,
     pid: child.pid,
-    startedByIt: started.look,
-    outlivedIt: (): ReadonlyArray<ProcessIdentity> => outlived,
+    captureBelowIt: descendants.capture,
+    outlivedIt: descendants.outlived,
   };
 });

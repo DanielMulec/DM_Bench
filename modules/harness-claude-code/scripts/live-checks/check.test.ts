@@ -3,7 +3,7 @@ import type { TurnEndReason } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime } from "effect";
 
-import { ranOnTheCheapestModel } from "./check.ts";
+import { ranOnTheCheapestModel, turnProcessChecks } from "./check.ts";
 
 const turn = (reason: TurnEndReason, models: ReadonlyArray<string> | null) => ({
   end: new TurnEnd({ at: DateTime.makeUnsafe(0), reason, message: null }),
@@ -36,5 +36,31 @@ describe("the check that a live journey ran on the cheapest Model", () => {
     assert.isTrue(ranOnTheCheapestModel([turn("interrupted", null), completed]));
     assert.isFalse(ranOnTheCheapestModel([turn("interrupted", ["claude-opus-5-6"]), completed]));
     assert.isFalse(ranOnTheCheapestModel([turn("completed", [haiku, "claude-opus-5-6"])]));
+  });
+});
+
+describe("the check of which process answered the second of two Turns", () => {
+  const first = {
+    pid: 501,
+    startedAt: "Thu Dec 31 05:00:00 2026",
+    command: "/opt/claude --permission-mode=default",
+  };
+  const answeredBy = (second: typeof first, expected: "another" | "same") =>
+    turnProcessChecks(
+      [first],
+      { runningDuringTurn: [second], leftAfterStop: [] },
+      expected,
+    )[0]?.[1];
+
+  it("takes a later process that was given the first one's id for another", () => {
+    const later = { ...first, startedAt: "Thu Dec 31 05:09:00 2026" };
+
+    assert.isTrue(answeredBy(later, "another"));
+    assert.isFalse(answeredBy(later, "same"));
+  });
+
+  it("takes the first one for the same", () => {
+    assert.isTrue(answeredBy(first, "same"));
+    assert.isFalse(answeredBy(first, "another"));
   });
 });

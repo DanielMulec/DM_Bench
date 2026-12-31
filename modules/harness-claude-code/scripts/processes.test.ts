@@ -1,10 +1,14 @@
 import { assert, describe, it, vi } from "@effect/vitest";
-import { Duration, Effect } from "effect";
-import { execFileSync, spawn } from "node:child_process";
+import { Duration, Effect, Exit, Schema } from "effect";
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-import { endThoseLeft, startedBy, stillRunning } from "./processes.ts";
+import { endThoseLeft, PrintedProcessId, stillRunning, trackDescendants } from "./processes.ts";
 import type { ProcessIdentity } from "./processes.ts";
 
 const fixtureLimitMillis = 10_000;
@@ -21,10 +25,10 @@ const nodeRuns = (start: string): Command => [
    process.stdin.on("end", () => process.exit()).resume();`,
 ];
 
-/** Starts the command in a group of its own and prints its process's id; ends as its own input does. */
+/** Starts the command and prints its process's id; ends as its own input does. */
 const parentOf = ([file, ...args]: Command): Command =>
   nodeRuns(`
-    const options = { detached: true, stdio: ["pipe", "ignore", "ignore"] };
+    const options = { stdio: ["pipe", "ignore", "ignore"] };
     const child = spawn(${JSON.stringify(file)}, ${JSON.stringify(args)}, options);
     child.once("spawn", () => console.log(child.pid));
   `);
@@ -39,50 +43,112 @@ const grandparentOf = (command: Command): Command => {
 const sleeps: Command = ["/bin/sleep", "60"];
 const sleepsOnceItsParentEnds: Command = ["/bin/sh", "-c", "read line; exec /bin/sleep 60"];
 
-/** What `ps` says of the process now, asked apart from the code under test; empty once it is gone. */
-const psSays = (what: "command" | "lstart", pid: number): string => {
-  try {
-    return execFileSync("ps", ["-o", `${what}=`, "-p", String(pid)], {
-      encoding: "utf8",
-      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
-      timeout: fixtureLimitMillis,
-    }).trim();
-  } catch {
-    return "";
+/** What `ps` says of the process, asked apart from the code under test; undefined when there is none. */
+const psSays = (what: "command" | "lstart", pid: number): string | undefined => {
+  const { error, status, stdout } = spawnSync("/bin/ps", ["-o", `${what}=`, "-p", String(pid)], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+    timeout: fixtureLimitMillis,
+  });
+  const said = stdout.trim();
+  if (error !== undefined || (status !== 0 && said !== "")) {
+    throw error ?? new Error(`ps ended with ${String(status)}: ${said}`);
+  }
+  return said === "" ? undefined : said;
+};
+
+const birthOf = (pid: number): string => {
+  const startedAt = psSays("lstart", pid);
+  if (startedAt === undefined) {
+    throw new Error(`The process ${pid} was gone before its start time was read.`);
+  }
+  return startedAt;
+};
+
+const killGroupOf = (root: ChildProcess) => {
+  if (root.pid !== undefined) {
+    process.kill(-root.pid, "SIGKILL");
   }
 };
 
-const killIfStartedAt = (pid: number, startedAt: string) => {
-  if (startedAt !== "" && psSays("lstart", pid) === startedAt) {
-    process.kill(pid, "SIGKILL");
-  }
-};
+const decodeProcessId = Schema.decodeUnknownSync(PrintedProcessId);
 
-/** Runs a parent or grandparent of a process that prints its id; both are killed as the scope closes. */
-const treeOf = Effect.fnUntraced(function* ([file, ...args]: Command) {
+/**
+ * Runs a parent or grandparent of a process that prints its id, all in a process group of their own.
+ * The root and that process are killed as the scope closes, and the whole group at once when the
+ * process does not become known by its id and start time.
+ */
+const treeOf = Effect.fnUntraced(function* (
+  [file, ...args]: Command,
+  readBirth: (pid: number) => string = birthOf,
+) {
   const root = yield* Effect.acquireRelease(
-    Effect.sync(() => spawn(file, args, { stdio: ["pipe", "pipe", "inherit"] })),
+    Effect.sync(() => spawn(file, args, { detached: true, stdio: ["pipe", "pipe", "inherit"] })),
     (started) => Effect.sync(() => started.kill("SIGKILL")),
   );
-  const child = yield* Effect.acquireRelease(
+  const last = yield* Effect.acquireRelease(
     Effect.promise(async () => {
-      const [line] = await once(createInterface({ input: root.stdout }), "line", {
-        signal: AbortSignal.timeout(fixtureLimitMillis),
-      });
-      const pid = Number(line);
-      return { pid, startedAt: psSays("lstart", pid) };
+      try {
+        const [line] = await once(createInterface({ input: root.stdout }), "line", {
+          signal: AbortSignal.timeout(fixtureLimitMillis),
+        });
+        const pid = decodeProcessId(line);
+        return { pid, startedAt: readBirth(pid) };
+      } catch (error) {
+        killGroupOf(root);
+        throw error;
+      }
     }),
-    ({ pid, startedAt }) => Effect.sync(() => killIfStartedAt(pid, startedAt)),
+    ({ pid, startedAt }) =>
+      Effect.sync(() => {
+        if (psSays("lstart", pid) === startedAt) {
+          process.kill(pid, "SIGKILL");
+        }
+      }),
   );
   const endRoot = Effect.promise(async () => {
     const ended = once(root, "exit", { signal: AbortSignal.timeout(fixtureLimitMillis) });
     root.kill("SIGKILL");
     await ended;
   });
-  return { root, lastId: child.pid, endRoot };
+  return { root, lastId: last.pid, endRoot };
 }, Effect.uninterruptible);
 
+/** Has the code under test find a `ps` that fails at its call of that number, counted from now. */
+const psFailsAtCall = Effect.fnUntraced(function* (failing: number) {
+  const folder = yield* Effect.acquireRelease(
+    Effect.sync(() => mkdtempSync(join(tmpdir(), "dm-bench-ps-"))),
+    (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
+  );
+  writeFileSync(
+    join(folder, "ps"),
+    `#!/bin/sh
+echo call >> "$0.calls"
+[ "$(grep -c call "$0.calls")" -eq ${failing} ] && exit 1
+exec /bin/ps "$@"
+`,
+    { mode: 0o755 },
+  );
+  yield* Effect.acquireRelease(
+    Effect.sync(() => vi.stubEnv("PATH", `${folder}:${process.env["PATH"] ?? ""}`)),
+    () => Effect.sync(() => vi.unstubAllEnvs()),
+  );
+});
+
 const idsOf = (seen: ReadonlyArray<ProcessIdentity>) => seen.map(({ pid }) => pid);
+
+const twoLeftBehind = Effect.gen(function* () {
+  const trees = [yield* treeOf(parentOf(sleeps)), yield* treeOf(parentOf(sleeps))];
+  const left = trees.flatMap(({ root }) => trackDescendants(root).capture());
+  for (const { endRoot } of trees) {
+    yield* endRoot;
+  }
+  assert.deepStrictEqual(
+    idsOf(left),
+    trees.map(({ lastId }) => lastId),
+  );
+  return left;
+});
 
 describe("the processes a killed one had started", () => {
   it.live(
@@ -90,21 +156,18 @@ describe("the processes a killed one had started", () => {
     () =>
       Effect.gen(function* () {
         const { endRoot, lastId, root } = yield* treeOf(parentOf(sleeps));
-        const started = startedBy(root);
-        const below = started.look();
-        yield* endRoot;
-        const outlivedIt = stillRunning(below);
+        const descendants = trackDescendants(root);
+        const below = descendants.capture();
 
-        const killed = yield* started.endThoseLeft(shortly);
+        yield* descendants.endAfter(endRoot, shortly);
 
         assert.deepStrictEqual(
           below.map(({ command, pid }) => ({ command, pid })),
           [{ command: "/bin/sleep 60", pid: lastId }],
         );
-        assert.deepStrictEqual(outlivedIt, below);
-        assert.deepStrictEqual(killed, below);
+        assert.deepStrictEqual(descendants.outlived(), below);
         assert.deepStrictEqual(stillRunning(below), []);
-        assert.deepStrictEqual(started.look(), []);
+        assert.deepStrictEqual(descendants.capture(), []);
       }),
     testLimit,
   );
@@ -114,43 +177,89 @@ describe("the processes a killed one had started", () => {
     () =>
       Effect.gen(function* () {
         const { endRoot, lastId, root } = yield* treeOf(parentOf(sleepsOnceItsParentEnds));
-        const started = startedBy(root);
-        const below = started.look();
-        yield* endRoot;
-        yield* Effect.promise(() =>
+        const descendants = trackDescendants(root);
+        const below = descendants.capture();
+        const runsAnotherCommand = Effect.promise(() =>
           vi.waitUntil(() => psSays("command", lastId) === "/bin/sleep 60", fixtureLimitMillis),
         );
 
-        const killed = yield* started.endThoseLeft(shortly);
+        yield* descendants.endAfter(Effect.andThen(endRoot, runsAnotherCommand), shortly);
 
         assert.deepStrictEqual(idsOf(below), [lastId]);
         assert.notStrictEqual(below[0]?.command, "/bin/sleep 60");
-        assert.deepStrictEqual(killed, below);
+        assert.deepStrictEqual(descendants.outlived(), below);
         assert.deepStrictEqual(stillRunning(below), []);
       }),
     testLimit,
   );
 
   it.live(
-    "are killed though what had started them ended between two looks",
+    "are killed though what had started them ended between two captures",
     () =>
       Effect.gen(function* () {
         const { endRoot, lastId, root } = yield* treeOf(grandparentOf(sleeps));
-        const started = startedBy(root);
-        const [between, ...others] = started.look().filter(({ pid }) => pid !== lastId);
+        const descendants = trackDescendants(root);
+        const [between, ...others] = descendants.capture().filter(({ pid }) => pid !== lastId);
         if (between === undefined || others.length > 0) {
           return assert.fail("Not one process stands between the root and the last.");
         }
         process.kill(between.pid, "SIGKILL");
         yield* Effect.promise(() =>
-          vi.waitUntil(() => started.look().length === 0, fixtureLimitMillis),
+          vi.waitUntil(() => descendants.capture().length === 0, fixtureLimitMillis),
         );
-        yield* endRoot;
 
-        const killed = yield* started.endThoseLeft(shortly);
+        yield* descendants.endAfter(endRoot, shortly);
 
-        assert.deepStrictEqual(idsOf(killed), [lastId]);
-        assert.deepStrictEqual(stillRunning(killed), []);
+        assert.deepStrictEqual(idsOf(descendants.outlived()), [lastId]);
+        assert.deepStrictEqual(stillRunning(descendants.outlived()), []);
+      }),
+    testLimit,
+  );
+
+  it.live(
+    "are named and killed though the one to be killed did not end, which still fails",
+    () =>
+      Effect.gen(function* () {
+        const { lastId, root } = yield* treeOf(parentOf(sleeps));
+        const descendants = trackDescendants(root);
+
+        const ended = yield* Effect.exit(
+          descendants.endAfter(Effect.die(new Error("It did not end.")), shortly),
+        );
+
+        assert.isTrue(Exit.isFailure(ended));
+        assert.deepStrictEqual(idsOf(descendants.outlived()), [lastId]);
+        assert.deepStrictEqual(stillRunning(descendants.outlived()), []);
+      }),
+    testLimit,
+  );
+
+  it.live(
+    "are all named, and the next one is killed, though one could not be verified and is let be",
+    () =>
+      Effect.gen(function* () {
+        const left = yield* twoLeftBehind;
+        yield* psFailsAtCall(2);
+
+        const named = yield* endThoseLeft(left, Duration.zero);
+
+        assert.deepStrictEqual(named, left);
+        assert.deepStrictEqual(stillRunning(left), left.slice(0, 1));
+      }),
+    testLimit,
+  );
+
+  it.live(
+    "are all named and killed though the look for those left failed",
+    () =>
+      Effect.gen(function* () {
+        const left = yield* twoLeftBehind;
+        yield* psFailsAtCall(1);
+
+        const named = yield* endThoseLeft(left, Duration.zero);
+
+        assert.deepStrictEqual(named, left);
+        assert.deepStrictEqual(stillRunning(left), []);
       }),
     testLimit,
   );
@@ -160,7 +269,7 @@ describe("the processes a killed one had started", () => {
     () =>
       Effect.gen(function* () {
         const { lastId, root } = yield* treeOf(parentOf(sleeps));
-        const below = startedBy(root).look();
+        const below = trackDescendants(root).capture();
         const endedBefore = below.map((each) => ({
           ...each,
           startedAt: "Thu Jan 1 00:00:00 1970",
@@ -171,6 +280,33 @@ describe("the processes a killed one had started", () => {
         assert.deepStrictEqual(idsOf(below), [lastId]);
         assert.deepStrictEqual(killed, []);
         assert.deepStrictEqual(stillRunning(below), below);
+      }),
+    testLimit,
+  );
+});
+
+describe("the processes these tests start", () => {
+  it.live(
+    "are all gone when the last one's start time cannot be read",
+    () =>
+      Effect.gen(function* () {
+        const born: Array<number> = [];
+        const birthNotRead = (pid: number): string => {
+          born.push(pid);
+          throw new Error("The start time was not read.");
+        };
+
+        const started = yield* Effect.exit(Effect.scoped(treeOf(parentOf(sleeps), birthNotRead)));
+
+        const [lastId, ...others] = born;
+        assert.isTrue(Exit.isFailure(started));
+        assert.deepStrictEqual(others, []);
+        yield* Effect.promise(() =>
+          vi.waitUntil(
+            () => lastId !== undefined && psSays("lstart", lastId) === undefined,
+            fixtureLimitMillis,
+          ),
+        );
       }),
     testLimit,
   );

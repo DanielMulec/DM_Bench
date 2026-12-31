@@ -5,7 +5,7 @@ import { heldOf } from "../held.ts";
 import type { Entry } from "../../src/recordings.ts";
 import { cheapestModel } from "../journey.ts";
 import type { JourneyResult } from "../journey-types.ts";
-import { turnProcessIds } from "../processes.ts";
+import { isSameProcess, turnProcessesAmong } from "../processes.ts";
 import type { ProcessIdentity } from "../processes.ts";
 
 export type Check = readonly [description: string, passed: boolean];
@@ -79,7 +79,8 @@ export const turnProcessChecks = (
   result: Pick<JourneyResult, "runningDuringTurn" | "leftAfterStop">,
   answeredBy: "same" | "another",
 ): ReadonlyArray<Check> => {
-  const { first, second } = turnProcessIds(afterTheFirst, result.runningDuringTurn);
+  const first = turnProcessesAmong(afterTheFirst);
+  const second = turnProcessesAmong(result.runningDuringTurn);
   return [
     [
       answeredBy === "same"
@@ -87,7 +88,7 @@ export const turnProcessChecks = (
         : "one Claude Code process ran after the first Turn, and a process of another id answered the second",
       first.length === 1 &&
         second.length === 1 &&
-        (answeredBy === "same") === (second[0] === first[0]),
+        (answeredBy === "same") === isSameProcess(second[0], first[0]),
     ],
     ["no Claude Code process is left after the Host stopped", result.leftAfterStop.length === 0],
   ];

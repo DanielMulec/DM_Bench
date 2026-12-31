@@ -93,9 +93,9 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
 
   const cutting = yield* Effect.scoped(
     Effect.gen(function* () {
-      const { outlivedIt, startedByIt, url } =
+      const { outlivedIt, captureBelowIt, url } =
         options.how === "stop"
-          ? { url: (yield* hostHere).url, startedByIt: claudeProcesses, outlivedIt: () => [] }
+          ? { url: (yield* hostHere).url, captureBelowIt: claudeProcesses, outlivedIt: () => [] }
           : yield* hostProgram(dataFolder, access);
       const client = yield* connectToHost({ url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
@@ -110,7 +110,7 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
       return {
         sessionId: session.id,
         outlivedIt,
-        runningAtCut: startedByIt(),
+        runningAtCut: captureBelowIt(),
         cutAt: yield* Clock.currentTimeMillis,
       };
     }),

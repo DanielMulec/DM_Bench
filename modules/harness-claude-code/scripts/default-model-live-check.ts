@@ -18,7 +18,13 @@ import { awaitStartUp } from "./journey-steps.ts";
 import { tellWhatToRemove, watchPlans } from "./journey.ts";
 import type { Check } from "./live-checks/check.ts";
 import { passedOrFailed, report } from "./live-checks/report.ts";
-import { awaitGone, claudeProcesses, described, turnProcesses } from "./processes.ts";
+import {
+  awaitGone,
+  claudeProcesses,
+  described,
+  isSameProcess,
+  turnProcesses,
+} from "./processes.ts";
 import type { ProcessIdentity } from "./processes.ts";
 
 interface Seen {
@@ -141,9 +147,9 @@ const journey = Effect.fn("defaultModelJourney")(function* () {
   return { seen, other, goneAfterTheFirstHost, leftAfterStop };
 }, Effect.provide(NodeFileSystem.layer));
 
-const pid = (turn: Seen | undefined) => {
+const onlyProcessOf = (turn: Seen | undefined) => {
   const [only, ...others] = turn?.processes ?? [];
-  return others.length === 0 ? only?.pid : undefined;
+  return others.length === 0 ? only : undefined;
 };
 
 const startedOnDefault = (turn: Seen | undefined) =>
@@ -174,14 +180,13 @@ const checksOf = ({
     ["the Turn on Default again ran on the first Turn's Model", runsDefault(backOnDefault)],
     [
       "the first three Turns ran on one process",
-      pid(onDefault) !== undefined &&
-        pid(onDefault) === pid(onOther) &&
-        pid(onOther) === pid(backOnDefault),
+      isSameProcess(onlyProcessOf(onDefault), onlyProcessOf(onOther)) &&
+        isSameProcess(onlyProcessOf(onOther), onlyProcessOf(backOnDefault)),
     ],
     [
       "after the change of the Permission Mode a new process resumed the conversation, handed `--model default`, and ran the first Turn's Model",
-      pid(afterTheMode) !== undefined &&
-        pid(afterTheMode) !== pid(backOnDefault) &&
+      onlyProcessOf(afterTheMode) !== undefined &&
+        !isSameProcess(onlyProcessOf(afterTheMode), onlyProcessOf(backOnDefault)) &&
         startedOnDefault(afterTheMode) &&
         runsDefault(afterTheMode),
     ],
@@ -191,8 +196,8 @@ const checksOf = ({
     ],
     [
       "after the Host's restart a new process resumed the conversation, handed `--model default`, and ran the first Turn's Model",
-      pid(afterTheRestart) !== undefined &&
-        pid(afterTheRestart) !== pid(afterTheMode) &&
+      onlyProcessOf(afterTheRestart) !== undefined &&
+        !isSameProcess(onlyProcessOf(afterTheRestart), onlyProcessOf(afterTheMode)) &&
         startedOnDefault(afterTheRestart) &&
         runsDefault(afterTheRestart),
     ],

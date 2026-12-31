@@ -202,10 +202,7 @@ const firstProcessCheck = ({
   return firstProcess === "idle"
     ? [
         "the first Turn's process still ran, idle, after the turn outside",
-        oneRanFirst &&
-          after !== undefined &&
-          othersAfter.length === 0 &&
-          isSameProcess(after, first),
+        oneRanFirst && othersAfter.length === 0 && isSameProcess(after, first),
       ]
     : [
         "the first Turn's process had ended, and none ran after the turn outside",

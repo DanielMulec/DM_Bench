@@ -35,9 +35,9 @@ export interface QueueAfterAKill {
   readonly foundHeld: boolean;
   /** The Session a while after that. */
   readonly after: WholeSession | undefined;
-  /** What the Host had started that ran just before it was killed. */
+  /** What ran below the Host once the message waited, as captured before the last capture at the kill itself. */
   readonly runningAtTheKill: ReadonlyArray<ProcessIdentity>;
-  /** What the killed Host had started and did not end by itself. */
+  /** What the killed Host had started that had not ended a while after, also where it was then killed. */
   readonly leftAfterTheKill: ReadonlyArray<ProcessIdentity>;
   /** The user's messages in Claude Code's conversations, after the kill and once the next Host ran. */
   readonly entries: { readonly before: UserEntries; readonly after: UserEntries };
@@ -91,7 +91,7 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
 
   const killed = yield* Effect.scoped(
     Effect.gen(function* () {
-      const { outlivedIt, pid, startedByIt, url } = yield* hostProgram(dataFolder, access);
+      const { outlivedIt, pid, captureBelowIt, url } = yield* hostProgram(dataFolder, access);
       const client = yield* connectToHost({ url, access });
       yield* client.ChangeBenchSettings({ projectTrust: false });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
@@ -114,7 +114,7 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
         sessionId,
         (whole) => turnRuns(whole, task) && waitsAlone(whole, queuedAs, false),
       );
-      return { pid, sessionId, before, outlivedIt, runningAtTheKill: startedByIt() };
+      return { pid, sessionId, before, outlivedIt, runningAtTheKill: captureBelowIt() };
     }),
   );
   const leftAfterTheKill = killed.outlivedIt();
