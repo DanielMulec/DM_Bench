@@ -117,8 +117,8 @@ const addressOf = (child: ChildProcess, dataFolder: string) =>
 
 /**
  * The Host program in a process of its own, killed alone as the scope closes, by the id it had from its
- * start. `outlivedIt` then gives what it had started that was left a while after, whether that was
- * killed, ended just before, or could not be verified.
+ * start. `outlivedIt` then gives what it had started that was seen a while after, or, where that look
+ * failed, all that was ever captured below it, ended or not; none says whether it was then killed.
  */
 export const hostProgram = Effect.fnUntraced(function* (
   dataFolder: string,

@@ -3,7 +3,7 @@
  * by its two marks (ADR 0025), the Turns left open and the queues. Its last run is killed, by the id
  * its process had from its start.
  */
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import { Deferred, Duration, Effect, Exit, Fiber, Option, Queue, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { existsSync } from "node:fs";
@@ -21,6 +21,7 @@ import { oweSecondSnapshotsOf } from "./sending/second-snapshots.ts";
 import { SessionRecords } from "./session-records.ts";
 import { filesFolderName } from "./stored-images.ts";
 import { inDatabase, knownOf, newMessageId, savedOf } from "./test-support/client-requests.ts";
+import { repositoryWithAGitThatHangs, untilTheGit } from "./test-support/hanging-git.ts";
 import { heldDatabase } from "./test-support/held-database.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import { servicesOn } from "./test-support/host-services.ts";
@@ -421,6 +422,75 @@ describe("the messages of a Turn that ran as the Host was killed", { timeout: 60
 
       assert.deepStrictEqual(owed, [turns.slice(0, 1), []]);
     }),
+  );
+});
+
+/**
+ * A Session killed with its Host between the save of the user's stop of its Turn and that Turn's end:
+ * the message that was to start the Turn and one sent into it wait behind a Git that hangs at the
+ * Turn's first Snapshot, on a clock that stands, and another message waits in the queue.
+ */
+const killedAsATurnWasStopped = Effect.fnUntraced(function* () {
+  const dataFolder = yield* throwawayDataFolder;
+  const repository = yield* repositoryWithAGitThatHangs("commit-tree");
+  yield* repository.hangFromNowOn;
+  const { client, kill } = yield* killableHost(dataFolder, "theClock", repository);
+  const project = yield* client.ProjectForFolder({ folder: repository.folder });
+  const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
+  const starting = yield* send(client, sessionId, "Start.");
+  yield* untilTheGit(repository, repository.hangs);
+  const sentInto = yield* send(client, sessionId, "And this.");
+  yield* queue(client, sessionId, "Queued.");
+  yield* client.StopTurn({ sessionId });
+  const saved = () =>
+    inDatabase(dataFolder, (db) => ({
+      turns: db
+        .prepare("SELECT stopping, end_reason FROM turns")
+        .all()
+        .map((row) => ({ ...row })),
+      open: db
+        .prepare("SELECT id FROM session_items WHERE closing IS NULL ORDER BY position")
+        .all()
+        .map(({ id }) => id),
+      known: [starting, sentInto].map((id) => knownOf(dataFolder, id)),
+    }));
+  const asSetUp: ReturnType<typeof saved> = {
+    turns: [{ stopping: 1, end_reason: null }],
+    open: [starting, sentInto],
+    known: ["never handed over", "never handed over"],
+  };
+  assert.deepStrictEqual(saved(), asSetUp);
+  yield* kill;
+  assert.deepStrictEqual(saved(), asSetUp);
+  yield* repository.endTheHangingGit;
+  return { dataFolder, sessionId, starting, sentInto };
+});
+
+describe("the messages of a Turn the user had stopped as the Host was killed", () => {
+  it.effect(
+    "stay in the conversation with that Turn though never handed over, and go to nothing once a new message releases the queue",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sentInto, sessionId, starting } = yield* killedAsATurnWasStopped();
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const whole = yield* wholeOf(client, sessionId);
+
+        yield* send(client, sessionId, "Now.");
+        yield* Effect.promise(() => vi.waitUntil(() => handedTo(fixture).length === 2, 20_000));
+        const released = yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(waitingIn(whole), { held: true, texts: ["Queued."] });
+        assert.deepStrictEqual(endsOf(whole), ["hostStopped"]);
+        assert.deepStrictEqual(shownMessages(whole), [
+          { id: starting, text: "Start.", queuedAs: null, closing: "cancelled" },
+          { id: sentInto, text: "And this.", queuedAs: null, closing: "cancelled" },
+        ]);
+        assert.deepStrictEqual(handedTo(fixture), ["Now.", "Queued."]);
+        assert.deepStrictEqual(textsIn(released), ["Start.", "And this.", "Now.", "Queued."]);
+        assert.deepStrictEqual(waitingIn(released), { held: false, texts: [] });
+      }),
+    { timeout: 60_000 },
   );
 });
 

@@ -163,9 +163,9 @@ export class SessionRecords extends Context.Service<
     /** The Turn with that id, as saved, if the Session holds one. */
     readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
-     * Holds the queue, runs `keep` with the Turns it ends, and cancels lost owed work, each Session in one
-     * transaction. A message never handed over waits first in its queue; it is shown no more, nor a Turn of
-     * it alone. Another Turn ends as DM Bench stopped, by its Session's last change or after it was seen.
+     * Per Session, in one transaction: holds the queue, ends the open Turns at the latest of start, last change
+     * and just after last seen, runs `keep` with those still shown, cancels lost owed work. A message never
+     * handed over waits first in the queue, it and a Turn of it alone hidden, unless the user stopped the Turn.
      */
     readonly closeLeftOpen: (
       keep: (sessionId: SessionId, ended: ReadonlyArray<Turn>) => Effect.Effect<void>,

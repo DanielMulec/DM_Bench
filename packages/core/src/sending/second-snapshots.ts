@@ -131,6 +131,9 @@ const saveWithoutChanges = (
     settled(state, sessionId, turn),
   );
 
+const turnIsShown = ({ records }: SendingState, sessionId: SessionId, turn: TurnId) =>
+  Effect.map(records.turn(sessionId, turn), Option.isSome);
+
 /**
  * A Turn's second Snapshot with the list of its changes, which this list alone starts. It is captured
  * among the Host's running work, so that a delete leaves Git to end what it began; the refs that a
@@ -150,7 +153,9 @@ export const takingSecondSnapshots = (state: SendingState): OwedWorkKind =>
       ),
     onGivenUp: (sessionId, { captured, turn }) =>
       captured === null
-        ? Effect.succeed(standingSnapshotPieces.owes({ turn }))
+        ? Effect.map(turnIsShown(state, sessionId, turn), (shown) =>
+            shown ? standingSnapshotPieces.owes({ turn }) : undefined,
+          )
         : saveWithoutChanges(state, sessionId, turn, captured),
   });
 
@@ -163,7 +168,7 @@ export const lookingForSecondSnapshots = (state: SendingState): OwedWorkKind =>
     atHostStart: "takenUpAgain",
     carryOut: Effect.fnUntraced(function* (sessionId, { turn }) {
       const found = yield* state.projects.session(sessionId);
-      if (Option.isSome(found)) {
+      if (Option.isSome(found) && (yield* turnIsShown(state, sessionId, turn))) {
         const { folder } = found.value;
         const standing = yield* state.snapshots.secondStanding({ folder, sessionId, turnId: turn });
         yield* saveWithoutChanges(state, sessionId, turn, Option.getOrNull(standing));

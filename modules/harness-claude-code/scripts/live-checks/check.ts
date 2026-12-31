@@ -85,7 +85,7 @@ export const turnProcessChecks = (
     [
       answeredBy === "same"
         ? "one Claude Code process ran after the first Turn, and the same process answered the second"
-        : "one Claude Code process ran after the first Turn, and a process of another id answered the second",
+        : "one Claude Code process ran after the first Turn, and a different process answered the second",
       first.length === 1 &&
         second.length === 1 &&
         (answeredBy === "same") === isSameProcess(second[0], first[0]),

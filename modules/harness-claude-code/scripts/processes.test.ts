@@ -57,17 +57,21 @@ const psSays = (what: "command" | "lstart", pid: number): string | undefined => 
   return said === "" ? undefined : said;
 };
 
-const birthOf = (pid: number): string => {
-  const startedAt = psSays("lstart", pid);
-  if (startedAt === undefined) {
-    throw new Error(`The process ${pid} was gone before its start time was read.`);
-  }
-  return startedAt;
-};
+/** When the process of that id started; undefined when there is none. */
+type ReadsStartTime = (pid: number) => string | undefined;
+
+const startTimeSaid: ReadsStartTime = (pid) => psSays("lstart", pid);
 
 const killGroupOf = (root: ChildProcess) => {
-  if (root.pid !== undefined) {
+  if (root.pid === undefined) {
+    return;
+  }
+  try {
     process.kill(-root.pid, "SIGKILL");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+      throw error;
+    }
   }
 };
 
@@ -76,11 +80,11 @@ const decodeProcessId = Schema.decodeUnknownSync(PrintedProcessId);
 /**
  * Runs a parent or grandparent of a process that prints its id, all in a process group of their own.
  * The root and that process are killed as the scope closes, and the whole group at once when the
- * process does not become known by its id and start time.
+ * process does not become known by its id and start time, or cannot be looked for as the scope closes.
  */
 const treeOf = Effect.fnUntraced(function* (
   [file, ...args]: Command,
-  readBirth: (pid: number) => string = birthOf,
+  readStartTime: ReadsStartTime = startTimeSaid,
 ) {
   const root = yield* Effect.acquireRelease(
     Effect.sync(() => spawn(file, args, { detached: true, stdio: ["pipe", "pipe", "inherit"] })),
@@ -93,7 +97,11 @@ const treeOf = Effect.fnUntraced(function* (
           signal: AbortSignal.timeout(fixtureLimitMillis),
         });
         const pid = decodeProcessId(line);
-        return { pid, startedAt: readBirth(pid) };
+        const startedAt = readStartTime(pid);
+        if (startedAt === undefined) {
+          throw new Error(`The process ${pid} was gone before its start time was read.`);
+        }
+        return { pid, startedAt };
       } catch (error) {
         killGroupOf(root);
         throw error;
@@ -101,8 +109,13 @@ const treeOf = Effect.fnUntraced(function* (
     }),
     ({ pid, startedAt }) =>
       Effect.sync(() => {
-        if (psSays("lstart", pid) === startedAt) {
-          process.kill(pid, "SIGKILL");
+        try {
+          if (readStartTime(pid) === startedAt) {
+            process.kill(pid, "SIGKILL");
+          }
+        } catch (error) {
+          killGroupOf(root);
+          throw error;
         }
       }),
   );
@@ -286,21 +299,34 @@ describe("the processes a killed one had started", () => {
 });
 
 describe("the processes these tests start", () => {
-  it.live(
-    "are all gone when the last one's start time cannot be read",
-    () =>
+  it.live.each([
+    ["as it starts", 1],
+    ["as it is to be killed, once the root has ended", 2],
+  ] as const)(
+    "are all gone when the last one's start time cannot be read %s",
+    ([, failing]) =>
       Effect.gen(function* () {
-        const born: Array<number> = [];
-        const birthNotRead = (pid: number): string => {
-          born.push(pid);
-          throw new Error("The start time was not read.");
+        const asked: Array<number> = [];
+        const failsOnce: ReadsStartTime = (pid) => {
+          asked.push(pid);
+          if (asked.length === failing) {
+            throw new Error("The start time was not read.");
+          }
+          return startTimeSaid(pid);
         };
 
-        const started = yield* Effect.exit(Effect.scoped(treeOf(parentOf(sleeps), birthNotRead)));
+        const ran = yield* Effect.exit(
+          Effect.scoped(
+            Effect.flatMap(treeOf(parentOf(sleeps), failsOnce), ({ endRoot }) => endRoot),
+          ),
+        );
 
-        const [lastId, ...others] = born;
-        assert.isTrue(Exit.isFailure(started));
-        assert.deepStrictEqual(others, []);
+        const [lastId] = asked;
+        assert.isTrue(Exit.isFailure(ran));
+        assert.deepStrictEqual(
+          asked,
+          Array.from({ length: failing }, () => lastId),
+        );
         yield* Effect.promise(() =>
           vi.waitUntil(
             () => lastId !== undefined && psSays("lstart", lastId) === undefined,

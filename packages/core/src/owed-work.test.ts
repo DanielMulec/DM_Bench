@@ -1329,6 +1329,79 @@ describe("a Data Folder saved before every kind of work was owed", () => {
   );
 });
 
+describe("a second Snapshot still owed of a Turn that the Host's start hides", () => {
+  it.effect.each([
+    ["given up, and only looked for since", "standingSnapshot", { turn: "a-turn" }, 0],
+    [
+      "at its last try, and not given up yet",
+      "secondSnapshot",
+      { turn: "a-turn", captured: null },
+      5,
+    ],
+  ] as const)("leaves the list with no question to Git: %s", ([, kind, piece, tries]) =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { folder } = yield* repositoryWithAGitThatHangs("nothing");
+      const beforeTurnsWereHidden = coreMigrations.filter(({ id }) => id < 25);
+      yield* Effect.scoped(hostAt(warmAdapterFixture(), dataFolder, beforeTurnsWereHidden));
+      const sessionId = SessionId.make("a1000000-0000-4000-8000-000000000000");
+      const message = newMessageId();
+      const insert = (table: string, row: Record<string, string | number>) =>
+        inDatabase(dataFolder, (db) => {
+          const columns = Object.keys(row);
+          db.prepare(
+            `INSERT INTO ${table} (${columns.join()}) VALUES (${columns.map(() => "?").join()})`,
+          ).run(...Object.values(row));
+        });
+      const ofIt = { session_id: sessionId };
+      insert("projects", { id: "p", folder });
+      insert("sessions", { id: sessionId, project_id: "p", changed_at: 1 });
+      insert("harness_conversations", { ...ofIt, id: "c", harness: "warm" });
+      insert("turns", {
+        ...ofIt,
+        id: "a-turn",
+        harness_conversation_id: "c",
+        started_at: 0,
+        ended_at: 1,
+        end_reason: "hostStopped",
+        snapshots: JSON.stringify({
+          before: { _tag: "SnapshotTaken", commit: "0".repeat(40) },
+          after: null,
+        }),
+      });
+      insert("session_items", {
+        ...ofIt,
+        id: message,
+        kind: "UserMessage",
+        turn_id: "a-turn",
+        position: 0,
+        closing: "cancelled",
+        content: JSON.stringify({
+          _tag: "UserMessage",
+          text: "Hello.",
+          sentBy: "window",
+          images: [],
+        }),
+      });
+      insert("message_hand_overs", { ...ofIt, item_id: message, place: 1, picks: "{}", plan: 0 });
+      insert("owed_work", { ...ofIt, kind, piece: JSON.stringify(piece), tries });
+      const git = yield* gitThatFailsToLook(0);
+      yield* withSearchPath(git.searchPath);
+
+      const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+      yield* untilThere(client, () => owedIn(dataFolder).length === 0);
+      const { queue, turns } = yield* wholeOf(client, sessionId);
+
+      assert.deepStrictEqual(turns, []);
+      assert.deepStrictEqual(
+        queue.messages.map(({ text }) => text),
+        ["Hello."],
+      );
+      assert.deepStrictEqual(git.calls(), []);
+    }),
+  );
+});
+
 /** A Host killed as Git had published a Turn's second Snapshot at its `last` try, and before it knew. */
 const killedAsItPublished = Effect.fnUntraced(function* (last: number) {
   const dataFolder = yield* throwawayDataFolder;

@@ -37,7 +37,10 @@ export interface QueueAfterAKill {
   readonly after: WholeSession | undefined;
   /** What ran below the Host once the message waited, as captured before the last capture at the kill itself. */
   readonly runningAtTheKill: ReadonlyArray<ProcessIdentity>;
-  /** What the killed Host had started that had not ended a while after, also where it was then killed. */
+  /**
+   * What the killed Host had started that was seen a while after, also where it was then killed; all that
+   * was captured below the Host where that look failed, some of which may have ended.
+   */
   readonly leftAfterTheKill: ReadonlyArray<ProcessIdentity>;
   /** The user's messages in Claude Code's conversations, after the kill and once the next Host ran. */
   readonly entries: { readonly before: UserEntries; readonly after: UserEntries };
