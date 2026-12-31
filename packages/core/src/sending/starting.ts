@@ -18,13 +18,15 @@ import { startTurn } from "../turns.ts";
 import type { ImageOfMessage } from "./images.ts";
 import { savedAndOwed, savedInTurn } from "./message.ts";
 import type { Message } from "./message.ts";
-import { keepNamedAhead, writeTitle, titleCall } from "./naming.ts";
-import { keepWhileRunning, runStream } from "./open-streams.ts";
+import { oweForMessage } from "./making-titles.ts";
+import { keepNamedAhead, oweNameNotWritten } from "./naming.ts";
+import { runStream } from "./open-streams.ts";
 import type { TurnStarted } from "./open-streams.ts";
+import { captureSecond, oweSecondSnapshot } from "./second-snapshots.ts";
 import { endStream } from "./stream-stops.ts";
 import { giveTurn, messagesOf, newStream } from "./stream-state.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
-import { handOverNext, oweHandOver, oweHandOversAnew } from "./hand-over.ts";
+import { handOverNext, oweHandOversAnew } from "./hand-over.ts";
 import { leaveTheList, owedAnew } from "./owed-message.ts";
 import type { FirstMessage, HandedStart } from "./owed-message.ts";
 import { refuseTaken } from "./refusals.ts";
@@ -111,6 +113,7 @@ const recordTurn = (
       turn,
       conversation,
       message,
+      oweSecondSnapshot: oweSecondSnapshot(state.owedWork, sessionId, turn.id),
     }).pipe(
       Effect.provideService(SessionRecords, state.records),
       Effect.provideService(Snapshots, state.snapshots),
@@ -118,6 +121,7 @@ const recordTurn = (
     (started): Omit<StreamTurn, "identity"> => ({
       started,
       stopping: false,
+      stopHanded: false,
       stopAsked: Deferred.makeUnsafe(),
       untakenStart: message?.id ?? null,
       overtook: false,
@@ -178,15 +182,15 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   start: TurnStart,
 ) {
   const { folder, harness, message } = place;
-  const { namings, running, streams, taking } = state;
+  const { running, streams, taking } = state;
   const { sessionId } = message;
   const before = streams.get(sessionId);
-  const waitsFor = before?.fiber ?? namings.get(sessionId);
   const run = runStream(stream, harness.adapter, start, {
     afterTheStreamBefore:
       before === undefined ? Effect.void : Effect.suspend(() => Fiber.awaitAll(before.seconds)),
     whileTaking: (step) => taking.withPermit(step),
-    beside: (capture) => FiberSet.run(running, capture),
+    beside: (recording) => FiberSet.run(running, recording),
+    captureSecond: (turn) => captureSecond(state, sessionId, turn.id),
     harnessWait: harness.readyWait,
     projectTrustOn: state.projects.projectTrustOn,
     harnessStarted: (started) =>
@@ -208,30 +212,20 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       if (streams.get(sessionId) === stream) {
         streams.delete(sessionId);
       }
-      return Effect.andThen(keepNamedAhead(state, stream, sessionId), writeTitle(state, sessionId));
+      return Effect.andThen(
+        keepNamedAhead(state, stream, sessionId),
+        oweNameNotWritten(state, sessionId),
+      );
     }),
   );
-  stream.waitsForNaming = before === undefined && waitsFor !== undefined;
   const runIfStillHere = Effect.flatMap(
-    taking.withPermit(
-      Effect.suspend(() => {
-        const waitedForNaming = stream.waitsForNaming;
-        stream.waitsForNaming = false;
-        return Effect.map(sessionHere(state, sessionId), (here) => ({ here, waitedForNaming }));
-      }),
-    ),
-    ({ here, waitedForNaming }) =>
-      Option.isSome(here) && !state.hostStops
-        ? Effect.andThen(
-            waitedForNaming ? taking.withPermit(writeTitle(state, sessionId)) : Effect.void,
-            run,
-          )
-        : Effect.void,
+    taking.withPermit(Effect.suspend(() => sessionHere(state, sessionId))),
+    (here) => (Option.isSome(here) && !state.hostStops ? run : Effect.void),
   );
   const fiber = yield* FiberSet.run(
     running,
     Effect.andThen(
-      waitsFor === undefined ? run : Effect.andThen(Fiber.await(waitsFor), runIfStillHere),
+      before === undefined ? run : Effect.andThen(Fiber.await(before.fiber), runIfStillHere),
       nameAfterStream,
     ),
   );
@@ -296,9 +290,9 @@ const handOverOnce = Effect.fnUntraced(function* (
 }, Effect.uninterruptible);
 
 /**
- * Saves the user's message as a new Turn's first Session Item with the hand-over owed: on `onOpen`,
- * the open stream that takes it, else on its own once the open stream ended; a first title starts
- * the title call. `keep` runs in the save's transaction. Run under the permit of `taking`.
+ * Saves the user's message as a new Turn's first Session Item with what follows from it owed: on
+ * `onOpen`, the open stream that takes it, else on its own once the open stream ended. `keep` runs in
+ * the save's transaction. Run under the permit of `taking`.
  */
 export const startTurnFor = Effect.fnUntraced(function* (
   state: SendingState,
@@ -315,7 +309,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
     (yield* conversationToResume(state, sessionId, toStart.harness.id));
   const turn = yield* newTurn(conversation, setTo.permissionMode);
   const { owed, saved: userMessage } = savedAndOwed(message, images, turn.id);
-  const saved = yield* records
+  yield* records
     .save(
       sessionId,
       {
@@ -325,7 +319,10 @@ export const startTurnFor = Effect.fnUntraced(function* (
         sentWith: setTo,
         queue: [queue],
       },
-      { keep: Effect.andThen(keep, oweHandOver(state, sessionId, message.itemId)) },
+      {
+        keep: (saved) =>
+          Effect.andThen(keep, oweForMessage(state, sessionId, message.itemId)(saved)),
+      },
     )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
   const title = Option.match(yield* state.projects.session(sessionId), {
@@ -364,7 +361,6 @@ export const startTurnFor = Effect.fnUntraced(function* (
     yield* Queue.offer(onOpen.inputs, { _tag: "StartTurn", ...next });
   }
   yield* handOverNext(state, sessionId, owed);
-  yield* startTitleCall(state, message, saved.firstTitle);
 });
 
 /**
@@ -413,24 +409,4 @@ export const failQueued = Effect.fnUntraced(function* (
       ],
     })
     .pipe(Effect.orDie);
-});
-
-/**
- * Starts the one title call that replaces the title a message gave its Session as its first
- * message with words, beside the Turn, where the Harness Adapter makes titles. Run under the
- * permit of `taking`.
- */
-export const startTitleCall = Effect.fnUntraced(function* (
-  state: SendingState,
-  message: Message,
-  firstTitle: string | null,
-) {
-  const makeTitle = Option.getOrUndefined(state.slot)?.adapter.makeTitle;
-  if (firstTitle !== null && makeTitle !== undefined) {
-    const calling = yield* FiberSet.run(
-      state.running,
-      titleCall(state, message.sessionId, firstTitle, makeTitle, message.text),
-    );
-    keepWhileRunning(state.titleCalls, message.sessionId, calling);
-  }
 });

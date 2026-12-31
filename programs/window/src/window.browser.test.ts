@@ -2084,6 +2084,53 @@ describe("questions and plan approvals in the session view", () => {
     await expect.element(decision.getByText("Coffee", { exact: true })).toBeVisible();
   });
 
+  it("an answer the Harness did not confirm stays on its question, with a line below it that says so and Stop for the Turn, also once the Turn was stopped and after a reload", async () => {
+    const { host, playUntil, reload, sessionId, window } = await sessionInWindow({
+      recording: questionAnswered,
+      takesNoAnswer: true,
+    });
+    await sendIn(window, await commands.recordedMessage(questionAnswered));
+    await playUntil(requestWaiting);
+    await optionIn(window, "Tea", "radio").click();
+    await buttonIn(window, "session.request.next").click();
+    await optionIn(window, "Biscuits", "checkbox").click();
+    await buttonIn(window, "session.request.next").click();
+    await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
+    await buttonIn(window, "session.request.sendAnswers").click();
+
+    const decision = decisionIn(
+      window,
+      text("session.request.questions", { headers: "Drink, Snacks, Cup" }),
+    );
+    const answerAndLineStand = async (
+      line: "session.answerUnconfirmed" | "session.answerUnconfirmed.turnRuns",
+    ) => {
+      const unconfirmed = regionIn(window).getByText(text(line), { exact: true });
+      await expect.element(unconfirmed).toBeVisible();
+      await expect.element(decision.getByText("A tall glass", { exact: true })).toBeVisible();
+      await expect
+        .poll(
+          () =>
+            unconfirmed.element().getBoundingClientRect().top -
+            decision.element().getBoundingClientRect().bottom,
+        )
+        .toBeGreaterThanOrEqual(0);
+    };
+    await answerAndLineStand("session.answerUnconfirmed.turnRuns");
+    expect(requestCardIn(window).query()).toBeNull();
+    const running = await savedSession(host, sessionId());
+    expect(running?.turns[0]?.end).toBeNull();
+
+    await buttonIn(window, "session.stop").click();
+    const stopped = await playUntil(turnEnded);
+    expect(stopped.turns[0]?.end?.reason).toBe("interrupted");
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    await answerAndLineStand("session.answerUnconfirmed");
+
+    await reload();
+    await answerAndLineStand("session.answerUnconfirmed");
+  });
+
   it("Stop on a question ends the Turn, which says the user stopped it, and the question shows as no longer answerable", async () => {
     const { playUntil, rows, window } = await sessionInWindow({ recording: questionAnswered });
     await sendIn(window, await commands.recordedMessage(questionAnswered));

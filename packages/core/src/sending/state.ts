@@ -8,7 +8,7 @@ import type { Receipts } from "../receipts.ts";
 import type { SessionRecords } from "../session-records.ts";
 import type { Settings } from "../settings.ts";
 import type { Snapshots } from "../snapshots.ts";
-import type { SessionId, SessionItemId } from "../shapes.ts";
+import type { SessionId, SessionItemId, TurnId } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
 import type { OwedMessage } from "./owed-message.ts";
 import type { OpenStream } from "./stream-state.ts";
@@ -28,13 +28,13 @@ export interface SendingState {
   readonly owedMessages: Map<SessionItemId, OwedMessage>;
   /**
    * The open streams, the idle sweep, the asks whether a stream takes the next Turn, title calls,
-   * name writes and deletes, in a scope the Host's stop closes.
+   * name writes, second Snapshots and deletes, in a scope the Host's stop closes.
    */
   readonly running: FiberSet.FiberSet<void>;
   /**
    * The permit that orders the Sessions' messages, stops, answers and changes of what they are set
-   * to, what a stream's reports change of it, the idle sweep, the start of a name write and its
-   * hand-over to a stream, a delete's start and the Host's stop.
+   * to, what a stream's reports change of it, the idle sweep, their titles, the hand-over of what is
+   * owed to a stream, a delete's start and the Host's stop.
    */
   readonly taking: Semaphore.Semaphore;
   /**
@@ -42,16 +42,12 @@ export interface SendingState {
    * saved until it has ended.
    */
   readonly streams: Map<SessionId, OpenStream>;
-  /**
-   * The name write on its way of each Session, from its start: a stream the Session opens next
-   * waits for it, so that no Harness process has the conversation open while its file is named,
-   * and a write handed to a stream ends once that stream has.
-   */
-  readonly namings: Map<SessionId, Fiber.Fiber<void>>;
-  /** The Sessions whose name write is queued and has not begun. */
-  readonly queuedNamings: Set<SessionId>;
+  /** The name write on its way of each Session, from its start, which a delete waits for. */
+  readonly namings: Map<SessionId, Fiber.Fiber<void, unknown>>;
   /** The title call on its way of each Session, from its start. */
-  readonly titleCalls: Map<SessionId, Fiber.Fiber<void>>;
+  readonly titleCalls: Map<SessionId, Fiber.Fiber<void, unknown>>;
+  /** The second Snapshot on its way of each Turn, from its start. */
+  readonly secondSnapshots: Map<TurnId, Fiber.Fiber<void>>;
   /** The delete on its way of each Session, from its start until the Session is removed. */
   readonly deletions: Map<SessionId, Fiber.Fiber<void>>;
   hostStops: boolean;

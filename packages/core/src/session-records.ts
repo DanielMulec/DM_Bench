@@ -15,10 +15,15 @@ import type {
   TurnChanges,
 } from "./shapes.ts";
 import { changedTurnsStatements, sameChangedTurns } from "./session-records/changed-turns.ts";
-import type { Changes, ConversationWrite, ItemIdTaken } from "./session-records/changes.ts";
+import type {
+  Changes,
+  ConversationWrite,
+  ItemIdTaken,
+  Saved,
+  SavedBeside,
+} from "./session-records/changes.ts";
 import { handOverStatements } from "./session-records/hand-overs.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
-import type { AwaitingSecondSnapshot } from "./session-records/left-open.ts";
 import { toItem, toTurn } from "./session-records/rows.ts";
 import { queueStatements } from "./session-records/queue.ts";
 import type { NextQueued } from "./session-records/queue.ts";
@@ -35,28 +40,10 @@ export interface ConversationName {
   readonly nameWritten: string | null;
 }
 
-export interface Saved {
-  /**
-   * The title the save gave the Session from the first message it saved, or null when it gave
-   * none, as when it held no first message or the Session already had a title.
-   */
-  readonly firstTitle: string | null;
-  /** Whether the save was admitted, as every one is that comes with no check of its own. */
-  readonly admitted: boolean;
-}
-
 /** A saved change with the Session it is of. */
 export interface SavedChange {
   readonly sessionId: SessionId;
   readonly change: SessionChange;
-}
-
-/** What goes into the transaction of a save, beside its changes. */
-export interface SavedBeside<E> {
-  /** Runs last, also where the changes are not admitted. */
-  readonly keep: Effect.Effect<void>;
-  /** Runs first: where it says no, the changes are not written, and where it fails nothing is. */
-  readonly admits?: Effect.Effect<boolean, E>;
 }
 
 /**
@@ -111,11 +98,11 @@ export class SessionRecords extends Context.Service<
       sessionId: SessionId,
     ) => Stream.Stream<ChangedTurns, SessionNotFound>;
     /**
-     * Removes the Session with all it holds in one save and leaves a marker of its id and deletion
-     * time; the list is told, and its subscriptions end with "not found", also when the remover is
-     * interrupted. A save, an open and a subscription to the list see it whole or not at all.
+     * Removes the Session with all it holds in one save, which runs `keep` last, and leaves a marker
+     * of its id and deletion time; the list is told, and its subscriptions end with "not found". A
+     * save, an open and a subscription to the list see it whole or not at all.
      */
-    readonly remove: (sessionId: SessionId) => Effect.Effect<void>;
+    readonly remove: (sessionId: SessionId, keep: Effect.Effect<void>) => Effect.Effect<void>;
     /** The Session's newest Harness Conversation on that Harness, if it has one. */
     readonly conversationOf: (
       sessionId: SessionId,
@@ -168,23 +155,21 @@ export class SessionRecords extends Context.Service<
     /** The Turn with that id, as saved, if the Session holds one. */
     readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
-     * Holds each queue with a message, then closes what a run of the Host left open: each open Session
-     * Item as cancelled, each open Turn as ended because DM Bench stopped, at the latest of its start,
-     * its Session's last change and just after the user last saw it: what follows is not its work.
+     * Holds each queue with a message and closes what a run of the Host left open: open Session Items as
+     * cancelled, open Turns as ended because DM Bench stopped, at the latest of the start, the Session's
+     * last change and just after the user last saw it. `keep` runs in each transaction, with those Turns.
      */
-    readonly closeLeftOpen: Effect.Effect<void>;
-    /**
-     * Every Turn DM Bench's stop cut with a first Snapshot, or one tried, and no second, in the
-     * order of their starts.
-     */
-    readonly awaitingSecondSnapshot: Effect.Effect<ReadonlyArray<AwaitingSecondSnapshot>>;
+    readonly closeLeftOpen: (
+      keep: (sessionId: SessionId, ended: ReadonlyArray<Turn>) => Effect.Effect<void>,
+    ) => Effect.Effect<void>;
     /**
      * Saves the second Snapshot of a Turn that awaited it, and the list of its changes, as one
      * change of its Session, unless the Turn has its second by now or is gone; whether it saved.
      * It writes the second alone of the Turn's Snapshots.
      */
     readonly saveSecondSnapshot: (
-      awaiting: AwaitingSecondSnapshot,
+      sessionId: SessionId,
+      turnId: TurnId,
       after: SnapshotOutcome,
       changes: TurnChanges | null,
     ) => Effect.Effect<boolean>;
@@ -292,7 +277,7 @@ export class SessionRecords extends Context.Service<
       const save = <E = never>(
         sessionId: SessionId,
         changes: Changes,
-        { admits = Effect.succeed(true), keep }: SavedBeside<E> = { keep: Effect.void },
+        { admits = Effect.succeed(true), keep = () => Effect.void }: Partial<SavedBeside<E>> = {},
       ) =>
         savesInOrder.withPermit(
           projects.savingSession(
@@ -307,27 +292,29 @@ export class SessionRecords extends Context.Service<
                       Effect.die,
                     )
                   : Option.none();
-                yield* keep;
-                return { admitted, written };
+                const saved: Saved = {
+                  admitted,
+                  firstTitle: Option.getOrNull(written)?.firstTitle ?? null,
+                };
+                yield* keep(saved);
+                return { saved, written };
               }),
             ).pipe(
-              Effect.flatMap(({ admitted, written }) =>
+              Effect.flatMap(({ saved, written }) =>
                 Option.match(written, {
-                  onNone: (): Effect.Effect<Saved> =>
-                    Effect.succeed({ admitted, firstTitle: null }),
-                  onSome: ({ change, firstTitle }) =>
-                    Effect.as(publishChange(sessionId, change), { admitted, firstTitle }),
+                  onNone: () => Effect.succeed(saved),
+                  onSome: ({ change }) => Effect.as(publishChange(sessionId, change), saved),
                 }),
               ),
             ),
           ),
         );
 
-      const remove = (sessionId: SessionId) =>
+      const remove = (sessionId: SessionId, keep: Effect.Effect<void>) =>
         savesInOrder.withPermit(
           projects.savingSession(
             sessionId,
-            sql.withTransaction(statements.removeWhole(sessionId)).pipe(
+            sql.withTransaction(Effect.tap(statements.removeWhole(sessionId), () => keep)).pipe(
               Effect.orDie,
               Effect.flatMap((removed) =>
                 removed ? PubSub.publish(published, { _tag: "Gone", sessionId }) : Effect.void,
@@ -418,33 +405,37 @@ export class SessionRecords extends Context.Service<
           }),
         );
 
-      const closeLeftOpen = Effect.gen(function* () {
-        const tables = yield* leftOpen.sessionRecordTables();
-        if (tables.has("queued_messages")) {
-          yield* queue.holdEach;
-        }
-        if (!tables.has("turns") || !tables.has("session_items")) {
-          return;
-        }
-        for (const { session_id } of yield* leftOpen.sessionsLeftOpen()) {
-          const sessionId = SessionId.make(session_id);
-          yield* savesInOrder.withPermit(
-            projects.savingSession(
-              sessionId,
-              sql
-                .withTransaction(leftOpen.closeSession(sessionId))
-                .pipe(Effect.tap((change) => publishChange(sessionId, change))),
-            ),
-          );
-        }
-      }).pipe(Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die));
-
-      const awaitingSecondSnapshot = leftOpen.awaitingSecond.pipe(
-        Effect.catchTag(["SqlError", "SchemaError"], Effect.die),
+      const closeLeftOpen: SessionRecords["Service"]["closeLeftOpen"] = Effect.fnUntraced(
+        function* (keep) {
+          const tables = yield* leftOpen.sessionRecordTables();
+          if (tables.has("queued_messages")) {
+            yield* queue.holdEach;
+          }
+          if (!tables.has("turns") || !tables.has("session_items")) {
+            return;
+          }
+          for (const { session_id } of yield* leftOpen.sessionsLeftOpen()) {
+            const sessionId = SessionId.make(session_id);
+            yield* savesInOrder.withPermit(
+              projects.savingSession(
+                sessionId,
+                sql
+                  .withTransaction(
+                    Effect.tap(leftOpen.closeSession(sessionId), ({ turns }) =>
+                      keep(sessionId, turns),
+                    ),
+                  )
+                  .pipe(Effect.tap((change) => publishChange(sessionId, change))),
+              ),
+            );
+          }
+        },
+        Effect.catchTag(["SqlError", "SchemaError", "NoSuchElementError"], Effect.die),
       );
 
       const saveSecondSnapshot = (
-        { sessionId, turnId }: AwaitingSecondSnapshot,
+        sessionId: SessionId,
+        turnId: TurnId,
         after: SnapshotOutcome,
         changes: TurnChanges | null,
       ) =>
@@ -482,7 +473,6 @@ export class SessionRecords extends Context.Service<
         inOneStep,
         turn,
         closeLeftOpen,
-        awaitingSecondSnapshot,
         saveSecondSnapshot,
         remove,
       });

@@ -16,6 +16,12 @@ export const approvesPlan = (report: ItemReported): boolean =>
 export const isOpenRequest = (item: ItemWrite) =>
   item.content._tag === "HarnessRequest" && item.closing === null;
 
+/** Whether the item is a Harness Request that holds the user's answer. */
+export const isAnsweredRequest = (item: ItemWrite) =>
+  item.content._tag === "HarnessRequest" &&
+  item.closing !== null &&
+  item.content.request.answer !== null;
+
 const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
 
 export const toolCallOfTask = (item: ItemWrite): SessionItemId | null =>

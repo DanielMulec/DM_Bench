@@ -214,6 +214,9 @@ const english = {
   "session.request.unanswerable":
     "No longer answerable: the Harness no longer waits for an answer.",
   "session.request.cancelled": "No longer answerable: DM Bench stopped before you answered.",
+  "session.answerUnconfirmed": "The Harness did not confirm that it got your answer.",
+  "session.answerUnconfirmed.turnRuns":
+    "The Harness did not confirm that it got your answer. If it does not go on, stop the Turn.",
   "session.answerRefused.sessionNotFound": "Not answered: the Host no longer has this Session.",
   "session.answerRefused.requestNotFound": "Not answered: the Session holds no such request.",
   "session.answerRefused.requestNotOpen": "Not answered: the request is no longer open.",

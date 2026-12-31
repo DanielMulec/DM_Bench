@@ -929,6 +929,10 @@ const keepLogged = Logger.make(({ message }) => {
   logged.push(parts.map(String).join(" "));
 });
 
+const refsStayed = () =>
+  logged.filter((line) => line.startsWith("The refs of a deleted Session's Snapshots stay."))
+    .length;
+
 /** `script` has `$realGit` and `$folder`, the folder its `git` is in. */
 const withGit = <A, E, R>(script: string, use: (folder: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -1736,6 +1740,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
         for (const sessionId of sessionIds) {
           yield* client.DeleteSession({ sessionId: SessionId.make(sessionId) });
         }
+        yield* untilRefsAre(client, top, 0);
 
         assert.strictEqual(sessionIds.size, 1);
         assert.deepStrictEqual(benchRefs(top), []);
@@ -1782,6 +1787,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
             }
             yield* gate.goOn;
             const deleted = yield* Fiber.join(deleting).pipe(Effect.exit);
+            yield* untilRefsAre(client, folder, 0);
             return {
               gone: deleted,
               written: readFileSync(join(wrapper, "refs-written"), "utf8"),
@@ -1823,7 +1829,9 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
               yield* back.DescribeHost();
             }
             yield* gate.goOn;
-            return yield* Fiber.join(deleting).pipe(Effect.exit);
+            const deleted = yield* Fiber.join(deleting).pipe(Effect.exit);
+            yield* untilRefsAre(back, folder, 0);
+            return deleted;
           }),
         );
 
@@ -1833,7 +1841,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
   );
 
   it.effect(
-    "deleting a Session removes the refs of its Snapshots and leaves every other ref; a removal that fails is logged and the delete is done",
+    "deleting a Session removes the refs of its Snapshots and leaves every other ref; a removal that fails is logged and tried again up to five times, and the delete is done all the same",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
@@ -1874,6 +1882,9 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
         const lockedFolder = join(folder, ".git", "refs", "dm-bench", "snapshots", failing);
 
         yield* client.DeleteSession({ sessionId: deleted });
+        while (refsOf(deleted).length > 0) {
+          yield* client.DescribeHost();
+        }
         const afterTheDelete = gitIn(folder, "for-each-ref", "--format=%(refname)");
         const lockedFolders = readdirSync(lockedFolder).map((turn) => join(lockedFolder, turn));
         const lockAll = (mode: number) => {
@@ -1882,8 +1893,24 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
           }
         };
         lockAll(0o500);
+        const stayedBefore = refsStayed();
+        const untilStayed = Effect.fnUntraced(function* (times: number) {
+          while (refsStayed() - stayedBefore < times) {
+            yield* client.DescribeHost();
+          }
+        });
         const failed = yield* Effect.ensuring(
-          client.DeleteSession({ sessionId: failing }).pipe(Effect.exit),
+          Effect.gen(function* () {
+            const answered = yield* client.DeleteSession({ sessionId: failing }).pipe(Effect.exit);
+            for (const [tried, wait] of [100, 200, 400, 800].entries()) {
+              yield* untilStayed(tried + 1);
+              yield* TestClock.adjust(wait);
+            }
+            yield* untilStayed(5);
+            yield* TestClock.adjust("1 minute");
+            yield* client.DescribeHost();
+            return answered;
+          }),
           Effect.sync(() => lockAll(0o755)),
         );
         const gone = yield* client
@@ -1899,7 +1926,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
         assert.isTrue(Exit.isSuccess(failed));
         assert.strictEqual(gone._tag, "SessionNotFound");
         assert.strictEqual(refsOf(failing).length, 2);
-        assert.include(logged.join("\n"), "The refs of a deleted Session's Snapshots stay.");
+        assert.strictEqual(refsStayed() - stayedBefore, 5);
       }).pipe(Effect.provide(Logger.layer([keepLogged], { mergeWithExisting: true }))),
   );
 });

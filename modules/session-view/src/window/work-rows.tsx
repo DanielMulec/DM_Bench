@@ -33,6 +33,7 @@ import { Bubble, bubbleStateOf } from "./bubble.tsx";
 import { MessageImages } from "./message-images.tsx";
 import { DecisionView } from "./decision.tsx";
 import { itemData } from "./item-data.ts";
+import { AnswerUnconfirmedLine } from "./quiet-notices.tsx";
 import { TaskRow } from "./task-row.tsx";
 import { TodoListRow } from "./todo-list-row.tsx";
 
@@ -356,6 +357,8 @@ const Row = ({ row, sentInto }: { readonly row: WorkRow; readonly sentInto: stri
       return <TodoListRow item={item} list={item.content} />;
     case "Compaction":
       return <CompactionLine compaction={item.content} />;
+    case "AnswerUnconfirmed":
+      return <AnswerUnconfirmedLine item={item} turnRuns />;
     case "OtherKind":
       return null;
   }

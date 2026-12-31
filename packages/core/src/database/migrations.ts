@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 
 import { firstTitle } from "../titles.ts";
 import type { Migration } from "./database.ts";
+import { owedWorkOfEveryKind } from "./owed-work-of-every-kind.ts";
 
 /**
  * The one numbered list of migrations that tells the format of the Core's data. A step is
@@ -415,4 +416,5 @@ export const coreMigrations: ReadonlyArray<Migration> = [
       `;
     }),
   },
+  owedWorkOfEveryKind,
 ];

@@ -6,7 +6,10 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { createInterface } from "node:readline";
 
+import { owedPieces } from "../owed-work.ts";
 import { connectionPath } from "../shapes.ts";
+import type { SessionId } from "../shapes.ts";
+import { inDatabase } from "./client-requests.ts";
 import { connect } from "./warm-streams.ts";
 
 const loopbackEndpoint =
@@ -27,6 +30,8 @@ export const HostTold = Schema.fromJsonString(
     }),
     Schema.TaggedStruct("StreamAsked", {}),
     Schema.TaggedStruct("ReplacementWaits", {}),
+    Schema.TaggedStruct("OwedWorkWaits", {}),
+    Schema.TaggedStruct("TitleAsked", {}),
   ]),
 );
 
@@ -65,28 +70,41 @@ export const throwawayFolderAt = (path: string, home = homedir()): Option.Option
 };
 
 /**
- * What stands still in the Host's process: a stream asked whether it takes the next message, which
- * never answers; the next message, behind a stream that does not take it and ends in an hour; or the
- * whole process, once a message was selected for a second stream, before it is handed over there.
+ * What stands still in the Host's process: a stream asked for the next message; that message, behind
+ * a stream that takes none and ends in an hour; the whole process, before it hands a message to a
+ * second stream; or each title call and each name handed to a stream, which get no answer.
  */
 export const StandsStill = Schema.Literals([
   "theStreamAsked",
   "theNextMessage",
   "theProcessAtAReplacement",
+  "theTitles",
 ]);
+
+/**
+ * The kind of owed work at which a killable Host's list stands still, once a test put a piece of it on
+ * a Session's list: what the Session owes behind it is saved and never carried out.
+ */
+export const listStandsStill = owedPieces("standsStill", Schema.Struct({}));
 type StandsStill = typeof StandsStill.Type;
 
-const startProcess = (dataFolder: string, standsStill: StandsStill) => {
+const startProcess = (dataFolder: string, standsStill: StandsStill, searchPath?: string) => {
   const child = spawn(
     process.execPath,
     [join(import.meta.dirname, "killable-host.ts"), dataFolder, standsStill],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, ...(searchPath === undefined ? null : { PATH: searchPath }) },
+    },
   );
   const ended = Deferred.makeUnsafe<NodeJS.Signals | null, Error>();
   const ready = Deferred.makeUnsafe<string>();
   const streamAsked = Deferred.makeUnsafe<void>();
   const replacementWaits = Deferred.makeUnsafe<void>();
-  const started = { child, ended, ready, streamAsked, replacementWaits, diagnostics: "" };
+  const owedWorkWaits = Deferred.makeUnsafe<void>();
+  const titleAsked = Deferred.makeUnsafe<void>();
+  const waits = { streamAsked, replacementWaits, owedWorkWaits, titleAsked };
+  const started = { child, ended, ready, ...waits, diagnostics: "" };
   child.on("error", (error) => Deferred.doneUnsafe(ended, Effect.fail(error)));
   child.once("close", (_code, signal) => Deferred.doneUnsafe(ended, Effect.succeed(signal)));
   createInterface({ input: child.stdout }).on("line", (line) => {
@@ -97,6 +115,10 @@ const startProcess = (dataFolder: string, standsStill: StandsStill) => {
       Deferred.doneUnsafe(streamAsked, Effect.void);
     } else if (told?._tag === "ReplacementWaits") {
       Deferred.doneUnsafe(replacementWaits, Effect.void);
+    } else if (told?._tag === "OwedWorkWaits") {
+      Deferred.doneUnsafe(owedWorkWaits, Effect.void);
+    } else if (told?._tag === "TitleAsked") {
+      Deferred.doneUnsafe(titleAsked, Effect.void);
     }
   });
   child.stderr.on("data", (chunk: Buffer) => {
@@ -128,21 +150,34 @@ const untilTold = <A>(host: HostProcess, told: Deferred.Deferred<A>) => {
 
 /**
  * A Host in a process of its own on the Data Folder, with a Client of it. `kill` ends it at once,
- * with no stop of its own, as the test's end does where it still runs.
+ * with no stop of its own, as the test's end does where it still runs. `searchPath` is its `PATH`.
  */
 export const killableHost = Effect.fnUntraced(function* (
   dataFolder: string,
   standsStill: StandsStill = "theStreamAsked",
+  searchPath?: string,
 ) {
   const host = yield* Effect.acquireRelease(
-    Effect.sync(() => startProcess(dataFolder, standsStill)),
+    Effect.sync(() => startProcess(dataFolder, standsStill, searchPath)),
     signalOnceKilled,
   );
   const url = yield* untilTold(host, host.ready);
   const client = yield* connect({ url });
   return {
     client,
+    url,
     kill: signalOnceKilled(host),
+    holdTheListOf: (sessionId: SessionId) =>
+      Effect.sync(() => {
+        const { kind, saved } = listStandsStill.owes({});
+        inDatabase(dataFolder, (db) =>
+          db
+            .prepare("INSERT INTO owed_work (session_id, kind, piece) VALUES (?, ?, ?)")
+            .run(sessionId, kind, saved),
+        );
+      }),
+    untilTheListStandsStill: untilTold(host, host.owedWorkWaits),
+    untilTitleAsked: untilTold(host, host.titleAsked),
     untilStreamAsked: untilTold(host, host.streamAsked),
     untilReplacementWaits: untilTold(host, host.replacementWaits),
   };

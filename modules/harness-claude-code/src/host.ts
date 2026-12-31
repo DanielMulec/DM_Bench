@@ -232,7 +232,11 @@ const reportsOf = (
               case "StopTurn":
                 return stopTurn;
               case "AnswerRequest": {
-                const answer = Effect.sync(() => waiting.answer(input.request, input.answer));
+                const answer = Effect.sync(() => {
+                  if (!waiting.answer(input.request, input.answer)) {
+                    report([{ _tag: "AnswerNotTaken", request: input.request }]);
+                  }
+                });
                 if (input.answer._tag === "Approve" && waiting.takes(input.request, input.answer)) {
                   // After a Stop meanwhile, no mode is reported and no answer handed (#94, #95).
                   const { permissionMode, request } = input;

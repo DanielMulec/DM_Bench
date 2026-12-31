@@ -95,14 +95,15 @@ export class Projects extends Context.Service<
       save: Effect.Effect<A, E>,
     ) => Effect.Effect<A, E>;
     /**
-     * Gives the Session the title `to` when it still has the title `from` and the user has
-     * not set one, and tells the list its row; whether it did. Only the title is written. A
-     * Session whose title changed meanwhile, as by a rename, keeps it.
+     * Gives the Session the title `to` when it still has the title `from` and the user has not set
+     * one, with `keep` in one transaction, and tells the list its row; whether it did. Only the title
+     * is written. A Session whose title changed meanwhile, as by a rename, keeps it.
      */
     readonly replaceTitle: (
       sessionId: SessionId,
       from: string,
       to: string,
+      keep: Effect.Effect<void>,
     ) => Effect.Effect<boolean>;
     /**
      * Gives the Session the title the user wrote, its whitespace collapsed and cut at 200
@@ -331,12 +332,20 @@ export class Projects extends Context.Service<
             )
           : Effect.succeed([]);
 
-      const replaceTitle = (sessionId: SessionId, from: string, to: string) =>
+      const replaceTitle = (
+        sessionId: SessionId,
+        from: string,
+        to: string,
+        keep: Effect.Effect<void>,
+      ) =>
         saveAndTellList(
           Effect.orDie(
             sql<{ readonly id: string }>`UPDATE sessions SET title = ${to}
               WHERE id = ${sessionId} AND title = ${from} AND title_set_by_user = 0
-              RETURNING id`,
+              RETURNING id`.pipe(
+              Effect.tap((replaced) => (replaced.length > 0 ? keep : Effect.void)),
+              sql.withTransaction,
+            ),
           ),
           (replaced) => rowChangeIfWritten(sessionId, replaced.length > 0),
         ).pipe(Effect.map((replaced) => replaced.length > 0));

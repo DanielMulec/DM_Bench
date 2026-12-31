@@ -109,8 +109,8 @@ export interface ShownTurn {
 
 /**
  * A Session Item of a Turn that stays in sight when its work folds: a message the user sent
- * into the Turn, a question or a plan approval the user answered, with who asked it, a
- * Background Task the Turn started, running or ended, or a compaction of the conversation.
+ * into it, a question or a plan the user answered, with who asked, an answer the Harness did not
+ * confirm, a Background Task the Turn started, or a compaction of the conversation.
  */
 export interface KeptItem {
   readonly item: SessionItem;
@@ -296,6 +296,7 @@ const shownTurn = (
         (item) =>
           item.content._tag === "UserMessage" ||
           item.content._tag === "Compaction" ||
+          item.content._tag === "AnswerUnconfirmed" ||
           isDecision(item) ||
           isTask(item),
       )

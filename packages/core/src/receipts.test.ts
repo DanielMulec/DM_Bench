@@ -860,7 +860,7 @@ describe("answers to one Harness Request", () => {
     }),
   );
 
-  it.effect("one the Session Record never held counts only until its request is closed", () =>
+  it.effect("one the Harness never confirmed stays the answer, also once its stream goes on", () =>
     Effect.gen(function* () {
       const { client, fixture } = yield* openTestHost();
       const sessionId = yield* newSession(client);
@@ -871,16 +871,25 @@ describe("answers to one Harness Request", () => {
       const first = { ...allow, requestId: newRequestId() };
 
       yield* client.AnswerRequest(first);
-      const whileOpen = yield* Effect.exit(client.AnswerRequest(allow));
+      const atOnce = yield* wholeOf(client, sessionId);
+      const again = yield* Effect.exit(client.AnswerRequest(allow));
       yield* Queue.offer(fixture.control, "closesTheTask");
-      const closed = yield* untilClosed(client, sessionId, openRequest);
-      const onceClosed = yield* Effect.exit(client.AnswerRequest(allow));
+      const whole = yield* untilClosed(client, sessionId, taskId);
+      const onceTheTaskEnded = yield* Effect.exit(client.AnswerRequest(allow));
       const replayed = yield* Effect.exit(client.AnswerRequest(first));
+      const differing = yield* Effect.exit(
+        client.AnswerRequest({ ...allow, answer: new Deny({ words: null }) }),
+      );
       yield* untilAllIsRead(client, sessionId, 2);
 
-      assert.strictEqual(closed.items.find(({ id }) => id === openRequest)?.closing, "interrupted");
-      assert.isTrue([whileOpen, replayed].every(Exit.isSuccess));
-      assert.strictEqual(refusalOf(onceClosed), "requestNotOpen");
+      assert.deepStrictEqual(
+        [atOnce, whole].map(
+          ({ items }) => items.find(({ id }) => id === openRequest)?.closing ?? null,
+        ),
+        ["completed", "completed"],
+      );
+      assert.isTrue([again, onceTheTaskEnded, replayed].every(Exit.isSuccess));
+      assert.strictEqual(refusalOf(differing), "requestNotOpen");
       assert.strictEqual(handed(fixture, "AnswerRequest"), 1);
     }),
   );

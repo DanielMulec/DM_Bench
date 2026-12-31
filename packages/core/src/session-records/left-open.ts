@@ -2,19 +2,12 @@ import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { SessionId, SnapshotOutcome, TurnId, TurnSnapshots } from "../shapes.ts";
-import type { TurnChanges } from "../shapes.ts";
+import { SnapshotOutcome } from "../shapes.ts";
+import type { SessionId, TurnChanges, TurnId } from "../shapes.ts";
 import { encodeChanges } from "./rows.ts";
 import type { RecordStatements } from "./statements.ts";
 
 const encodeOutcome = Schema.encodeSync(Schema.fromJsonString(SnapshotOutcome));
-
-/** A Turn DM Bench's stop cut, whose first Snapshot was taken or tried, and whose second is not. */
-export interface AwaitingSecondSnapshot {
-  readonly sessionId: SessionId;
-  readonly turnId: TurnId;
-  readonly snapshots: TurnSnapshots;
-}
 
 export const leftOpenStatements = (sql: Database["Service"], statements: RecordStatements) => {
   const sessionsLeftOpen = SqlSchema.findAll({
@@ -61,28 +54,6 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
 
   // SQLite's `json_extract` gives SQL NULL for a JSON null and for a missing key, and
   // `json_set` replaces the one value at its path (https://www.sqlite.org/json1.html).
-  const awaiting = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: Schema.Struct({
-      session_id: SessionId,
-      id: TurnId,
-      snapshots: Schema.fromJsonString(TurnSnapshots),
-    }),
-    execute: () =>
-      sql`SELECT session_id, id, snapshots FROM turns
-          WHERE end_reason = 'hostStopped' AND snapshots IS NOT NULL
-            AND json_extract(snapshots, '$.after') IS NULL
-          ORDER BY started_at, rowid`,
-  });
-
-  const awaitingSecond = Effect.map(awaiting(), (rows) =>
-    rows.map((row): AwaitingSecondSnapshot => ({
-      sessionId: row.session_id,
-      turnId: row.id,
-      snapshots: row.snapshots,
-    })),
-  );
-
   const writeSecond = Effect.fnUntraced(function* (
     sessionId: SessionId,
     turnId: TurnId,
@@ -100,5 +71,5 @@ export const leftOpenStatements = (sql: Database["Service"], statements: RecordS
       : Option.some(yield* statements.nextChange(sessionId, [], [turnId]));
   });
 
-  return { sessionsLeftOpen, sessionRecordTables, closeSession, awaitingSecond, writeSecond };
+  return { sessionsLeftOpen, sessionRecordTables, closeSession, writeSecond };
 };

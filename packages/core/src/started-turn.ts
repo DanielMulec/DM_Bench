@@ -5,6 +5,7 @@ import type {
   ConversationWrite,
   ItemIdTaken,
   ItemWrite,
+  SavedBeside,
   SentWith,
   TurnWrite,
 } from "./session-records/changes.ts";
@@ -27,17 +28,29 @@ export interface TurnToRecord {
   readonly conversation: ConversationWrite;
   /** The message the Turn started with, as saved; null for a Turn the Harness started. */
   readonly message: ItemWrite | null;
+  /**
+   * Owes the Turn's second Snapshot, run in the transaction that saves the Turn's end; not for one
+   * whose first capture found no repository or no Git.
+   */
+  readonly oweSecondSnapshot: Effect.Effect<void>;
 }
 
-/**
- * What saving a further message into a Turn came to; a saved one has the title it gave the
- * Session as its first message with words.
- */
+/** What saving a further message into a Turn came to. */
 export type MessageTaking =
-  | { readonly _tag: "saved"; readonly firstTitle: string | null }
+  | { readonly _tag: "saved" }
   | { readonly _tag: "turnEnded" }
   | { readonly _tag: "requestOpen" }
   | { readonly _tag: "permissionModeChanged" };
+
+/** The user's answer to a Harness Request, as `StartedTurn.saveAnswer` saves it. */
+interface AnswerToSave {
+  /** The Harness Request, closed with the answer. */
+  readonly answered: ItemWrite;
+  /** The Turn that holds it, which can be another than the one that runs. */
+  readonly holder: Pick<StartedTurn, "noteAnswered">;
+  /** Whether the Permission Mode of the Turn that runs is not known from the answer on. */
+  readonly losesItsMode: boolean;
+}
 
 /** A Turn that DM Bench started, from the moment its message is saved. */
 export interface StartedTurn {
@@ -70,21 +83,28 @@ export interface StartedTurn {
   readonly saveMessage: (
     message: ItemWrite,
     setTo: SentWith & { readonly permissionMode: PermissionMode },
-    keep: Effect.Effect<void>,
+    keep: SavedBeside<never>["keep"],
   ) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
   readonly permissionMode: () => PermissionMode | null;
   /** Saves the Permission Mode the Turn runs in from now on; a failure leaves it in the one it had. */
   readonly runsIn: (permissionMode: PermissionMode) => Effect.Effect<void>;
+  /** The Harness Request of the Turn with that id that waits for its answer, if one does. */
+  readonly openRequest: (id: SessionItemId) => ItemWrite | undefined;
   /**
-   * Saves that the Turn's Permission Mode is not known from now on, where `admits` says yes, and
-   * `keep` in either case, all in one transaction in that order; whether it was admitted. A failure
-   * of any leaves the Turn in the mode it had.
+   * Saves an answer, and that this Turn's Permission Mode is not known from now on where the answer
+   * says so, as `beside` admits it, all in one transaction; whether it was admitted. A failure of any
+   * leaves the Harness Request open and the Turn in the mode it had.
    */
-  readonly losesItsMode: (
-    admits: Effect.Effect<boolean, AnswerRefused>,
-    keep: Effect.Effect<void>,
+  readonly saveAnswer: (
+    answer: AnswerToSave,
+    beside: SavedBeside<AnswerRefused>,
   ) => Effect.Effect<boolean, AnswerRefused>;
+  /**
+   * Takes a Harness Request of the Turn as saved with its answer, which no later report of it changes:
+   * neither one that the Harness gave it up, nor one with another answer.
+   */
+  readonly noteAnswered: (answered: ItemWrite) => void;
   /**
    * Hands the Turn the Host's stop with `handTheStop`, in one step with the check that its end is
    * not saved yet. The interrupted end that follows is no end of the Turn's: what the Harness
@@ -129,10 +149,4 @@ export interface StartedTurn {
    * end it held up was of the stream before, and no longer counts.
    */
   readonly movesOn: (keep: Effect.Effect<void>) => Effect.Effect<void>;
-  /**
-   * Once the Turn's end is saved, captures its second Snapshot and list of changes and saves both,
-   * uninterruptibly, once only; nothing for a Turn the Host cut, captured at the Host's next start,
-   * nor for one whose first capture found no repository or no Git.
-   */
-  readonly captureAfter: Effect.Effect<void>;
 }

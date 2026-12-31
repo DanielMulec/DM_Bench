@@ -796,6 +796,7 @@ describe("removing stored files", () => {
 
         yield* client.DeleteSession({ sessionId: deleted });
 
+        yield* untilRemoved(host, dataFolder, onlyDeleted.id);
         const kept = [shared.id, onlyOther.id, unsent.id];
         assert.sameMembers(filesIn(dataFolder), kept);
         assert.sameMembers(listedIds(dataFolder), kept);

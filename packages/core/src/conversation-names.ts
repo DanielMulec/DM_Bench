@@ -5,7 +5,7 @@
  */
 import { Duration, Effect, Option } from "effect";
 
-import type { HarnessAdapter } from "./harness-contract.ts";
+import type { ConversationNotNamed, HarnessAdapter } from "./harness-contract.ts";
 import type { Projects } from "./projects.ts";
 import type { ConversationName, SessionRecords } from "./session-records.ts";
 import type { SessionId } from "./shapes.ts";
@@ -61,8 +61,8 @@ export const triedAgain =
 
 /**
  * Writes the Session's title into its newest Harness Conversation's file once the Harness has
- * reported its id, as `nameToWrite` says. A failure, or a write given up at its limit, goes to the
- * log and keeps the name last written.
+ * reported its id, as `nameToWrite` says. A write that fails, or is given up at its limit, keeps the
+ * name last written.
  */
 export const writeNameIntoFile = Effect.fnUntraced(function* (
   nameConversation: NonNullable<HarnessAdapter["nameConversation"]>,
@@ -73,21 +73,19 @@ export const writeNameIntoFile = Effect.fnUntraced(function* (
     return;
   }
   const { conversation, title, workingFolder } = toWrite.value;
-  const named = yield* nameConversation({
+  yield* nameConversation({
     conversationId: toWrite.value.conversation.conversationId,
     workingFolder,
     name: title,
-  }).pipe(Effect.timeoutOption(nameLimit), Effect.result);
-  if (named._tag === "Failure") {
-    return yield* Effect.logWarning(
-      `The Harness Conversation was not named; ${triedAgain}.`,
-      named.failure.message,
-    );
-  }
-  if (Option.isNone(named.success)) {
-    return yield* Effect.logWarning(
-      `Naming the Harness Conversation was given up at its limit; ${triedAgain}.`,
-    );
-  }
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: nameLimit,
+      orElse: () =>
+        Effect.fail<ConversationNotNamed>({
+          _tag: "ConversationNotNamed",
+          message: "Naming the Harness Conversation was given up at its limit.",
+        }),
+    }),
+  );
   yield* write.records.keepNameWritten(conversation.id, title);
 });

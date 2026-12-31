@@ -95,11 +95,13 @@ export class WaitingRequests {
     return !this.#stopped && this.#waiting.get(id)?.offers(answer) === true;
   }
 
-  /** Hands the user's answer to the request; an answer it does not take is passed over. */
-  answer(id: SessionItemId, answer: RequestAnswer): void {
-    if (this.takes(id, answer)) {
+  /** Hands the user's answer to the request, once it takes it; whether it did. */
+  answer(id: SessionItemId, answer: RequestAnswer): boolean {
+    const takes = this.takes(id, answer);
+    if (takes) {
       this.#waiting.get(id)?.settle(answer);
     }
+    return takes;
   }
 
   /** Takes no answer from now on, as once the Turn was stopped, with which its stream ends. */

@@ -22,9 +22,9 @@ import { OwedWork } from "./owed-work.ts";
 import type { OwedWorkKind } from "./owed-work.ts";
 import { Projects } from "./projects.ts";
 import { Receipts } from "./receipts.ts";
-import { catchUpSecondSnapshots } from "./second-snapshots.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { Sending } from "./sending.ts";
+import { oweSecondSnapshotsOf } from "./sending/second-snapshots.ts";
 import { SessionRecords } from "./session-records.ts";
 import { Settings } from "./settings.ts";
 import { Snapshots } from "./snapshots.ts";
@@ -266,13 +266,11 @@ export const startHost = Effect.fn("startHost")(function* (
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
 
-  yield* Effect.flatMap(SessionRecords, (records) => records.closeLeftOpen).pipe(
-    Effect.provideContext(services),
-  );
-  yield* Effect.flatMap(OwedWork, (owedWork) => owedWork.takeUp).pipe(
-    Effect.provideContext(services),
-  );
-  yield* catchUpSecondSnapshots.pipe(Effect.provideContext(services), Effect.forkScoped);
+  yield* Effect.gen(function* () {
+    const [records, owedWork] = yield* Effect.all([SessionRecords, OwedWork]);
+    yield* records.closeLeftOpen(oweSecondSnapshotsOf(owedWork));
+    yield* owedWork.takeUp;
+  }).pipe(Effect.provideContext(services));
   const removeOldUnnamed = Effect.flatMap(StoredImages, (images) => images.removeOldUnnamed).pipe(
     Effect.provideContext(services),
   );

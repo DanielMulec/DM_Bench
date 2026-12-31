@@ -10,7 +10,7 @@ import type {
 } from "../harness-contract.ts";
 import { recordProjectTrust } from "../project-trust.ts";
 import type { ProjectTrustOn } from "../project-trust.ts";
-import type { SessionId } from "../shapes.ts";
+import type { SessionItemId } from "../shapes.ts";
 import { approvesPlan } from "../turn-items.ts";
 import type { StartedTurn } from "../started-turn.ts";
 import { leaveTheList } from "./owed-message.ts";
@@ -28,6 +28,7 @@ import {
 } from "./stream-tasks.ts";
 import { giveTurn, isOver, messagesOf, turnRuns, turnTakesReports } from "./stream-state.ts";
 import type { StreamState, StreamTurn } from "./stream-state.ts";
+import { confirmsTheAnswer, tellAllUnconfirmed, tellUnconfirmed } from "./unconfirmed-answers.ts";
 
 /**
  * How long the Host waits, when it stops, for its open streams and title calls to stop their
@@ -46,7 +47,12 @@ const textSaveInterval = Duration.millis(400);
 
 /** Reports `take` takes by themselves, apart from the Turn's own. */
 type NonTurnReport = {
-  readonly _tag: "ConversationNamed" | "MessageNeverRead" | "MessageTaken" | "PermissionModeTaken";
+  readonly _tag:
+    | "AnswerNotTaken"
+    | "ConversationNamed"
+    | "MessageNeverRead"
+    | "MessageTaken"
+    | "PermissionModeTaken";
 };
 
 const passedOver = (report: HarnessReport) =>
@@ -61,8 +67,10 @@ export type TurnStarted = Extract<HarnessReport, { readonly _tag: "TurnStarted" 
 export interface StreamRun {
   /** Runs a step under the permit of `taking`. */
   readonly whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>;
-  /** Runs a capture beside the stream, in the scope of what Sending runs. */
-  readonly beside: (capture: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
+  /** Runs the recording of Project Trust beside the stream, in the scope of what Sending runs. */
+  readonly beside: (recording: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
+  /** Captures the second Snapshot of a Turn whose end is saved, beside the stream. */
+  readonly captureSecond: (turn: StartedTurn) => Effect.Effect<Fiber.Fiber<void>>;
   /** The wait before the Harness may start, as the Slot says, or null once none is left. */
   readonly harnessWait: () => Effect.Effect<void> | null;
   /** Whether Project Trust is on for the Project of the Working Folder. */
@@ -144,7 +152,7 @@ export const runStream = (
     const afterIfItEnded = (turn: StartedTurn) =>
       Effect.suspend(() =>
         turn.ended() && !turn.cutByHost()
-          ? Effect.flatMap(beside(turn.captureAfter), (fiber) =>
+          ? Effect.flatMap(run.captureSecond(turn), (fiber) =>
               Effect.sync(() => {
                 afters.push(fiber);
               }),
@@ -285,6 +293,19 @@ export const runStream = (
           return Deferred.succeed(handed.answered, report);
         }),
       );
+    const unconfirmed = (request: SessionItemId) =>
+      whileTaking(Effect.suspend(() => tellUnconfirmed(stream, request, run.hostStops())));
+    const answerSettledBy = (report: ItemReported) =>
+      Effect.suspend(() => {
+        if (!stream.unconfirmed.has(report.id) || report.closing === null) {
+          return Effect.void;
+        }
+        if (!confirmsTheAnswer(report)) {
+          return unconfirmed(report.id);
+        }
+        stream.unconfirmed.delete(report.id);
+        return Effect.void;
+      });
     const take = (report: HarnessReport): Effect.Effect<void> => {
       switch (report._tag) {
         case "NameWritten":
@@ -319,10 +340,12 @@ export const runStream = (
         case "MessageNeverRead":
         case "MessageTaken":
           return takeOfMessage(report);
+        case "AnswerNotTaken":
+          return unconfirmed(report.request);
         case "ItemReported":
           return report.content._tag === "BackgroundTask"
             ? ofTasks(report, takeTask(report))
-            : takeOfSubagent(report);
+            : Effect.andThen(answerSettledBy(report), takeOfSubagent(report));
         default:
           return takeOfTurn(report);
       }
@@ -418,30 +441,19 @@ export const runStream = (
     });
     // The Turn's end and its tasks' closing are seen together, as with a reported end (#95).
     yield* whileTaking(
-      Effect.andThen(
-        endOfTheTurn,
-        Effect.suspend(() =>
-          closeOpenTasks(
-            stream,
-            stream.stoppedByUser ? "interrupted" : "cancelled",
-            run.hostStops(),
+      Effect.suspend(() => tellAllUnconfirmed(stream, run.hostStops())).pipe(
+        Effect.andThen(endOfTheTurn),
+        Effect.andThen(
+          Effect.suspend(() =>
+            closeOpenTasks(
+              stream,
+              stream.stoppedByUser ? "interrupted" : "cancelled",
+              run.hostStops(),
+            ),
           ),
         ),
+        Effect.andThen(afterIfItEnded(last.started)),
       ),
     );
     leaveTheList(messagesOf(last));
-    yield* afterIfItEnded(last.started);
   });
-
-export const keepWhileRunning = (
-  fibers: Map<SessionId, Fiber.Fiber<void>>,
-  sessionId: SessionId,
-  fiber: Fiber.Fiber<void>,
-) => {
-  fibers.set(sessionId, fiber);
-  fiber.addObserver(() => {
-    if (fibers.get(sessionId) === fiber) {
-      fibers.delete(sessionId);
-    }
-  });
-};

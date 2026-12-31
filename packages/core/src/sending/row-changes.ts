@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { SessionNotFound } from "../shapes.ts";
 import { renameRequest, seenRequest } from "./client-requests.ts";
 import type { Rename, Seen } from "./client-requests.ts";
-import { writeTitle } from "./naming.ts";
+import { oweName } from "./naming.ts";
 import { refuseRename } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 
@@ -14,8 +14,14 @@ export const renameSession = (state: SendingState, asked: Rename) =>
         state.deletions.has(asked.sessionId)
           ? refuseRename("sessionNotFound", "The Host has no such Session.")
           : Effect.andThen(
-              state.projects.rename(asked.sessionId, asked.title, keep()),
-              state.taking.withPermit(writeTitle(state, asked.sessionId)),
+              state.taking.withPermit(
+                state.projects.rename(
+                  asked.sessionId,
+                  asked.title,
+                  Effect.andThen(keep(), oweName(state, asked.sessionId)),
+                ),
+              ),
+              state.owedWork.wake(asked.sessionId),
             ),
       ),
     ),

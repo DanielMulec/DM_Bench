@@ -13,8 +13,8 @@ export interface SubagentOfTask {
 export interface StreamTasks {
   /** Its open Background Tasks, each with the Turn that started it, which holds it. */
   readonly tasks: Map<SessionItemId, StartedTurn>;
-  /** Its open Background Tasks whose stop was handed over, which is handed once for each. */
-  readonly stopsHanded: Set<SessionItemId>;
+  /** Its open Background Tasks whose stop the user asked for, which is handed over once for each. */
+  readonly stopsAsked: Set<SessionItemId>;
   /**
    * The subagents of its Background Tasks, and their own subagents, by the Session Item of the
    * tool call that started each: the task, and the Turn that holds it, into which what a
@@ -61,7 +61,7 @@ export const noteHolder = (
     stream.tasks.set(task.id, holder);
   } else {
     stream.tasks.delete(task.id);
-    stream.stopsHanded.delete(task.id);
+    stream.stopsAsked.delete(task.id);
   }
   const call = task.content._tag === "BackgroundTask" ? task.content.toolCall : null;
   if (holder !== undefined && call !== null) {
@@ -112,7 +112,7 @@ export const closeOpenTasks = (
   Effect.suspend(() => {
     const holders = new Set(stream.tasks.values());
     stream.tasks.clear();
-    stream.stopsHanded.clear();
+    stream.stopsAsked.clear();
     stream.subagents.clear();
     stream.parents.clear();
     return hostStops

@@ -14,6 +14,7 @@ import { refOf } from "./snapshots/capture.ts";
 import type { SnapshotPlace, TurnSide } from "./snapshots/capture.ts";
 import { makeCaptures } from "./snapshots/captures.ts";
 import { git } from "./snapshots/git.ts";
+import type { GitFailed } from "./snapshots/git.ts";
 import { linesBetween } from "./snapshots/lines.ts";
 import { changesBetween } from "./snapshots/list.ts";
 
@@ -89,9 +90,12 @@ export class Snapshots extends Context.Service<
     /**
      * Removes the refs of the Session's Snapshots from the folder's repository, found as Git
      * finds it, also once the folder itself is gone, after the captures in the folder that run
-     * or wait, within a minute; one that fails goes to the log.
+     * or wait, within a minute; one that fails goes to the log too.
      */
-    readonly removeSnapshotsOf: (folder: string, sessionId: SessionId) => Effect.Effect<void>;
+    readonly removeSnapshotsOf: (
+      folder: string,
+      sessionId: SessionId,
+    ) => Effect.Effect<void, GitFailed>;
     /** The list of changes from one Snapshot to the other, none when Git could not tell it. */
     readonly changesBetween: (
       folder: string,

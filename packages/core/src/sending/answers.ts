@@ -1,21 +1,27 @@
 import { Effect, Option, Queue, Schema } from "effect";
 
+import { owedPieces } from "../owed-work.ts";
+import type { OwedWorkKind } from "../owed-work.ts";
 import type { KeepReceipt } from "../receipts.ts";
-import { Deny, KeepPlanning, RequestAnswer, takesKindOf } from "../shapes.ts";
-import type {
-  AnswerRefused,
-  AskedQuestion,
+import type { ItemWrite, SavedBeside } from "../session-records/changes.ts";
+import {
+  answeredRequest,
+  Deny,
   HarnessRequest,
+  KeepPlanning,
   PermissionMode,
-  QuestionAnswer,
-  SessionItem,
+  RequestAnswer,
+  SessionItemId,
+  takesKindOf,
 } from "../shapes.ts";
+import type { AnswerRefused, AskedQuestion, QuestionAnswer, SessionItem } from "../shapes.ts";
 import { answerRequest } from "./client-requests.ts";
 import type { Answer } from "./client-requests.ts";
 import { refuseAnswer } from "./refusals.ts";
 import { turnRuns } from "./stream-state.ts";
 import { taskOfSubagent } from "./stream-tasks.ts";
-import type { StreamState } from "./stream-state.ts";
+import type { AnsweredRequest, StreamState } from "./stream-state.ts";
+import { tellUnconfirmed } from "./unconfirmed-answers.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -87,7 +93,7 @@ const checkItIsWaitedFor = (
   if (item?.content._tag !== "HarnessRequest") {
     return refuseAnswer("requestNotFound", "The Session holds no such Harness Request.");
   }
-  if (item.closing !== null || stream?.answered.has(item.id) === true) {
+  if (item.closing !== null) {
     return refuseNotOpen;
   }
   const notOfferedBecause = whyNotOffered(item.content, answer);
@@ -122,19 +128,43 @@ const approvesInAnotherMode = (
 
 const sameAnswer = Schema.toEquivalence(RequestAnswer);
 
-const givenBefore = (
-  item: SessionItem | undefined,
-  stream: StreamState | undefined,
-): RequestAnswer | null => {
-  if (item?.content._tag !== "HarnessRequest") {
-    return null;
+const givenBefore = (item: SessionItem | undefined): RequestAnswer | null =>
+  item?.content._tag === "HarnessRequest" ? item.content.request.answer : null;
+
+const withTheAnswer = (item: ItemWrite, answer: RequestAnswer): ItemWrite =>
+  item.content._tag === "HarnessRequest"
+    ? {
+        ...item,
+        closing: "completed",
+        content: new HarnessRequest({ request: answeredRequest(item.content.request, answer) }),
+      }
+    : item;
+
+const answeredIn = (
+  stream: StreamState,
+  itemId: SessionItemId,
+  answer: RequestAnswer,
+): AnsweredRequest | undefined => {
+  const ofTasks = [...stream.subagents.values()].map(({ holder }) => holder);
+  for (const holder of [stream.turn.started, ...ofTasks]) {
+    const open = holder.openRequest(itemId);
+    if (open !== undefined) {
+      return { answered: withTheAnswer(open, answer), holder };
+    }
   }
-  return item.closing === null
-    ? (stream?.answered.get(item.id) ?? null)
-    : item.content.request.answer;
+  return undefined;
 };
 
-const handAnswer = Effect.fnUntraced(function* (
+const answers = owedPieces(
+  "answerRequest",
+  Schema.Struct({
+    request: SessionItemId,
+    answer: RequestAnswer,
+    permissionMode: PermissionMode,
+  }),
+);
+
+const saveAnswer = Effect.fnUntraced(function* (
   state: SendingState,
   given: Answer,
   keep: KeepReceipt<void>,
@@ -152,47 +182,81 @@ const handAnswer = Effect.fnUntraced(function* (
     state.records.item(sessionId, itemId),
     (found) => {
       const item = Option.getOrUndefined(found);
-      const before = givenBefore(item, stream);
+      const before = givenBefore(item);
       return before !== null && sameAnswer(before, answer)
         ? Effect.succeed(false)
         : Effect.as(checkItIsWaitedFor(item, stream, answer), true);
     },
   );
-  const losesItsMode =
-    stream !== undefined && approvesInAnotherMode(answer, permissionMode, stream);
-  // An answer taken reaches the Harness, also when its Client goes away meanwhile (#94).
-  yield* Effect.uninterruptible(
+  const answered = stream === undefined ? undefined : answeredIn(stream, itemId, answer);
+  if (stream === undefined || answered === undefined) {
+    return yield* state.records.inOneStep(
+      Effect.flatMap(admits, (isNew) => (isNew ? refuseNotOpen : keep())),
+    );
+  }
+  const losesItsMode = approvesInAnotherMode(answer, permissionMode, stream);
+  const beside: SavedBeside<AnswerRefused> = {
+    admits,
+    keep: ({ admitted }) =>
+      Effect.andThen(
+        keep(),
+        admitted
+          ? state.owedWork.owe(sessionId, answers.owes({ request: itemId, answer, permissionMode }))
+          : Effect.void,
+      ),
+  };
+  return yield* Effect.uninterruptible(
     Effect.gen(function* () {
-      const isNew = yield* losesItsMode
-        ? stream.turn.started.losesItsMode(admits, keep())
-        : state.records.inOneStep(Effect.tap(admits, keep()));
-      if (!isNew || stream === undefined) {
+      if (!(yield* stream.turn.started.saveAnswer({ ...answered, losesItsMode }, beside))) {
         return;
       }
-      stream.answered.set(itemId, answer);
+      stream.unconfirmed.set(itemId, answered);
       if (losesItsMode) {
         stream.turn.pendingModeRequest = itemId;
       }
-      yield* Queue.offer(stream.inputs, {
-        _tag: "AnswerRequest",
-        request: itemId,
-        answer,
-        permissionMode,
-      });
+      yield* state.owedWork.wake(sessionId);
     }),
   );
 });
 
 /**
- * Hands the answer to the stream whose Turn waits on the Harness Request, with words that say
- * nothing taken as no words, and with the Permission Mode the Session is set to at that moment. An
- * answer equal to the one the Harness Request was given is taken as given, and not handed again.
+ * Saves the answer of the Harness Request on which a Turn waits, with words that say nothing taken as
+ * no words, and owes it to the Harness, with the Permission Mode the Session is set to at that moment.
+ * An answer equal to the one the request was given is taken as given, and not handed again.
  */
 export const takeAnswer = (state: SendingState, asked: Answer) =>
   state.receipts.once(
     answerRequest(asked, () => state.hostStops),
     (keep) =>
       state.taking.withPermit(
-        handAnswer(state, { ...asked, answer: tidiedAnswer(asked.answer) }, keep),
+        saveAnswer(state, { ...asked, answer: tidiedAnswer(asked.answer) }, keep),
       ),
   );
+
+/**
+ * Handing the Harness an answer, once: to the stream on which it was given, and to no later one. A
+ * stream that takes it no more leaves it unconfirmed.
+ */
+export const handingAnswers = (state: SendingState): OwedWorkKind =>
+  answers.kind({
+    atHostStart: "cancelled",
+    carryOut: (sessionId, { answer, permissionMode, request }) =>
+      state.taking.withPermit(
+        Effect.suspend(() => {
+          const stream = state.streams.get(sessionId);
+          if (stream === undefined || !stream.unconfirmed.has(request)) {
+            return Effect.void;
+          }
+          return stream.phase === "ended" || stream.turn.stopping
+            ? tellUnconfirmed(stream, request, state.hostStops)
+            : Effect.asVoid(
+                Queue.offer(stream.inputs, {
+                  _tag: "AnswerRequest",
+                  request,
+                  answer,
+                  permissionMode,
+                }),
+              );
+        }),
+      ),
+  });

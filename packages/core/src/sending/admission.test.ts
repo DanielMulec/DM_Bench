@@ -350,7 +350,7 @@ describe("a request taken by the Host", () => {
   }
 
   it.effect(
-    "as an answer equal to the one handed over is compared with the one then recorded",
+    "as an answer is compared with the one saved, which no later word of the Harness's changes",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
@@ -372,22 +372,22 @@ describe("a request taken by the Host", () => {
         );
         const closedAsItArrived = isClosedInTheDatabase(dataFolder, backgroundRequestId);
         yield* holding.letGo;
-        const asHanded = yield* Fiber.join(comparing);
-        const asRecorded = yield* Effect.exit(
+        const asSaved = yield* Fiber.join(comparing);
+        const asTheHarnessSaid = yield* Effect.exit(
           client.AnswerRequest({ ...answer, answer: new Deny({ words: null }) }),
         );
 
-        assert.isFalse(closedAsItArrived);
-        assert.strictEqual(refusalOf(asHanded), "requestNotOpen");
-        assert.isTrue(Exit.isSuccess(asRecorded));
+        assert.isTrue(closedAsItArrived);
+        assert.isTrue(Exit.isSuccess(asSaved));
+        assert.strictEqual(refusalOf(asTheHarnessSaid), "requestNotOpen");
         assert.deepStrictEqual(fixture.seen.inputs, ["AnswerRequest"]);
       }),
   );
 
-  // However far the answer has come as the record of its Harness Request is closed with another.
+  // However far the answer has come as the record of its Harness Request gets another.
   for (const steps of [0, 1, 2, 3, 4, 5, 6, 7]) {
     it.effect(
-      `as an answer accepted only for a request then open, closed at its step ${steps}`,
+      `as an answer accepted a second time only while the record holds it, changed at its step ${steps}`,
       () =>
         Effect.gen(function* () {
           const fixture = warmAdapterFixture();
@@ -398,7 +398,7 @@ describe("a request taken by the Host", () => {
           fixture.takeAnswersClosingNothing();
           const answer = { sessionId, itemId: backgroundRequestId, answer: new Allow({}) };
           yield* client.AnswerRequest(answer);
-          noteAtEachReceipt(dataFolder, backgroundRequestId, "closing");
+          noteAtEachReceipt(dataFolder, backgroundRequestId, "content ->> '$.request.answer._tag'");
 
           const holding = yield* database.hold;
           const answering = yield* onItsWay(client, client.AnswerRequest(answer));
@@ -410,7 +410,7 @@ describe("a request taken by the Host", () => {
           const kept = notedIn(dataFolder);
 
           assert.deepStrictEqual(kept, [
-            Exit.isSuccess(answered) ? ["accepted", null] : ["refused", "completed"],
+            Exit.isSuccess(answered) ? ["accepted", "Allow"] : ["refused", "Deny"],
           ]);
           // Its first step looks for its Receipt, and by the last it is through.
           if (steps === 0 || steps === 7) {

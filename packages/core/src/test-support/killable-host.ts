@@ -3,7 +3,7 @@ import { writeSync } from "node:fs";
 
 import { startHost } from "../host.ts";
 import type { HostModule } from "../host.ts";
-import { StandsStill, tellTheTest, throwawayFolderAt } from "./host-process.ts";
+import { listStandsStill, StandsStill, tellTheTest, throwawayFolderAt } from "./host-process.ts";
 import { access, warmAdapterFixture } from "./warm-streams.ts";
 
 const [, , dataFolder = "", standsStill] = process.argv;
@@ -37,12 +37,29 @@ const moduleWhere = (still: typeof StandsStill.Type): HostModule => {
       return warmAdapterFixture(Duration.zero, () =>
         Effect.andThen(Console.log(tellTheTest({ _tag: "StreamAsked" })), Effect.never),
       ).module;
+    case "theTitles":
+      return warmAdapterFixture(undefined, undefined, {
+        makeTitle: () =>
+          Effect.andThen(Console.log(tellTheTest({ _tag: "TitleAsked" })), Effect.never),
+        nameConversation: () => Effect.never,
+        namesOnStream: true,
+      }).module;
   }
 };
 
+const standingStill = listStandsStill.kind({
+  atHostStart: "cancelled",
+  carryOut: () => Effect.andThen(Console.log(tellTheTest({ _tag: "OwedWorkWaits" })), Effect.never),
+});
+
 const runHostOn = (folder: string, still: typeof StandsStill.Type) =>
   Effect.scoped(
-    startHost({ dataFolder: folder, port: 0, access, modules: [moduleWhere(still)] }).pipe(
+    startHost({
+      dataFolder: folder,
+      port: 0,
+      access,
+      modules: [{ ...moduleWhere(still), owedWork: [standingStill] }],
+    }).pipe(
       Effect.tap(({ url }) => Console.log(tellTheTest({ _tag: "Ready", url }))),
       Effect.andThen(Effect.never),
     ),

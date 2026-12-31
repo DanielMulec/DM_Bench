@@ -168,3 +168,42 @@ export const takesKindOf = (request: HarnessRequest["request"], answer: RequestA
       return Schema.is(PlanAnswer)(answer);
   }
 };
+
+/**
+ * The request with the user's answer recorded in it, or with none when the Harness no longer waited
+ * for one; an answer of a kind the request does not take is none.
+ */
+export const answeredRequest = (
+  request: HarnessRequest["request"],
+  answer: RequestAnswer | null,
+): HarnessRequest["request"] => {
+  switch (request._tag) {
+    case "Permission": {
+      const { asked, blockedPath, change, detail, reason, sentence, tool, toolCall } = request;
+      return new Permission({
+        tool,
+        asked,
+        detail,
+        change,
+        toolCall,
+        sentence,
+        reason,
+        blockedPath,
+        offersAllowForSession: request.offersAllowForSession,
+        answer: Schema.is(PermissionAnswer)(answer) ? answer : null,
+      });
+    }
+    case "Question":
+      return new Question({
+        questions: request.questions,
+        toolCall: request.toolCall,
+        answer: Schema.is(QuestionAnswers)(answer) ? answer : null,
+      });
+    case "PlanApproval":
+      return new PlanApproval({
+        plan: request.plan,
+        toolCall: request.toolCall,
+        answer: Schema.is(PlanAnswer)(answer) ? answer : null,
+      });
+  }
+};

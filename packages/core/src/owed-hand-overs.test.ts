@@ -35,6 +35,7 @@ import {
   takenInSilence,
   taskId,
   throwawayDataFolder,
+  untilDoneOnTheClock,
   untilEnded,
   untilSeen,
   untilWhole,
@@ -1049,7 +1050,7 @@ describe("a kind of owed work a Module adds", () => {
         const fixture = warmAdapterFixture();
         const withKinds = { module: { ...fixture.module, owedWork: [again, lost] } };
         const { client } = yield* hostOfItsOwn(withKinds, dataFolder);
-        yield* untilSeen(client, () => done.length === 2);
+        yield* untilDoneOnTheClock(client, () => done.length === 2);
         yield* send(client, sessionId, "Hello.");
         yield* untilEnded(client, sessionId, 1);
 

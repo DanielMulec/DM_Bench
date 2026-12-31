@@ -1,14 +1,5 @@
-import {
-  AskedQuestion,
-  Permission,
-  PermissionAnswer,
-  PlanAnswer,
-  PlanApproval,
-  Question,
-  QuestionAnswers,
-  QuestionOption,
-} from "@dm-bench/core/shapes";
-import type { RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
+import { AskedQuestion, PlanApproval, Question, QuestionOption } from "@dm-bench/core/shapes";
+import type { Permission, SessionItemId } from "@dm-bench/core/shapes";
 import { Option, Schema } from "effect";
 
 /** What Claude Code tells when it asks whether a tool may run, as far as a request shows it. */
@@ -98,45 +89,6 @@ export const userRequestOf = (
       });
     default:
       return null;
-  }
-};
-
-/**
- * The request with the user's answer recorded in it, or with none when Claude Code no longer
- * waited for one; an answer the request does not offer is none.
- */
-export const answeredRequest = (
-  request: AskedRequest,
-  answer: RequestAnswer | null,
-): AskedRequest => {
-  switch (request._tag) {
-    case "Permission": {
-      const { asked, blockedPath, change, detail, reason, sentence, tool, toolCall } = request;
-      return new Permission({
-        tool,
-        asked,
-        detail,
-        change,
-        toolCall,
-        sentence,
-        reason,
-        blockedPath,
-        offersAllowForSession: request.offersAllowForSession,
-        answer: Schema.is(PermissionAnswer)(answer) ? answer : null,
-      });
-    }
-    case "Question":
-      return new Question({
-        questions: request.questions,
-        toolCall: request.toolCall,
-        answer: Schema.is(QuestionAnswers)(answer) ? answer : null,
-      });
-    case "PlanApproval":
-      return new PlanApproval({
-        plan: request.plan,
-        toolCall: request.toolCall,
-        answer: Schema.is(PlanAnswer)(answer) ? answer : null,
-      });
   }
 };
 

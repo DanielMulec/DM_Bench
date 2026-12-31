@@ -195,7 +195,7 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
               duration: Duration.minutes(1),
               orElse: () => Effect.fail(ranAMinute),
             }),
-            Effect.catchTag("GitFailed", (failed) =>
+            Effect.tapError((failed) =>
               Effect.logWarning("The refs of a deleted Session's Snapshots stay.", failed),
             ),
           );

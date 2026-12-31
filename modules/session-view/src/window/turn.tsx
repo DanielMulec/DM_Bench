@@ -14,6 +14,7 @@ import { ChangesCard } from "./changes-card.tsx";
 import { CompactionLine } from "./compaction-line.tsx";
 import { duration } from "./duration.ts";
 import { useNowEachSecond } from "./now.tsx";
+import { AnswerUnconfirmedLine } from "./quiet-notices.tsx";
 import { TaskRow } from "./task-row.tsx";
 import { EndOfTurn } from "./turn-end.tsx";
 import { turnSummary } from "./turn-summary.ts";
@@ -53,6 +54,8 @@ const KeptInSight = ({
       );
     case "Compaction":
       return <CompactionLine compaction={kept.item.content} />;
+    case "AnswerUnconfirmed":
+      return <AnswerUnconfirmedLine item={kept.item} turnRuns={false} />;
     default:
       return <DecisionView {...kept} />;
   }

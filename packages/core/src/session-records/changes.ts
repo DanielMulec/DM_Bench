@@ -1,4 +1,5 @@
 import { Data } from "effect";
+import type { Effect } from "effect";
 
 import type { SubagentOfItem } from "../harness-contract.ts";
 import type {
@@ -107,3 +108,21 @@ export interface Changes {
 export class ItemIdTaken extends Data.TaggedError("ItemIdTaken")<{
   readonly id: SessionItemId;
 }> {}
+
+export interface Saved {
+  /**
+   * The title the save gave the Session from the first message it saved, or null when it gave
+   * none, as when it held no first message or the Session already had a title.
+   */
+  readonly firstTitle: string | null;
+  /** Whether the save was admitted, as every one is that comes with no check of its own. */
+  readonly admitted: boolean;
+}
+
+/** What goes into the transaction of a save, beside its changes. */
+export interface SavedBeside<E> {
+  /** Runs last, also where the changes are not admitted, with what the save came to. */
+  readonly keep: (saved: Saved) => Effect.Effect<void>;
+  /** Runs first: where it says no, the changes are not written, and where it fails nothing is. */
+  readonly admits?: Effect.Effect<boolean, E>;
+}

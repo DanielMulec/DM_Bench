@@ -2,7 +2,8 @@ import { Clock, Deferred, Effect, Latch, Queue } from "effect";
 import type { Fiber } from "effect";
 
 import type { HarnessStream, NameAnswer, StreamInput, TurnIdentity } from "../harness-contract.ts";
-import type { RequestAnswer, SessionItemId } from "../shapes.ts";
+import type { ItemWrite } from "../session-records/changes.ts";
+import type { SessionItemId } from "../shapes.ts";
 import type { StartedTurn } from "../started-turn.ts";
 import type { FirstMessage, OwedMessage } from "./owed-message.ts";
 import type { StreamTasks } from "./stream-tasks.ts";
@@ -13,10 +14,12 @@ export interface StreamTurn {
   /** Which Turn it is to the Harness Adapter, as a message sent into it says. */
   readonly identity: TurnIdentity;
   /**
-   * Whether the user's stop was handed to the Turn, after which neither it nor a Background Task's
-   * subagent on its stream takes an answer.
+   * Whether a stop was asked of the Turn, after which neither it nor a Background Task's subagent on
+   * its stream takes an answer.
    */
   stopping: boolean;
+  /** Whether that stop was handed to the Harness Adapter. */
+  stopHanded: boolean;
   /** Done once `stopping` is. */
   readonly stopAsked: Deferred.Deferred<void>;
   /**
@@ -55,6 +58,12 @@ interface GivenInput {
   readonly input: StreamInput;
   /** The message the input hands over; null for an input that hands over none. */
   readonly handed: HandedMessage | null;
+}
+
+/** A Harness Request as the user answered it, with the Turn that holds it. */
+export interface AnsweredRequest {
+  readonly answered: ItemWrite;
+  readonly holder: StartedTurn;
 }
 
 /** A name handed to the stream (`NameConversation`) whose answer is waited for. */
@@ -98,11 +107,8 @@ export interface StreamState extends StreamTasks {
    * its open Background Tasks close as interrupted as that Turn ends, or as the stream does.
    */
   stoppedByUser: boolean;
-  /**
-   * The answer each Harness Request was handed on it. Once the request is closed, the answer its
-   * Session Record holds is the one it was given.
-   */
-  readonly answered: Map<SessionItemId, RequestAnswer>;
+  /** The Harness Requests answered on it whose answer the Harness did not confirm yet. */
+  readonly unconfirmed: Map<SessionItemId, AnsweredRequest>;
   /**
    * The messages handed over on it that its Harness Adapter told nothing of yet, each with its
    * Turn, which can have ended since.
@@ -134,11 +140,6 @@ export interface StreamState extends StreamTasks {
    * went on in after it refused a resume, to be kept once that conversation is recorded.
    */
   namedAhead: { readonly conversationId: string; readonly name: string } | null;
-  /**
-   * Whether it waits for a name write to end before it starts, until then taking no name, and
-   * having none written into the conversation's file.
-   */
-  waitsForNaming: boolean;
 }
 
 export interface OpenStream extends StreamState {
@@ -182,10 +183,10 @@ export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     phase: "open",
     stoppedByUser: false,
     tasks: new Map(),
-    stopsHanded: new Set(),
+    stopsAsked: new Set(),
     subagents: new Map(),
     parents: new Map(),
-    answered: new Map(),
+    unconfirmed: new Map(),
     unsettled: new Map(),
     takenBackAtTheStop: [],
     endsUnread: false,
@@ -197,6 +198,5 @@ export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     namesHanded: 0,
     namesHandedAtTurn: 0,
     namedAhead: null,
-    waitsForNaming: false,
   } satisfies StreamState;
 });

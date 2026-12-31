@@ -1,10 +1,10 @@
 import type { ItemReported, SubagentOfItem } from "@dm-bench/core/host";
-import { HarnessRequest, Permission } from "@dm-bench/core/shapes";
+import { answeredRequest, HarnessRequest, Permission } from "@dm-bench/core/shapes";
 import type { RequestAnswer, SessionItemId } from "@dm-bench/core/shapes";
 
 import { fileChangeOf } from "../file-change.ts";
 import { permissionDetailOf } from "../permission-detail.ts";
-import { answeredRequest, askedOf, presentOrNull, userRequestOf } from "./asked-requests.ts";
+import { askedOf, presentOrNull, userRequestOf } from "./asked-requests.ts";
 import type { AskedRequest, ToolAsk } from "./asked-requests.ts";
 import { itemReported, requestItemId, toolItemId } from "./items.ts";
 import type { ToolCalls } from "./tool-calls.ts";

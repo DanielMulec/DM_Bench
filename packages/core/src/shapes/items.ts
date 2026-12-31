@@ -141,6 +141,18 @@ export class Compaction extends Schema.TaggedClass<Compaction, { readonly brand:
 ) {}
 
 /**
+ * The Harness did not confirm the user's answer to a Harness Request, which keeps the answer and stays
+ * closed: its Harness Adapter could not hand it over, or gave no word of it before its stream ended.
+ */
+export class AnswerUnconfirmed extends Schema.TaggedClass<
+  AnswerUnconfirmed,
+  { readonly brand: unique symbol }
+>()("AnswerUnconfirmed", {
+  /** The Session Item of the Harness Request. */
+  request: SessionItemId,
+}) {}
+
+/**
  * A Session Item of a kind this DM Bench does not know, such as one a newer DM Bench saved,
  * kept by the tag of its kind. No view draws it.
  */
@@ -160,6 +172,7 @@ const knownKinds = [
   BackgroundTask,
   TodoList,
   Compaction,
+  AnswerUnconfirmed,
 ] as const;
 
 const knownTags: ReadonlySet<string> = new Set([

@@ -3,16 +3,17 @@ import { Effect, Option, Queue } from "effect";
 import type { SlotFilling } from "../harness-slot.ts";
 import type { KeepReceipt } from "../receipts.ts";
 import { QueuedMessageId, startsWithSlashCommand } from "../shapes.ts";
-import { handOverNext, oweHandOver } from "./hand-over.ts";
+import { handOverNext } from "./hand-over.ts";
 import { storedOf } from "./images.ts";
 import type { ImageOfMessage } from "./images.ts";
+import { oweForMessage } from "./making-titles.ts";
 import { savedAndOwed } from "./message.ts";
 import type { SentMessage } from "./message.ts";
 import { nextTurnOf } from "./next-turn.ts";
 import type { Asked } from "./next-turn.ts";
 import { refuse, refuseHeldBack, refuseTaken } from "./refusals.ts";
 import { settingsForTurn } from "./settings-change.ts";
-import { startTitleCall, startTurnFor } from "./starting.ts";
+import { startTurnFor } from "./starting.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -63,7 +64,7 @@ const queueMessage = Effect.fnUntraced(function* (
     .save(
       sessionId,
       { queue: [{ _tag: "Released" }, { _tag: "AddedLast", message }] },
-      { keep: keep(undefined) },
+      { keep: () => keep(undefined) },
     )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
 });
@@ -83,10 +84,11 @@ const sendIntoRunningTurn = Effect.fnUntraced(function* (
   const { settings: setTo, revision } = yield* settingsForTurn(state, message.sessionId);
   const { owed, saved } = savedAndOwed(message, named, last.started.id);
   const taking = yield* last.started
-    .saveMessage(
-      saved,
-      setTo,
-      Effect.andThen(keep(undefined), oweHandOver(state, message.sessionId, message.itemId)),
+    .saveMessage(saved, setTo, (asSaved) =>
+      Effect.andThen(
+        keep(undefined),
+        oweForMessage(state, message.sessionId, message.itemId)(asSaved),
+      ),
     )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
   if (taking._tag === "permissionModeChanged") {
@@ -110,7 +112,6 @@ const sendIntoRunningTurn = Effect.fnUntraced(function* (
       message: owed.message,
     });
     yield* handOverNext(state, message.sessionId, owed);
-    yield* startTitleCall(state, message, taking.firstTitle);
   }
   return taking._tag;
 });

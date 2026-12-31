@@ -20,7 +20,7 @@ export const refusalOf = (exit: Exit.Exit<unknown, { readonly _tag: string }>) =
 
 /** Runs `run` on a connection of its own to the database in the Data Folder. */
 export const inDatabase = <A>(dataFolder: string, run: (db: DatabaseSync) => A): A => {
-  const db = new DatabaseSync(join(dataFolder, databaseFileName));
+  const db = new DatabaseSync(join(dataFolder, databaseFileName), { timeout: 5000 });
   try {
     return run(db);
   } finally {

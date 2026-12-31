@@ -1,6 +1,7 @@
 import {
   Clock,
   Context,
+  Data,
   Duration,
   Effect,
   FileSystem,
@@ -11,6 +12,8 @@ import {
 } from "effect";
 import type { Cause } from "effect";
 import { SqlSchema } from "effect/sql";
+import { isSqlError } from "effect/sql/SqlError";
+import type { SqlError } from "effect/sql/SqlError";
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
 
@@ -32,6 +35,11 @@ export class ImageNotStored extends Schema.TaggedError<
   reason: Schema.Literals(["typeNotTaken", "tooLarge"] satisfies ReadonlyArray<ImageRefusal>),
   message: Schema.String,
 }) {}
+
+/** Stored files that were to be removed and are still there. */
+export class FilesNotRemoved extends Data.TaggedError("FilesNotRemoved")<{
+  readonly ids: ReadonlyArray<ImageId>;
+}> {}
 
 /** An image's bytes, under the type the Host told from them. */
 export interface ImageBytes {
@@ -59,7 +67,7 @@ export class StoredImages extends Context.Service<
     /** The images the Session's saved messages name, queued or not; none, logged, where they cannot be read. */
     readonly namedIn: (sessionId: SessionId) => Effect.Effect<ReadonlyArray<ImageId>>;
     /** Removes each of these images that no saved message names, queued or not, its file and its listing. */
-    readonly removeUnnamed: (ids: ReadonlyArray<ImageId>) => Effect.Effect<void>;
+    readonly removeUnnamed: (ids: ReadonlyArray<ImageId>) => Effect.Effect<void, FilesNotRemoved>;
     /**
      * Runs `use` while no stored file is removed, once each of these images is still listed and
      * has its file, and gives its result; none, without running it, when one has not. Saving a
@@ -167,15 +175,16 @@ export class StoredImages extends Context.Service<
           fs.remove(join(folder, id), { force: true }).pipe(
             Effect.andThen(sql`DELETE FROM stored_files WHERE id = ${id}`),
             Effect.uninterruptible,
+            Effect.as<ReadonlyArray<ImageId>>([]),
             Effect.catchCause((cause) =>
-              Effect.logWarning("A stored file could not be removed.", id, cause),
+              Effect.as(Effect.logWarning("A stored file could not be removed.", id, cause), [id]),
             ),
           );
 
         const removeEachUnnamed = (
           ids: ReadonlyArray<ImageId>,
           unlisted: ReadonlyArray<ImageId> = [],
-        ) =>
+        ): Effect.Effect<void, FilesNotRemoved | SqlError> =>
           ids.length + unlisted.length === 0
             ? Effect.void
             : removing.withPermit(
@@ -184,18 +193,18 @@ export class StoredImages extends Context.Service<
                   const stillUnlisted = yield* Effect.filter(unlisted, (id) =>
                     Effect.map(find(id), Option.isNone),
                   );
-                  yield* Effect.forEach(
+                  const left = yield* Effect.forEach(
                     [...ids, ...stillUnlisted].filter((id) => !named.includes(id)),
                     removeOne,
-                    { discard: true },
                   );
+                  if (left.flat().length > 0) {
+                    return yield* new FilesNotRemoved({ ids: left.flat() });
+                  }
                 }),
               );
 
         const removeUnnamed = (ids: ReadonlyArray<ImageId>) =>
-          removeEachUnnamed(ids).pipe(
-            logFailure("The files of a deleted Session could not be removed."),
-          );
+          Effect.catchIf(removeEachUnnamed(ids), isSqlError, Effect.die);
 
         const filesInFolder = fs
           .readDirectory(folder)

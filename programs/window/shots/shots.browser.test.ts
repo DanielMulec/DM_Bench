@@ -3,7 +3,15 @@ import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/cl
 import type { HostClient, ShellChannel } from "@dm-bench/core/client";
 import { imagesKeptOf } from "@dm-bench/core/test-unsent";
 import { text } from "@dm-bench/core/texts";
-import { Allow, AllowForSession, Deny, SessionItemId } from "@dm-bench/core/shapes";
+import {
+  Allow,
+  AllowForSession,
+  Deny,
+  OwnAnswer,
+  PickedOptions,
+  QuestionAnswers,
+  SessionItemId,
+} from "@dm-bench/core/shapes";
 import type { OptionPicks, PermissionMode, SessionId } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
 import { Effect, Redacted, Stream } from "effect";
@@ -265,8 +273,9 @@ const oneSession = async (
   title: string,
   height = 900,
   usersOwnCommands: HostOptions["usersOwnCommands"] = [],
+  options: HostOptions = {},
 ) => {
-  const host = await startHost({ recording, usersOwnCommands });
+  const host = await startHost({ recording, usersOwnCommands, ...options });
   const id = await startSession(host, app, recording);
   await rename(host, id, title);
   const opened = openWindow(await addressOf(host, id), height);
@@ -601,6 +610,39 @@ describe("the Window's states, in Light and Dark", () => {
     await noRequestCardIn(opened);
     await expect.element(workedLineIn(opened)).toBeVisible();
     await shoot(opened, "10-question-answered");
+  });
+
+  it("an answer the Harness did not confirm, while the Turn runs and once it was stopped", async () => {
+    const recording = "question-answered";
+    const { host, id, opened } = await oneSession(recording, "Pick a drink and a cup", 900, [], {
+      takesNoAnswer: true,
+    });
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    const request = openRequestOf(await playUntil(host, id, requestWaiting));
+    const answers = [
+      new PickedOptions({ labels: ["Tea"] }),
+      new PickedOptions({ labels: ["Biscuits", "Cake"] }),
+      new OwnAnswer({ text: "A tall glass" }),
+    ];
+    if (request !== undefined) {
+      await askHost(host, (client) =>
+        client.AnswerRequest({
+          sessionId: id,
+          itemId: request.id,
+          answer: new QuestionAnswers({ answers }),
+        }),
+      );
+    }
+    await expect
+      .element(opened.window.getByText(text("session.answerUnconfirmed.turnRuns")))
+      .toBeVisible();
+    await noRequestCardIn(opened);
+    await shoot(opened, "132-answer-unconfirmed");
+
+    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    await playUntil(host, id, turnEnded);
+    await expect.element(opened.window.getByText(text("session.turn.stopped"))).toBeVisible();
+    await shoot(opened, "133-answer-unconfirmed-turn-stopped");
   });
 
   it("a plan to approve, and approved", async () => {

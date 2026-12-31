@@ -23,9 +23,15 @@ export class RecordedItems {
     return this.#items;
   }
 
+  /** Takes a Session Item as it was just saved, with nothing of it left to save. */
+  noteSaved(item: ItemWrite): void {
+    this.#items.set(item.id, item);
+    this.#changed.delete(item.id);
+  }
+
   /** Takes a message sent into the Turn, as it was just saved. */
   addSaved(message: ItemWrite): void {
-    this.#items.set(message.id, message);
+    this.noteSaved(message);
     this.messages.set(message.id, "owed");
   }
 

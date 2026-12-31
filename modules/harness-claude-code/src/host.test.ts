@@ -2790,7 +2790,7 @@ const askingWithInput = (
 
 describe("what Claude Code gives a question and a plan approval in the Claude Code Harness Adapter", () => {
   it.effect(
-    "a stop after an approval whose mode change Claude Code does not answer ends the Turn at once; the plan was not approved, and Plan stays on",
+    "a stop after an approval whose mode change Claude Code does not answer ends the Turn at once; the approval stays with a line that it was not confirmed, and Plan stays on",
     () =>
       Effect.gen(function* () {
         const client = yield* connect(
@@ -2813,7 +2813,13 @@ describe("what Claude Code gives a question and a plan approval in the Claude Co
         assert.isBelow(endedAt(whole.turns[0]) - stoppedAt, Duration.toMillis(stopLimit));
         assert.strictEqual(
           whole.items.find((item) => item.id === request.id)?.closing,
-          "interrupted",
+          "completed",
+        );
+        assert.deepStrictEqual(
+          whole.items.flatMap(({ content }) =>
+            content._tag === "AnswerUnconfirmed" ? [content.request] : [],
+          ),
+          [request.id],
         );
         assert.isTrue((yield* settingsOf(client, sessionId)).settings.plan);
       }),
@@ -5090,10 +5096,11 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const onItsWay = yield* stopWhileCalling(false);
         const starting = yield* stopWhileCalling(true);
 
-        for (const stopped of [onItsWay, starting]) {
-          assert.deepStrictEqual(stopped.whileCalling, { started: 1, ended: 0 });
-          assert.deepStrictEqual(stopped.afterStop, { started: 1, ended: 1 });
-        }
+        assert.deepStrictEqual(onItsWay.whileCalling, { started: 1, ended: 0 });
+        assert.deepStrictEqual(onItsWay.afterStop, { started: 1, ended: 1 });
+        // The second Host makes the first Session's title anew beside the one of its own Session.
+        assert.deepStrictEqual(starting.whileCalling, { started: 2, ended: 0 });
+        assert.deepStrictEqual(starting.afterStop, { started: 2, ended: 2 });
       }),
   );
 
@@ -6008,7 +6015,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a rename queued behind a write into the file that the Session's next Turn waits for reaches that Turn's query once it starts, and the Turn starts without waiting for the name's limit",
+    "a rename queued behind a write into the file is written there after it, before the Session's next Turn starts, which does not wait for the name's limit",
     () =>
       Effect.gen(function* () {
         const gate = yield* Deferred.make<void>();
@@ -6038,7 +6045,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
           written(conversation, "Title A"),
-          handedToQuery(conversation, "Title B"),
+          written(conversation, "Title B"),
         ]);
         assert.strictEqual((yield* wholeOf(client, sessionId)).turns[1]?.end?.reason, "completed");
         assert.strictEqual(yield* listedTitle(client, sessionId), "Title B");
@@ -6341,13 +6348,13 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a write into the file that fails leaves the Session's title as it is and is tried again once the stream of the Session's next Turn has ended",
+    "a write into the file that fails leaves the Session's title as it is and is tried up to five times, while the Session's next Turn waits, and again once the stream of that Turn has ended",
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
         const secondEnds = yield* Deferred.make<void>();
         const playback = replayRecording(secondTurn);
-        const failing = failingNames(endingWhenTold(playback, null, secondEnds), 1, { started });
+        const failing = failingNames(endingWhenTold(playback, null, secondEnds), 5, { started });
         const client = yield* connect(
           yield* hostOn(yield* throwawayDataFolder, { sdk: failing.sdk }),
         );
@@ -6360,6 +6367,8 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* Deferred.await(started);
         const titleThen = yield* listedTitle(client, sessionId);
         yield* send(client, sessionId, secondOfTwo);
+        yield* client.DescribeHost();
+        const whileItWaits = playback.queries().started;
         yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
         const whileRunning = { ...failing.writes };
         yield* playToTheEnd(client, sessionId, follower);
@@ -6369,9 +6378,10 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         const named = yield* playback.namesUpTo(2);
 
         assert.strictEqual(titleThen, ourName);
-        assert.deepStrictEqual(whileRunning, { tried: 1, givenUp: 0 });
-        assert.deepStrictEqual(atTheEnd, { tried: 1, givenUp: 0 });
-        assert.deepStrictEqual(failing.writes, { tried: 2, givenUp: 0 });
+        assert.strictEqual(whileItWaits, 1);
+        assert.deepStrictEqual(whileRunning, { tried: 5, givenUp: 0 });
+        assert.deepStrictEqual(atTheEnd, { tried: 5, givenUp: 0 });
+        assert.deepStrictEqual(failing.writes, { tried: 6, givenUp: 0 });
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
           written(conversation, ourName),
@@ -6382,7 +6392,7 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
   );
 
   it.effect(
-    "a write into the file that gives no answer is given up at its limit, the Session's next Turn waits for it until then, and that Turn's stream is handed the name once it starts",
+    "a write into the file that gives no answer is given up at its limit and tried again, the Session's next Turn waits for it until then, and its stream is handed no name",
     () =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
@@ -6420,10 +6430,10 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         assert.deepStrictEqual(justBefore, { tried: 1, givenUp: 0 });
         assert.strictEqual(answeredBefore, 1);
         assert.deepStrictEqual(atTheLimit, { tried: 1, givenUp: 1 });
-        assert.deepStrictEqual(silent.writes, { tried: 1, givenUp: 1 });
+        assert.deepStrictEqual(silent.writes, { tried: 2, givenUp: 1 });
         assert.deepStrictEqual(named, [
           startedWith(conversation, cutShort(firstOfTwo)),
-          handedToQuery(conversation, ourName),
+          written(conversation, ourName),
         ]);
         assert.deepStrictEqual(playback.names, named);
         assert.strictEqual(whole.turns[1]?.end?.reason, "completed");

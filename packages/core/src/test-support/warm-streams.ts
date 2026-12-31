@@ -21,8 +21,10 @@ import { join } from "node:path";
 import { connectToHost } from "../client/connection.ts";
 import type { HostClient } from "../client/connection.ts";
 import type {
+  HarnessAdapter,
   HarnessAnswer,
   HarnessReport,
+  ItemReported,
   StreamInput,
   TakingNotAnswered,
   TurnSettings,
@@ -193,7 +195,7 @@ const permissionRequest = (
   answer: PermissionAnswer | null,
   id = requestId,
   offersAllowForSession = true,
-): HarnessReport => ({
+): ItemReported => ({
   _tag: "ItemReported",
   id,
   rawId: null,
@@ -212,6 +214,11 @@ const permissionRequest = (
   }),
   closing: answer === null ? null : "completed",
 });
+
+const givenUpRequest: HarnessReport = {
+  ...permissionRequest(null, turnRequestId),
+  closing: "interrupted",
+};
 
 const declaresAModel: HarnessAnswer = {
   slashCommands: [],
@@ -325,6 +332,7 @@ type Controlled =
   | "offersNoAllowForSession"
   | "closesTheTask"
   | "recordsADenial"
+  | "givesTheRequestUp"
   | "stopEnds";
 
 const stepControlled = (happened: Controlled): Step => {
@@ -340,6 +348,8 @@ const stepControlled = (happened: Controlled): Step => {
       return { reports: [backgroundTask("completed")], ends: false };
     case "recordsADenial":
       return { reports: [permissionRequest(new Deny({ words: null }))], ends: false };
+    case "givesTheRequestUp":
+      return { reports: [givenUpRequest], ends: false };
     case "stopEnds":
       return { reports: [ended("interrupted")], ends: false };
     case "startsATurn":
@@ -400,6 +410,7 @@ export const warmAdapterFixture = (
   endingTakes: Duration.Input = Duration.zero,
   takes: (next: TurnSettings) => Effect.Effect<boolean, TakingNotAnswered> = () =>
     Effect.succeed(true),
+  titles: Pick<HarnessAdapter, "makeTitle" | "nameConversation" | "namesOnStream"> = {},
 ) => {
   const seen = {
     opened: 0,
@@ -424,6 +435,7 @@ export const warmAdapterFixture = (
   const control = Effect.runSync(Queue.unbounded<Controlled>());
   let stopHeld = false;
   let closesNothing = false;
+  let takesNoAnswer = false;
   const reporting = ({ reports }: Step) =>
     Stream.fromIterable(reports).pipe(
       Stream.tap((report) => Effect.sync(() => seen.emittedReportTags.push(report._tag))),
@@ -449,6 +461,10 @@ export const warmAdapterFixture = (
         seen.openingMessageAtEachTaskStop.push(start.message.id);
         return Effect.succeed({ reports: [], ends: false });
       case "AnswerRequest":
+        if (takesNoAnswer) {
+          const refused: HarnessReport = { _tag: "AnswerNotTaken", request: input.request };
+          return Effect.succeed({ reports: [refused], ends: false });
+        }
         return Effect.succeed(closesNothing ? { reports: [], ends: false } : answeredStep(input));
       default:
         return Effect.succeed({ reports: [], ends: false });
@@ -548,6 +564,9 @@ export const warmAdapterFixture = (
     takeAnswersClosingNothing: () => {
       closesNothing = true;
     },
+    takeNoAnswer: () => {
+      takesNoAnswer = true;
+    },
     openTheGate: Deferred.succeed(gate, undefined),
     module: {
       id: "warm",
@@ -561,6 +580,7 @@ export const warmAdapterFixture = (
         plan: false,
         askDeclarations: () => Effect.succeed(declaresAModel),
         runTurn,
+        ...titles,
       }),
     },
   };
@@ -661,6 +681,21 @@ export const send = (client: HostClient, sessionId: SessionId, text: string) =>
     yield* client.SendMessage({ sessionId, itemId, text });
     return itemId;
   });
+
+/** Moves the clock `by` at a time until it is `done`, with the Host's work done at each. */
+export const untilDoneOnTheClock = Effect.fnUntraced(function* (
+  client: HostClient,
+  done: () => boolean,
+  by: Duration.Input = "100 millis",
+) {
+  for (let step = 0; !done(); step += 1) {
+    if (step === 1000) {
+      return assert.fail("What was waited for did not happen.");
+    }
+    yield* TestClock.adjust(by);
+    yield* client.DescribeHost();
+  }
+});
 
 /** The clock up to `millis` after the Host's start, where the Host started at 0. */
 export const toMillis = (millis: number) =>

@@ -1,11 +1,15 @@
-import { Effect, Fiber, FiberSet, Option } from "effect";
+import { Effect, Exit, Fiber, FiberSet, Option, Schema } from "effect";
 
+import { owedPieces } from "../owed-work.ts";
+import type { OwedWorkKind } from "../owed-work.ts";
 import type { HoldId } from "../receipts.ts";
-import type { ImageId, SessionId } from "../shapes.ts";
+import { ImageId } from "../shapes.ts";
+import type { SessionId } from "../shapes.ts";
 import { deleteRequest } from "./client-requests.ts";
 import type { SessionRequest } from "./client-requests.ts";
-import { keepWhileRunning, stopGrace } from "./open-streams.ts";
-import { endStream, stopOnce } from "./stream-stops.ts";
+import { keepWhileRunning } from "./on-its-way.ts";
+import { stopGrace } from "./open-streams.ts";
+import { endStream, stopForDelete } from "./stream-stops.ts";
 import type { OpenStream } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
@@ -14,9 +18,9 @@ interface RunningForSession {
   /** Its open stream, which ends once its Harness Adapter has stopped what it ran. */
   readonly stream: OpenStream | undefined;
   /** Its title call on its way, which the delete ends. */
-  readonly titleCall: Fiber.Fiber<void> | undefined;
+  readonly titleCall: Fiber.Fiber<void, unknown> | undefined;
   /** Its name write on its way, which is bounded by its own limit. */
-  readonly naming: Fiber.Fiber<void> | undefined;
+  readonly naming: Fiber.Fiber<void, unknown> | undefined;
 }
 
 const endRunning = ({ naming, stream, titleCall }: RunningForSession): Effect.Effect<void> =>
@@ -29,9 +33,27 @@ const endRunning = ({ naming, stream, titleCall }: RunningForSession): Effect.Ef
     { concurrency: "unbounded", discard: true },
   );
 
-// The stop of what the Session runs is saved before its removal, not with it: a Host that ends in
-// between keeps the Session, stopped, until a delete is asked again. What lies outside the database
-// is removed after it, once, and no work is owed for it here (#100, #102).
+const leftovers = owedPieces(
+  "removeLeftovers",
+  Schema.Struct({ folder: Schema.String, files: Schema.Array(ImageId) }),
+);
+
+/**
+ * Removing what a deleted Session left outside the database: its Snapshots, and its stored files that
+ * no other message names. Both are tried, whichever fails.
+ */
+export const removingLeftovers = ({ images, snapshots }: SendingState): OwedWorkKind =>
+  leftovers.kind({
+    atHostStart: "takenUpAgain",
+    carryOut: Effect.fnUntraced(function* (sessionId, { files, folder }) {
+      const refs = yield* Effect.exit(snapshots.removeSnapshotsOf(folder, sessionId));
+      const stored = yield* Effect.exit(images.removeUnnamed(files));
+      yield* Exit.asVoidAll([refs, stored]);
+    }),
+  });
+
+// A Host that ends while what the Session runs is stopping has answered nobody, and keeps the Session
+// until a delete is asked again; its records go in the one step that owes the rest (ADR 0024).
 const removeOnceStopped = (
   state: SendingState,
   sessionId: SessionId,
@@ -46,22 +68,15 @@ const removeOnceStopped = (
       );
     }
     const files = yield* state.images.namedIn(sessionId);
+    const owes = state.owedWork.owe(sessionId, leftovers.owes({ folder, files }));
     yield* Effect.uninterruptible(
-      Effect.andThen(state.records.remove(sessionId), state.settings.gone(sessionId)),
+      Effect.gen(function* () {
+        yield* state.records.remove(sessionId, owes);
+        yield* state.settings.gone(sessionId);
+        yield* state.owedWork.wake(sessionId);
+      }),
     );
-    yield* removeWhatTheDeletedSessionLeftOutsideItsRecords(state, sessionId, folder, files);
   });
-
-const removeWhatTheDeletedSessionLeftOutsideItsRecords = (
-  state: SendingState,
-  sessionId: SessionId,
-  folder: string,
-  files: ReadonlyArray<ImageId>,
-) =>
-  Effect.andThen(
-    state.snapshots.removeSnapshotsOf(folder, sessionId),
-    state.images.removeUnnamed(files),
-  );
 
 const beginDelete = (state: SendingState, sessionId: SessionId, holdId: HoldId) =>
   state.taking.withPermit(
@@ -78,7 +93,7 @@ const beginDelete = (state: SendingState, sessionId: SessionId, holdId: HoldId) 
         }
         const stream = state.streams.get(sessionId);
         if (stream !== undefined) {
-          yield* stopOnce(stream, "deleteOrHost");
+          yield* stopForDelete(stream);
           yield* endStream(stream);
         }
         const removal = yield* FiberSet.run(
@@ -97,7 +112,7 @@ const beginDelete = (state: SendingState, sessionId: SessionId, holdId: HoldId) 
   );
 
 /**
- * Deletes the Session as `Sending.delete` promises, its id held for it until the Session is removed.
+ * Deletes the Session as `Sending.delete` promises, its id held for it until the Session is gone.
  * It keeps no Receipt, which would go with it: asked again, it joins that delete or finds none.
  */
 export const deleteSession = (state: SendingState, asked: SessionRequest) =>

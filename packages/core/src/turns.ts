@@ -8,7 +8,6 @@ import { randomUUID } from "node:crypto";
 
 import type { ItemReported, TurnReport } from "./harness-contract.ts";
 import { SessionRecords } from "./session-records.ts";
-import type { SavedBeside } from "./session-records.ts";
 import { RecordedItems } from "./recorded-items.ts";
 import { secondIsWorthTrying, Snapshots } from "./snapshots.ts";
 import type { TurnSide } from "./snapshots.ts";
@@ -16,6 +15,7 @@ import type { ItemWrite } from "./session-records/changes.ts";
 import type { MessageTaking, StartedTurn, TaskClosing, TurnToRecord } from "./started-turn.ts";
 import { HarnessStarted, TurnSnapshots } from "./shapes.ts";
 import {
+  isAnsweredRequest,
   isOpenRequest,
   isTaskOrItsWork,
   isWorkOfSubagentStartedBy,
@@ -51,6 +51,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   let stopping = false;
   let hostStopping = false;
   let cutByHost = false;
+  let endToSave = false;
 
   const saving = yield* Semaphore.make(1);
   const saveChangedWith = (keep: Effect.Effect<void>) =>
@@ -58,7 +59,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       Effect.suspend(() => {
         const changed = items.takeChanges();
         const withTurn = turnChanged;
+        const withEnd = endToSave;
         turnChanged = false;
+        endToSave = false;
         if (changed.items.length === 0 && !withTurn) {
           return keep;
         }
@@ -66,7 +69,12 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           ...changed,
           ...(withTurn ? { turns: [turn], conversations: [conversation] } : null),
         };
-        return records.save(run.sessionId, changes, { keep }).pipe(Effect.asVoid, Effect.orDie);
+        const owesSecond = withEnd && secondIsWorthTrying(turn.snapshots?.before);
+        return records
+          .save(run.sessionId, changes, {
+            keep: () => (owesSecond ? Effect.andThen(run.oweSecondSnapshot, keep) : keep),
+          })
+          .pipe(Effect.asVoid, Effect.orDie);
       }),
     );
   const saveChanged = saveChangedWith(Effect.void);
@@ -98,6 +106,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     };
     turnChanged = true;
     heldEnd = null;
+    endToSave = true;
   };
 
   const endAt = (reported: TurnEnding, at: number) => {
@@ -153,9 +162,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
             Effect.andThen(
               records.save(run.sessionId, { newItems: [message], sentWith: setTo }, { keep }),
             ),
-            Effect.map(({ firstTitle }): MessageTaking => {
+            Effect.map((): MessageTaking => {
               items.addSaved(message);
-              return { _tag: "saved", firstTitle };
+              return { _tag: "saved" };
             }),
           );
         }),
@@ -176,6 +185,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     );
 
   const takeItem = (report: ItemReported): Effect.Effect<void> => {
+    const known = items.byId.get(report.id);
+    if (known !== undefined && isAnsweredRequest(known)) {
+      return Effect.void;
+    }
     const item = {
       id: report.id,
       rawId: report.rawId,
@@ -279,35 +292,38 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       }),
     );
 
-  const saveInMode = <E = never>(permissionMode: PermissionMode | null, beside?: SavedBeside<E>) =>
-    Effect.gen(function* () {
-      const turns = [{ ...turn, permissionMode }];
-      const { admitted } = yield* records
-        .save(run.sessionId, { turns, conversations: [conversation] }, beside)
-        .pipe(Effect.catchTag("ItemIdTaken", Effect.die));
-      turn = admitted ? { ...turn, permissionMode } : turn;
-      return admitted;
-    });
+  const inMode = (permissionMode: PermissionMode | null) => ({
+    turns: [{ ...turn, permissionMode }],
+    conversations: [conversation],
+  });
 
   const runsIn = (permissionMode: PermissionMode) =>
     saving.withPermit(
       Effect.uninterruptible(
-        Effect.suspend(() =>
-          turn.permissionMode === permissionMode
-            ? Effect.void
-            : Effect.asVoid(saveInMode(permissionMode)),
-        ),
+        Effect.gen(function* () {
+          if (turn.permissionMode !== permissionMode) {
+            yield* Effect.orDie(records.save(run.sessionId, inMode(permissionMode)));
+            turn = { ...turn, permissionMode };
+          }
+        }),
       ),
     );
 
-  const losesItsMode: StartedTurn["losesItsMode"] = (admits, keep) =>
+  const saveAnswer: StartedTurn["saveAnswer"] = ({ answered, holder, losesItsMode }, beside) =>
     saving.withPermit(
       Effect.uninterruptible(
-        Effect.suspend(() =>
-          turn.permissionMode === null
-            ? records.inOneStep(Effect.tap(admits, keep))
-            : saveInMode(null, { admits, keep }),
-        ),
+        Effect.gen(function* () {
+          yield* saveChanged;
+          const changes = { items: [answered], ...(losesItsMode ? inMode(null) : null) };
+          const { admitted } = yield* records
+            .save(run.sessionId, changes, beside)
+            .pipe(Effect.catchTag("ItemIdTaken", Effect.die));
+          if (admitted) {
+            turn = losesItsMode ? { ...turn, permissionMode: null } : turn;
+            holder.noteAnswered(answered);
+          }
+          return admitted;
+        }),
       ),
     );
 
@@ -359,33 +375,6 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
-  let afterBegun = false;
-  const captureAfter = Effect.uninterruptible(
-    Effect.gen(function* () {
-      const before = turn.snapshots?.before;
-      if (afterBegun || !secondIsWorthTrying(before) || turn.end === null || cutByHost) {
-        return;
-      }
-      afterBegun = true;
-      const taken = yield* snapshots.capture(placeOf("after"), turnHere);
-      if (Option.isNone(taken)) {
-        return;
-      }
-      const after = taken.value;
-      const changes =
-        after._tag === "SnapshotTaken" && before._tag === "SnapshotTaken"
-          ? Option.getOrNull(yield* snapshots.changesBetween(run.workingFolder, before, after))
-          : null;
-      yield* saving.withPermit(
-        Effect.suspend(() => {
-          turn = { ...turn, snapshots: new TurnSnapshots({ before, after }), changes };
-          turnChanged = true;
-          return saveChanged;
-        }),
-      );
-    }),
-  );
-
   const closeTasks = (closing: TaskClosing) =>
     saving.withPermit(
       Effect.andThen(
@@ -416,14 +405,18 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     saveMessage,
     permissionMode: () => turn.permissionMode,
     runsIn,
-    losesItsMode,
+    openRequest: (id) => {
+      const item = items.byId.get(id);
+      return item !== undefined && isOpenRequest(item) ? item : undefined;
+    },
+    saveAnswer,
+    noteAnswered: (answered) => items.noteSaved(answered),
     stopBegun: () => {
       stopping = true;
     },
     stopForHost,
     closeTasks,
     captureBefore,
-    captureAfter,
     handing,
     neverRead,
     neverHanded: (message) => messages.neverHanded(message),

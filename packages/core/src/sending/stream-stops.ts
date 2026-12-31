@@ -4,13 +4,25 @@ import { takeBackNotTaken } from "./handing.ts";
 import { turnRuns } from "./stream-state.ts";
 import type { StreamState } from "./stream-state.ts";
 
-const beginStop = (stream: StreamState, by: "user" | "deleteOrHost") =>
+const noteStop = (stream: StreamState, by: "user" | "deleteOrHost") =>
   Effect.sync(() => {
     if (turnRuns(stream) && !stream.turn.stopping) {
       stream.turn.stopping = true;
       stream.stoppedByUser = by === "user";
       stream.turn.started.stopBegun();
       Deferred.doneUnsafe(stream.turn.stopAsked, Effect.void);
+    }
+  });
+
+/**
+ * Hands the stop asked of the Turn that runs on the stream, if any, to its Harness Adapter, once. Run
+ * under the permit of `taking`.
+ */
+export const handStop = (stream: StreamState) =>
+  Effect.sync(() => {
+    const { turn } = stream;
+    if (turnRuns(stream) && turn.stopping && !turn.stopHanded) {
+      turn.stopHanded = true;
       Queue.offerUnsafe(stream.inputs, { _tag: "StopTurn" });
     }
   });
@@ -25,22 +37,28 @@ const takeBackOnceStopped = (stream: StreamState) =>
   );
 
 /**
- * Hands a stop to the Turn that runs on the stream, if any, once, under the permit of `taking`: from
- * then on it takes no answer, and the Harness Adapter no message it has not taken. The user's
- * (`Sending.stop`) closes the stream's open Background Tasks as interrupted (#95).
+ * Asks the Turn that runs on the stream, if any, to stop, under the permit of `taking`: from then on
+ * it takes no answer, and the Harness Adapter no message it has not taken; `handStop` then hands the
+ * stop on. The user's (`Sending.stop`) closes the stream's open Background Tasks as interrupted (#95).
  */
-export const stopOnce = (stream: StreamState, by: "user" | "deleteOrHost") =>
-  Effect.uninterruptible(Effect.andThen(beginStop(stream, by), takeBackOnceStopped(stream)));
+export const askStop = (stream: StreamState, by: "user" | "deleteOrHost") =>
+  Effect.uninterruptible(Effect.andThen(noteStop(stream, by), takeBackOnceStopped(stream)));
+
+/** Asks the Turn on the stream to stop for a delete and hands the stop on, in one step. */
+export const stopForDelete = (stream: StreamState) =>
+  Effect.andThen(askStop(stream, "deleteOrHost"), handStop(stream));
 
 /**
- * Hands the Host's stop to the Turn on the stream, unless its end is saved already, as `stopOnce`
- * does: it ends the Harness's work as the user's does, so that the Harness keeps in its conversation
- * that its work was stopped, and the Turn is left to the Host's next start.
+ * Hands the Host's stop to the Turn on the stream, unless its end is saved already, as
+ * `stopForDelete` does: it ends the Harness's work as the user's does, so that the Harness keeps in
+ * its conversation that its work was stopped, and the Turn is left to the Host's next start.
  */
 export const stopForHost = (stream: StreamState) =>
   Effect.uninterruptible(
     Effect.andThen(
-      stream.turn.started.stopForHost(beginStop(stream, "deleteOrHost")),
+      stream.turn.started.stopForHost(
+        Effect.andThen(noteStop(stream, "deleteOrHost"), handStop(stream)),
+      ),
       takeBackOnceStopped(stream),
     ),
   );

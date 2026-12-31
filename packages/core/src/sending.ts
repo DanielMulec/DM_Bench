@@ -33,7 +33,7 @@ import type {
   SettingsRefused,
 } from "./shapes.ts";
 import { takeSent } from "./sending/admission.ts";
-import { takeAnswer } from "./sending/answers.ts";
+import { handingAnswers, takeAnswer } from "./sending/answers.ts";
 import { messageRequest } from "./sending/client-requests.ts";
 import type {
   Answer,
@@ -43,9 +43,11 @@ import type {
   SessionItemRequest,
   SessionRequest,
 } from "./sending/client-requests.ts";
-import { deleteSession } from "./sending/deleting.ts";
+import { deleteSession, removingLeftovers } from "./sending/deleting.ts";
 import { handingOver } from "./sending/hand-over.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
+import { makingTitles } from "./sending/making-titles.ts";
+import { namingIntoFile, namingOnStream } from "./sending/naming.ts";
 import { askTheStream } from "./sending/next-turn.ts";
 import type { Asked } from "./sending/next-turn.ts";
 import { readImagesOfMessage, storedOf } from "./sending/images.ts";
@@ -54,7 +56,8 @@ import type { SentMessage } from "./sending/message.ts";
 import { stopGrace, turnsStopWithin } from "./sending/open-streams.ts";
 import { mayFreeTheNext, takeNextQueued } from "./sending/queue.ts";
 import { turnRuns } from "./sending/stream-state.ts";
-import { stopAllTasks, stopTask, stopTurn } from "./sending/stops.ts";
+import { takingSecondSnapshots } from "./sending/second-snapshots.ts";
+import { stopAllTasks, stoppingTasks, stoppingTurns, stopTask, stopTurn } from "./sending/stops.ts";
 import { endStream, stopForHost } from "./sending/stream-stops.ts";
 import { refuse } from "./sending/refusals.ts";
 import { renameSession, tellSeen } from "./sending/row-changes.ts";
@@ -78,9 +81,9 @@ export class Sending extends Context.Service<
      */
     readonly send: (message: SentMessage) => Effect.Effect<void, SendRefused>;
     /**
-     * Stops the Session's running Turn, also one that is still starting. As it ends, the Session's
-     * open Background Tasks close as interrupted, and its stream ends, held or not. It holds the
-     * Session's queue, which is all it does when no Turn runs.
+     * Stops the Session's running Turn, also one that is still starting, once that is saved. As it
+     * ends, the Session's open Background Tasks close as interrupted, and its stream ends, held or
+     * not. It holds the Session's queue, which is all it does when no Turn runs.
      */
     readonly stop: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
     /**
@@ -105,17 +108,16 @@ export class Sending extends Context.Service<
       change: ChangeOfSession,
     ) => Effect.Effect<void, SettingsRefused | RequestIdUsed>;
     /**
-     * Renames the Session as `Projects.rename` does, and writes the title into its newest Harness
-     * Conversation once its open stream has ended and the name write on its way is done; both go
-     * to their end also when the Client goes away.
+     * Renames the Session as `Projects.rename` does, and owes the title to its newest Harness
+     * Conversation; also when the Client goes away.
      */
     readonly rename: (asked: Rename) => Effect.Effect<void, RenameRefused | RequestIdUsed>;
     /** Keeps that the user sees the Session as `Projects.seen` does. */
     readonly seen: (asked: Seen) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
     /**
      * Deletes the Session, which takes nothing more from then on, as one the Host does not have; once
-     * its Turn, stream, title call and name write end or reach the Host's limit, it is removed, then
-     * its Snapshot refs and the files only it names where it can. The Host's stop alone cuts it.
+     * its Turn, stream, title call and name write end or reach the Host's limit, it is removed, and
+     * its Snapshot refs and the files only it names are owed. The Host's stop alone cuts it.
      */
     readonly delete: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
   }
@@ -150,13 +152,24 @@ export class Sending extends Context.Service<
         taking,
         streams: new Map(),
         namings: new Map(),
-        queuedNamings: new Set(),
         titleCalls: new Map(),
+        secondSnapshots: new Map(),
         deletions: new Map(),
         hostStops: false,
       };
       const { streams } = state;
-      yield* owedWork.add(state.handingOver);
+      const kinds = [
+        state.handingOver,
+        stoppingTurns(state),
+        stoppingTasks(state),
+        handingAnswers(state),
+        namingOnStream(state),
+        namingIntoFile(state),
+        makingTitles(state),
+        takingSecondSnapshots(state),
+        removingLeftovers(state),
+      ];
+      yield* Effect.forEach(kinds, owedWork.add, { discard: true });
       yield* FiberSet.run(
         state.running,
         sweepIdleStreams(

@@ -1,4 +1,4 @@
-import type { HostModule } from "@dm-bench/core/host";
+import type { HarnessReport, HostModule } from "@dm-bench/core/host";
 import { agentSdkSearching, claudeCodeAdapter } from "@dm-bench/harness-claude-code/host";
 import type { AgentSdk } from "@dm-bench/harness-claude-code/host";
 import {
@@ -8,7 +8,7 @@ import {
   replayRecording,
 } from "@dm-bench/harness-claude-code/recordings";
 import type { SessionSettings } from "@dm-bench/core/shapes";
-import { Effect } from "effect";
+import { Effect, Queue, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,6 +94,39 @@ export const replayingHostModulesWithoutCapabilities = (
 export const stoppingHostModules = (recording: string): ReadonlyArray<HostModule> => [
   withoutTrust(claudeCodeAdapter({ sdk: replayRecording(recording, { endsAtItsEnd: true }) })),
 ];
+
+/**
+ * The Modules of a test Host whose Harness answers with the recording of that name, and whose
+ * Harness Adapter can hand it no answer to a Harness Request.
+ */
+export const hostModulesTakingNoAnswer = (recording: string): ReadonlyArray<HostModule> =>
+  replayingHostModules(recording).map(({ harnessAdapter, id }) =>
+    harnessAdapter === undefined
+      ? { id }
+      : {
+          id,
+          harnessAdapter: (host) => {
+            const adapter = harnessAdapter(host);
+            return {
+              ...adapter,
+              runTurn: (start, inputs) => {
+                const notTaken = Effect.runSync(Queue.unbounded<HarnessReport>());
+                const others = Stream.filter(inputs, (input) => {
+                  if (input._tag === "AnswerRequest") {
+                    Queue.offerUnsafe(notTaken, { _tag: "AnswerNotTaken", request: input.request });
+                  }
+                  return input._tag !== "AnswerRequest";
+                });
+                const stream = adapter.runTurn(start, others);
+                const reports = Stream.merge(stream.reports, Stream.fromQueue(notTaken), {
+                  haltStrategy: "left",
+                });
+                return { ...stream, reports };
+              },
+            };
+          },
+        },
+  );
 
 /**
  * The Modules of a test Host whose Harness is not installed: the real Harness Adapter finds

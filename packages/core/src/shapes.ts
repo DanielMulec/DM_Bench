@@ -91,6 +91,7 @@ export {
   Todo,
   TodoList,
   Compaction,
+  AnswerUnconfirmed,
   OtherKind,
   ItemContent,
   ItemSubagent,
@@ -138,6 +139,7 @@ export {
   PlanApproval,
   HarnessRequest,
   takesKindOf,
+  answeredRequest,
 } from "./shapes/requests.ts";
 export { emptyQueue, QueuedMessage, SessionQueue } from "./shapes/queue.ts";
 export { Project, Session, WholeSession, SessionChange, SessionUpdate } from "./shapes/sessions.ts";
@@ -198,7 +200,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 39;
+export const connectionVersion = 40;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -308,8 +310,9 @@ export const HostRpcs = RpcGroup.make(
     error: RequestIdUsed,
   }),
   /**
-   * Answers a Harness Request of the Session, which the Turn that waits on it takes. The answer it
-   * was given already succeeds again, under any id, and is not handed over again.
+   * Answers a Harness Request of the Session on which a Turn waits, which closes with the answer. The
+   * Harness is handed it once, afterwards; one it did not confirm is told by an `AnswerUnconfirmed`.
+   * The answer it was given already succeeds again, under any id, and is not handed over again.
    */
   Rpc.make("AnswerRequest", {
     payload: { requestId, sessionId: SessionId, itemId: SessionItemId, answer: RequestAnswer },
@@ -371,9 +374,9 @@ export const HostRpcs = RpcGroup.make(
     error: Schema.Union([ProjectNotFound, RequestIdUsed]),
   }),
   /**
-   * Deletes the Session from DM Bench for good, once its running Turn and what its Harness
-   * Adapter ran are stopped; nothing of the Harness's own files or the Project's folder. A
-   * Session the Host does not have, also one deleted before, is no error.
+   * Deletes the Session for good once what its Harness Adapter ran is stopped, its stored files and
+   * Snapshots after the answer; nothing of the Harness's own files or the Project's folder. A Session
+   * the Host does not have, also one deleted before, is no error.
    */
   Rpc.make("DeleteSession", { payload: { requestId, sessionId: SessionId }, error: RequestIdUsed }),
   /**
