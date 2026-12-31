@@ -438,34 +438,36 @@ describe("a message sent into a Turn that ended early", () => {
   );
 
   it.effect(
-    "by the user's Stop waits again where it stood in the queue where Send now had sent it from there and it was never handed over, ahead of those queued after it",
+    "by the user's Stop waits again where it stood in the queue where Send now had sent it from there and it was never handed over, between those queued before it and after it",
     () =>
       Effect.gen(function* () {
         const fixture = warmAdapterFixture();
         const { client } = yield* hostOfItsOwn(fixture);
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, worksOnThenReads);
-        const one = yield* queue(client, sessionId, "One.");
-        yield* queue(client, sessionId, "Two.");
-        const outcome = yield* client.SendQueuedNow({ sessionId, messageId: queuedAs(one) });
+        yield* queue(client, sessionId, "One.");
+        const two = yield* queue(client, sessionId, "Two.");
+        yield* queue(client, sessionId, "Three.");
+        const outcome = yield* client.SendQueuedNow({ sessionId, messageId: queuedAs(two) });
         const sent = yield* wholeOf(client, sessionId);
 
         yield* client.StopTurn({ sessionId });
         yield* fixture.openTheGate;
         const stopped = yield* untilEnded(client, sessionId, 1);
         yield* client.ResumeQueue({ sessionId });
-        const whole = yield* untilEnded(client, sessionId, 3);
+        const whole = yield* untilEnded(client, sessionId, 4);
 
+        const inTheirOrder = ["One.", "Two.", "Three."];
         assert.strictEqual(outcome, "sent");
-        assert.deepStrictEqual(textsIn(sent), [worksOnThenReads, "One."]);
-        assert.deepStrictEqual(waitingIn(sent), { held: false, texts: ["Two."] });
-        assert.deepStrictEqual(waitingIn(stopped), { held: true, texts: ["One.", "Two."] });
+        assert.deepStrictEqual(textsIn(sent), [worksOnThenReads, "Two."]);
+        assert.deepStrictEqual(waitingIn(sent), { held: false, texts: ["One.", "Three."] });
+        assert.deepStrictEqual(waitingIn(stopped), { held: true, texts: inTheirOrder });
         assert.deepStrictEqual(textsIn(stopped), [worksOnThenReads]);
-        assert.deepStrictEqual(textsIn(whole), [worksOnThenReads, "One.", "Two."]);
+        assert.deepStrictEqual(textsIn(whole), [worksOnThenReads, ...inTheirOrder]);
         assert.deepStrictEqual(fixture.seen.sentInto, []);
         assert.deepStrictEqual(
           [...fixture.starts, ...fixture.seen.startTurns].map(({ message }) => message.text),
-          [worksOnThenReads, "One.", "Two."],
+          [worksOnThenReads, ...inTheirOrder],
         );
       }),
   );

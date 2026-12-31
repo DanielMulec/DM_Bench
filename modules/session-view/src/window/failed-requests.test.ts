@@ -45,7 +45,6 @@ const holding = ({
     readonly permissionMode?: PermissionMode | null;
   }>;
   readonly items?: ReadonlyArray<{ readonly id: SessionItemId; readonly closed?: boolean }>;
-  /** The Session's Queued Messages. */
   readonly waiting?: ReadonlyArray<QueuedMessageId>;
   readonly permissionMode?: PermissionMode;
   readonly revision?: number;
