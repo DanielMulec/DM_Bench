@@ -17,7 +17,7 @@ const installCheck = (folder: string) => {
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
-describe("the install check", { timeout: 60_000 }, () => {
+describe("the install check", () => {
   it("fails a checkout whose node_modules links to another checkout's packages, and passes this working tree", () => {
     const linked = installCheck(copyWithLinkedPackages());
     const own = installCheck(repo);

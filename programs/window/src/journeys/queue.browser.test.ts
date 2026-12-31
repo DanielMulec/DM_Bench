@@ -922,7 +922,7 @@ describe("Clear all while a changed edit is open and the message box holds other
     shell.held = undefined;
     shell.unreachable = false;
 
-    await expect.element(queueIn(window), { timeout: 10_000 }).not.toBeInTheDocument();
+    await expect.element(queueIn(window)).not.toBeInTheDocument();
     await expect.element(messageBoxIn(window)).toHaveValue(box);
     await expect.element(noticeIn(window, "clearedEditKept")).toBeVisible();
     await expect
@@ -954,7 +954,7 @@ describe("Clear all while a changed edit is open and the message box holds other
       shell.unreachable = false;
 
       const notice = kept ? "someAlreadySentEditKept" : "someAlreadySent";
-      await expect.element(noticeIn(window, notice), { timeout: 10_000 }).toBeVisible();
+      await expect.element(noticeIn(window, notice)).toBeVisible();
       await expect.element(queueIn(window)).not.toBeInTheDocument();
       await expect.element(regionIn(window).getByText(next, { exact: true })).toBeVisible();
       await expect.element(messageBoxIn(window)).toHaveValue(kept ? box : "My own");
@@ -990,7 +990,7 @@ describe("Resume and Clear all whose connection is lost", () => {
       await expect.element(wholeQueueIn(window, "clearAll")).toBeDisabled();
 
       shell.unreachable = false;
-      await expect.poll(() => requestsNamed("ResumeQueue"), { timeout: 10_000 }).toHaveLength(2);
+      await expect.poll(() => requestsNamed("ResumeQueue")).toHaveLength(2);
       letThrough();
 
       await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
@@ -1030,7 +1030,7 @@ describe("Resume and Clear all whose connection is lost", () => {
       texts: [next, "Behind it."],
     });
     shell.unreachable = false;
-    await expect.poll(() => requestsNamed("ResumeQueue"), { timeout: 10_000 }).toHaveLength(2);
+    await expect.poll(() => requestsNamed("ResumeQueue")).toHaveLength(2);
 
     await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
     const saved = await playUntil((now) => now.turns.length === 2);
@@ -1083,7 +1083,7 @@ describe("Resume and Clear all whose connection is lost", () => {
     shell.held = undefined;
     shell.unreachable = false;
 
-    await expect.element(queueIn(window), { timeout: 10_000 }).not.toBeInTheDocument();
+    await expect.element(queueIn(window)).not.toBeInTheDocument();
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await expect.element(noticeIn(window, "someAlreadySent")).not.toBeInTheDocument();
     expect(requestsNamed("RemoveQueuedMessage")).toHaveLength(2);
@@ -1175,7 +1175,7 @@ describe("Send now whose connection is lost", () => {
       await expect.element(rowControlIn(window, next, "sendNow")).toBeDisabled();
 
       shell.unreachable = false;
-      await expect.poll(() => requestsNamed("SendQueuedNow"), { timeout: 10_000 }).toHaveLength(2);
+      await expect.poll(() => requestsNamed("SendQueuedNow")).toHaveLength(2);
       letThrough();
 
       await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
@@ -1233,7 +1233,7 @@ describe("Send now whose connection is lost", () => {
     await expect.element(rowControlIn(window, "/compact", "sendNow")).toBeEnabled();
     shell.held = "Exit";
     shell.unreachable = false;
-    await expect.poll(namesOfHeldAnswers, { timeout: 10_000 }).toContain("SendQueuedNow");
+    await expect.poll(namesOfHeldAnswers).toContain("SendQueuedNow");
     await expect.poll(() => linesIn(all)).toEqual(["/compact", "One."]);
 
     await byPointer.use(window, "/compact", "moveDown");

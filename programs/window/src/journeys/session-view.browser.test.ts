@@ -325,7 +325,7 @@ describe("the session view", () => {
     const line = regionIn(window).getByText(text("session.continued"));
     await playUntilIn(back, sessionId)((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 
-    await expect.element(line, { timeout: 10_000 }).toBeVisible();
+    await expect.element(line).toBeVisible();
     await expect.element(regionIn(window).getByText("harbour", { exact: true })).toBeVisible();
     await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
     await expect
@@ -398,9 +398,7 @@ describe("the session view", () => {
       access: host.access,
     });
 
-    await expect
-      .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
-      .toBeVisible();
+    await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
     const saved = await savedSession(back, sessionId());
     expect(items().map((item) => item.id)).toEqual(saved?.items.map((item) => item.id));
     expect(new Set(items().map((item) => item.id)).size).toBe(items().length);

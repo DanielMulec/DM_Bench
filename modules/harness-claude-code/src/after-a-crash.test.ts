@@ -106,6 +106,5 @@ describe("a Host killed between a message's first mark and Claude Code reading i
           secondMark: false,
         });
       }),
-    { timeout: 60_000 },
   );
 });

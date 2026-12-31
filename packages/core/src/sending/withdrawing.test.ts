@@ -155,7 +155,7 @@ const assertTheLastGetsTheOnePlaceFreed = Effect.fnUntraced(function* ({
   assert.isFalse(isOwed(dataFolder, last));
 });
 
-describe("a continuation withdrawn before its start has a place", { timeout: 60_000 }, () => {
+describe("a continuation withdrawn before its start has a place", () => {
   for (const [how, withdraw] of [
     ["the user's Stop", stopped],
     ["a delete of its Session", deleted],
@@ -222,7 +222,7 @@ const heldAtItsNextReading = () => {
   return { goesOn: Deferred.succeed(gate, undefined), read, settings };
 };
 
-describe("a report that the Harness never read a continuation", { timeout: 60_000 }, () => {
+describe("a report that the Harness never read a continuation", () => {
   it.effect(
     "while going on is switched off is saved whole before it is on again, and only then ends the try",
     () =>

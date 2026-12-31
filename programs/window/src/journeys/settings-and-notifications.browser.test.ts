@@ -116,7 +116,7 @@ describe("the marks finished and unread and failed", () => {
       client.StartSession({ projectId: inAppProject.project.id }),
     );
     await expect
-      .poll(() => sidebarOf(all).flatMap((listed) => listed.sessions), { timeout: 10_000 })
+      .poll(() => sidebarOf(all).flatMap((listed) => listed.sessions))
       .toContain(meanwhile.id);
     expect(marksOf(all)).toEqual({});
   });
@@ -178,9 +178,7 @@ describe("the marks finished and unread and failed", () => {
       clockAt: 60_000,
     });
 
-    await expect
-      .element(markOfProject(window, "site", "frame.mark.failed"), { timeout: 10_000 })
-      .toBeVisible();
+    await expect.element(markOfProject(window, "site", "frame.mark.failed")).toBeVisible();
     expect(marksOf(all)).toEqual({ [inSite]: shownMark("failed") });
     expect((await savedSession(back, inSite))?.turns[0]?.end?.reason).toBe("hostStopped");
     await switchTo(window, "site");
@@ -327,13 +325,11 @@ describe("system notifications", () => {
       recording: continuedTurn,
       clockAt: 60_000,
     });
-    await expect
-      .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
-      .toBeVisible();
+    await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
     await playUntilIn(back, sessionId)((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 
     await expect
-      .poll(notificationsAsked, { timeout: 10_000 })
+      .poll(notificationsAsked)
       .toEqual([await notificationOf(back, sessionId(), "notification.finished", "app")]);
   });
 
@@ -481,7 +477,7 @@ describe("system notifications", () => {
       clockAt: 120_000,
     });
     await expect
-      .poll(() => sidebarOf(all).flatMap((project) => project.sessions), { timeout: 10_000 })
+      .poll(() => sidebarOf(all).flatMap((project) => project.sessions))
       .toContain(endedMeanwhile);
     const ended = await turnElsewhere(back, site);
 
@@ -558,7 +554,7 @@ describe("the switch for notifications", () => {
       access: host.access,
     });
     await switchedByHost(again, true);
-    await expect.element(notificationsSwitchIn(window), { timeout: 10_000 }).toBeChecked();
+    await expect.element(notificationsSwitchIn(window)).toBeChecked();
     await expectSwitchShows(window, true);
   });
 
@@ -668,7 +664,7 @@ describe("the switch for notifications", () => {
       access: host.access,
       clockAt: 120_000,
     });
-    await expect.element(notificationsSwitchIn(window), { timeout: 10_000 }).not.toBeChecked();
+    await expect.element(notificationsSwitchIn(window)).not.toBeChecked();
     await turnElsewhere(back, app);
     await switchedByHost(back, true);
     await expectSwitchShows(window, true);
@@ -1030,9 +1026,7 @@ describe("the Settings page", () => {
       recording: continuedTurn,
       clockAt: 60_000,
     });
-    await expect
-      .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
-      .toBeVisible();
+    await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
     await commands.advanceClock(back.url, 300_000);
     await askHost(back, (client) =>
       client.RenameSession({ sessionId: sessionId(), title: "After five minutes" }),

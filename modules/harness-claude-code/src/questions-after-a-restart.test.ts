@@ -156,7 +156,6 @@ describe("a question of Claude Code's", () => {
         );
         assert.deepStrictEqual(claude.read, [itsMessage]);
       }),
-    { timeout: 60_000 },
   );
 });
 

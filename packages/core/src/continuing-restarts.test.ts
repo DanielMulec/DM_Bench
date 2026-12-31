@@ -92,7 +92,7 @@ const failuresAt = (dataFolder: string) =>
     db.prepare("SELECT ended_at FROM turns WHERE end_reason = 'failed' ORDER BY rowid").all(),
   ).map((turn) => Number(turn["ended_at"]));
 
-describe("a later try of a continuation", { timeout: 60_000 }, () => {
+describe("a later try of a continuation", () => {
   it.effect(
     "is made once after its 60 s however often the Host starts meanwhile, and the last after 180 s more",
     () =>
@@ -334,7 +334,7 @@ describe("a later try of a continuation", { timeout: 60_000 }, () => {
   }
 });
 
-describe("a continuation still on the list after a crash", { timeout: 60_000 }, () => {
+describe("a continuation still on the list after a crash", () => {
   for (const stopReason of [
     new UsageLimit({ resetsAt: DateTime.makeUnsafe(1_800_000_000_000) }),
     new NotSignedIn(),
@@ -405,7 +405,7 @@ describe("a continuation still on the list after a crash", { timeout: 60_000 }, 
   );
 });
 
-describe("a continuation whose message a Harness was handed", { timeout: 60_000 }, () => {
+describe("a continuation whose message a Harness was handed", () => {
   it.effect("is not handed over again after a kill of the Host that left it on the list", () =>
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
@@ -432,7 +432,7 @@ describe("a continuation whose message a Harness was handed", { timeout: 60_000 
   );
 });
 
-describe("the Turn that the Host's start goes on with", { timeout: 60_000 }, () => {
+describe("the Turn that the Host's start goes on with", () => {
   it.effect("is none where only one before the Session's newest was left open", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;
@@ -474,7 +474,7 @@ const cutInARow = (dataFolder: string, sessionId: SessionId) =>
     ),
   );
 
-describe("the count of continuations that crashes cut in a row", { timeout: 60_000 }, () => {
+describe("the count of continuations that crashes cut in a row", () => {
   const cutByOneCrash = Effect.fnUntraced(function* () {
     const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
     const { client, kill } = yield* killableHost(dataFolder, "theContinuation");

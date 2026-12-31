@@ -37,7 +37,7 @@ const runs = (id: number | undefined) =>
     .split("\n")
     .some((line) => Number(line) === id);
 
-describe("the git that hangs", { timeout: 30_000 }, () => {
+describe("the git that hangs", () => {
   it.effect("is ended by the end of its scope once it hangs", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
@@ -117,7 +117,7 @@ const untilWatching = (count: number) =>
     }
   }).pipe(Effect.timeout("10 seconds"), Effect.orDie, TestClock.withLive);
 
-describe("the wait for something of the stand-in git", { timeout: 30_000 }, () => {
+describe("the wait for something of the stand-in git", () => {
   for (const [how, end] of [
     [
       "what it waited for is there",
@@ -168,7 +168,7 @@ describe("the wait for something of the stand-in git", { timeout: 30_000 }, () =
   );
 });
 
-describe("the git that stops its Host", { timeout: 30_000 }, () => {
+describe("the git that stops its Host", () => {
   it.effect("tells that the Host was not stopped where the signal reached no process", () =>
     Effect.gen(function* () {
       const repository = yield* repositoryWithAGitThatStopsItsHost("status", {

@@ -1414,7 +1414,7 @@ describe("an id under which a request is still being carried out", () => {
   );
 });
 
-describe("a Host killed", { timeout: 30_000 }, () => {
+describe("a Host killed", () => {
   it.effect("after it answered answers the same requests from their Receipts", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;

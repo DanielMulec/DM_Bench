@@ -28,6 +28,8 @@ const reportsOn = (output: string, file: string) =>
     .filter((line) => line.startsWith(`${file}:`))
     .join("\n");
 
+const namingFile = (name: string) => `packages/core/src/${name}.tsx`;
+
 const switchOffFile = (name: string) => `packages/core/src/switch-off-${name}.ts`;
 
 const fnAtomFile = (name: string) => `packages/core/src/${name}.ts`;
@@ -103,7 +105,7 @@ const lintPlanted = (files: Record<string, string>) => {
   return lint(copy);
 };
 
-describe("the lint", { timeout: 60_000 }, () => {
+describe("the lint", () => {
   it("fails a component that holds a text of its own, as a child or as an attribute", () => {
     const asChild = copyWithLinkedPackages();
     plant(asChild, {
@@ -139,16 +141,10 @@ describe("the lint", { timeout: 60_000 }, () => {
       interfaceText: `// oxlint-disable-next-line react/jsx-no-literals\nexport const Label = () => <p>Working with ${title(first)}</p>;\n`,
       importPath: `export { Projects } from "@dm-bench/harness-${fourth}/host";\n`,
     };
-    const results = Object.entries(planted).map(([name, content]) => {
-      const copy = copyWithLinkedPackages();
-      plant(copy, { [`packages/core/src/${name}.tsx`]: content });
-      return { name, ...lint(copy) };
-    });
+    const { output, status } = lintPlanted(plantedCases(namingFile, planted));
 
-    for (const { name, output, status } of results) {
-      expect(output, name).toContain("no-harness-name");
-      expect(status, name).not.toBe(0);
-    }
+    expectRule(output, "no-harness-name", namingFile, { fails: planted, passes: {} });
+    expect(status).not.toBe(0);
   });
 
   it("lets a Harness Adapter's package, a registering list and a comment name a Harness", () => {
@@ -678,8 +674,8 @@ describe("the lint", { timeout: 60_000 }, () => {
     expectRule(output, "token-colours-only", libraryFile, { fails: {}, passes: inLibrary });
   });
 
-  it("passes this working tree", () => {
-    const { output, status } = lint(copyWithLinkedPackages());
+  it("passes this working tree, and reads nothing of the scratch folder", () => {
+    const { output, status } = lintPlanted({ ".scratch/trial.ts": "debugger;\n" });
 
     expect(status, output).toBe(0);
   });

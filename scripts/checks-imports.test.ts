@@ -74,7 +74,7 @@ const importCheck = (copy: string, env: Record<string, string> = {}) => {
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
-describe("the import check", { timeout: 60_000 }, () => {
+describe("the import check", () => {
   it("passes this working tree, with two Modules that a program's registering list imports", () => {
     const copy = copyWithLinkedPackages();
     twoModules(copy);

@@ -45,6 +45,9 @@ const effectNativeRules = [
 const switchedOff = (rules: ReadonlyArray<string>): Rules =>
   Object.fromEntries(rules.map((rule) => [rule, "off" as const]));
 
+// Holds an agent's temporary scripts and logs.
+const scratchFolder = ".scratch/**";
+
 const testFiles = ["**/*.test.ts", "**/*.test.tsx"];
 const browserTestFiles = ["**/*.browser.test.{ts,tsx}"];
 const testAndSupportFiles = [...testFiles, "**/test-support/**"];
@@ -60,6 +63,7 @@ const testFilesOverTheCap = [
   "programs/window/shots/shots.browser.test.ts",
 ];
 
+// A new text or migration adds to its list and changes nothing before it.
 const listsThatOnlyGrow = [
   "packages/core/src/texts.ts",
   "packages/core/src/database/migrations.ts",
@@ -69,12 +73,12 @@ export default defineConfig({
   staged: {
     "*": "effect-tsgo vp fmt --no-error-on-unmatched-pattern",
   },
-  fmt: {},
+  fmt: { ignorePatterns: [scratchFolder] },
   lint: {
     extends: [cloudflare, strict],
     env: cloudflare.env,
     // .pi holds the agent harness's own extensions, which are not DM Bench's code.
-    ignorePatterns: [...cloudflare.ignorePatterns, ".pi/**"],
+    ignorePatterns: [...cloudflare.ignorePatterns, ".pi/**", scratchFolder],
     jsPlugins: ["oxlint-plugin-complexity", "@dm-bench/lint-rules/plugin"],
     options: {
       reportUnusedDisableDirectives: "error",
@@ -252,6 +256,8 @@ export default defineConfig({
         test: {
           ...workers,
           name: "node",
+          // Many of these tests start real processes, which take longest on CI's computers.
+          testTimeout: (process.env["CI"] ?? "") === "" ? 30_000 : 60_000,
           include: ["{packages,modules,programs,scripts}/**/*.test.ts"],
           exclude: ["**/node_modules/**", "**/*.browser.test.ts"],
         },
@@ -294,6 +300,9 @@ export default defineConfig({
           name: "browser",
           include: ["src/**/*.browser.test.ts"],
           globalSetup: [buildBeforeJourneys],
+          // For `expect.poll`, whose own default is 1 s. An `expect.element` without a limit waits
+          // for as long as its test may run (seen with Vitest 5.1.2).
+          expect: { poll: { timeout: 10_000 } },
           browser: {
             enabled: true,
             headless: true,

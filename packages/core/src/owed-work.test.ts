@@ -49,12 +49,12 @@ import {
   hostOfItsOwn,
   neverReadAtTheGate,
   newSession,
+  requestId as backgroundRequestId,
   send,
   startsATask,
   taskId,
   throwawayDataFolder,
   turnRequestId,
-  requestId as backgroundRequestId,
   untilDoneOnTheClock,
   untilEnded,
   untilSeen,
@@ -454,7 +454,7 @@ const failingWithOneBehind = Effect.fnUntraced(function* (triedBefore: number) {
   };
 });
 
-describe("a Host killed while owed work is tried again", { timeout: 30_000 }, () => {
+describe("a Host killed while owed work is tried again", () => {
   it.effect(
     "in the wait before a next try waits out what is left of it at its next start, and what is behind waits with it",
     () =>
@@ -1409,7 +1409,7 @@ const gitThatFailsToLook = Effect.fnUntraced(function* (failures: number) {
   };
 });
 
-describe("a Host killed", { timeout: 30_000 }, () => {
+describe("a Host killed", () => {
   it.effect("while it makes a Session's title makes it at its next start", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;
@@ -2000,7 +2000,7 @@ describe("a Host killed", { timeout: 30_000 }, () => {
   );
 });
 
-describe("what a deleted Session left", { timeout: 30_000 }, () => {
+describe("what a deleted Session left", () => {
   it.effect(
     "is removed also where its Harness Adapter took a message, never asked for the next input and did not end in time",
     () =>

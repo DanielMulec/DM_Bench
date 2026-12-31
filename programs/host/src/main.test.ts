@@ -15,7 +15,6 @@ import { plainTextAnswer, recordedMessage } from "../test-support/modules.ts";
 
 const access = "the-windows-access-for-this-test";
 const printedWithin = "20 seconds";
-const testsTakeAtMost = 30_000;
 const main = join(import.meta.dirname, "main.ts");
 const preparedDatabase = join(
   import.meta.dirname,
@@ -139,7 +138,7 @@ const startProgram = Effect.fnUntraced(function* (
   return { url, stop, endInput, printed };
 });
 
-describe("the Host program", { timeout: testsTakeAtMost }, () => {
+describe("the Host program", () => {
   it.effect(
     "starts on ~/.dmbench when no Data Folder is named, answers a Client and stops when told while it is connected",
     () =>

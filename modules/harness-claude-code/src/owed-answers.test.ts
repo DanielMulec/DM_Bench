@@ -109,7 +109,7 @@ const holdingTheClosing =
       },
     }));
 
-describe("an answer on its way to Claude Code", { timeout: 30_000 }, () => {
+describe("an answer on its way to Claude Code", () => {
   it.effect("reaches it once, and is confirmed", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;

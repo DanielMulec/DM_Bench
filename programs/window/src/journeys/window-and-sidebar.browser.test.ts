@@ -459,9 +459,7 @@ describe("the sidebar", () => {
       client.StartSession({ projectId: project.id }),
     );
 
-    await expect
-      .poll(() => sidebarOf(all)[0]?.sessions, { timeout: 10_000 })
-      .toEqual([meanwhile.id, started.id]);
+    await expect.poll(() => sidebarOf(all)[0]?.sessions).toEqual([meanwhile.id, started.id]);
   });
 
   it("shows the empty state of a first start, with no sidebar, when the Host has no Project", async () => {

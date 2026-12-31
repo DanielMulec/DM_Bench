@@ -66,7 +66,7 @@ import {
   worksOn,
 } from "./test-support/warm-streams.ts";
 
-describe("a Turn that DM Bench's stop cut", { timeout: 60_000 }, () => {
+describe("a Turn that DM Bench's stop cut", () => {
   for (const [how, cut] of [
     ["a kill of the Host", killedWhileATurnRuns],
     ["the Host's clean stop", quitWhileATurnRuns],
@@ -135,7 +135,7 @@ describe("a Turn that DM Bench's stop cut", { timeout: 60_000 }, () => {
   );
 });
 
-describe("the message DM Bench hands the Harness to go on", { timeout: 60_000 }, () => {
+describe("the message DM Bench hands the Harness to go on", () => {
   it.effect(
     "names the ended Background Tasks where some were cut with the Turn, at each of the seven tries",
     () =>
@@ -259,7 +259,7 @@ describe("the message DM Bench hands the Harness to go on", { timeout: 60_000 },
   );
 });
 
-describe("a cut Turn does not go on", { timeout: 60_000 }, () => {
+describe("a cut Turn does not go on", () => {
   it.effect("where the user had asked to stop it", () =>
     Effect.gen(function* () {
       const fixture = warmAdapterFixture();
@@ -375,123 +375,117 @@ describe("a cut Turn does not go on", { timeout: 60_000 }, () => {
   );
 });
 
-describe(
-  "a message of the user's before DM Bench's own was handed over",
-  { timeout: 60_000 },
-  () => {
-    it.effect("takes its place: it starts its Turn, and nothing of the other is shown", () =>
-      Effect.gen(function* () {
-        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-        const { fixture, going, open } = waitingAtAGate();
-        const { client } = yield* hostNow(going, dataFolder);
-        yield* client.DescribeHost();
-        const before = yield* wholeOf(client, sessionId);
-        const owedBefore = isOwed(dataFolder, sessionId);
-        yield* send(client, sessionId, "Something else.");
-        const owedAfter = isOwed(dataFolder, sessionId);
-        yield* open;
-        const whole = yield* untilEnded(client, sessionId, 3);
-        yield* TestClock.adjust("10 minutes");
-        const later = yield* wholeOf(client, sessionId);
+describe("a message of the user's before DM Bench's own was handed over", () => {
+  it.effect("takes its place: it starts its Turn, and nothing of the other is shown", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const { fixture, going, open } = waitingAtAGate();
+      const { client } = yield* hostNow(going, dataFolder);
+      yield* client.DescribeHost();
+      const before = yield* wholeOf(client, sessionId);
+      const owedBefore = isOwed(dataFolder, sessionId);
+      yield* send(client, sessionId, "Something else.");
+      const owedAfter = isOwed(dataFolder, sessionId);
+      yield* open;
+      const whole = yield* untilEnded(client, sessionId, 3);
+      yield* TestClock.adjust("10 minutes");
+      const later = yield* wholeOf(client, sessionId);
 
-        assert.deepStrictEqual(endsWithContinuations(before), ["completed", "hostStopped"]);
-        assert.deepStrictEqual([owedBefore, owedAfter], [true, false]);
-        assert.deepStrictEqual(going.asked, []);
-        assert.deepStrictEqual(
-          fixture.starts.map(({ message }) => message.text),
-          ["Something else."],
-        );
-        assert.deepStrictEqual(endsWithContinuations(whole), [
-          "completed",
-          "hostStopped",
-          "completed",
-        ]);
-        assert.deepStrictEqual(textsIn(whole), ["Hello.", worksOn, "Something else."]);
-        assert.deepStrictEqual(later.turns, whole.turns);
-      }),
-    );
+      assert.deepStrictEqual(endsWithContinuations(before), ["completed", "hostStopped"]);
+      assert.deepStrictEqual([owedBefore, owedAfter], [true, false]);
+      assert.deepStrictEqual(going.asked, []);
+      assert.deepStrictEqual(
+        fixture.starts.map(({ message }) => message.text),
+        ["Something else."],
+      );
+      assert.deepStrictEqual(endsWithContinuations(whole), [
+        "completed",
+        "hostStopped",
+        "completed",
+      ]);
+      assert.deepStrictEqual(textsIn(whole), ["Hello.", worksOn, "Something else."]);
+      assert.deepStrictEqual(later.turns, whole.turns);
+    }),
+  );
 
-    it.effect("takes its place between two of its tries, whose Turn then ends", () =>
-      Effect.gen(function* () {
-        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-        const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
-        yield* send(client, sessionId, "Something else.");
-        const whole = yield* untilEnded(client, sessionId, 4);
-        yield* TestClock.adjust("10 minutes");
-        yield* wholeOf(client, sessionId);
+  it.effect("takes its place between two of its tries, whose Turn then ends", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
+      yield* send(client, sessionId, "Something else.");
+      const whole = yield* untilEnded(client, sessionId, 4);
+      yield* TestClock.adjust("10 minutes");
+      yield* wholeOf(client, sessionId);
 
-        assert.lengthOf(asked, 1);
-        assert.deepStrictEqual(endsWithContinuations(whole), [
-          "completed",
-          "hostStopped",
-          "goes on: interrupted",
-          "completed",
-        ]);
-        assert.isFalse(isOwed(dataFolder, sessionId));
-      }),
-    );
+      assert.lengthOf(asked, 1);
+      assert.deepStrictEqual(endsWithContinuations(whole), [
+        "completed",
+        "hostStopped",
+        "goes on: interrupted",
+        "completed",
+      ]);
+      assert.isFalse(isOwed(dataFolder, sessionId));
+    }),
+  );
 
-    it.effect(
-      "is not needed to end it for good between two of its tries: the user's Stop does",
-      () =>
-        Effect.gen(function* () {
-          const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-          const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
-          yield* client.StopTurn({ sessionId });
-          const whole = yield* untilEnded(client, sessionId, 3);
-          yield* TestClock.adjust("10 minutes");
-          const later = yield* wholeOf(client, sessionId);
+  it.effect("is not needed to end it for good between two of its tries: the user's Stop does", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
+      yield* client.StopTurn({ sessionId });
+      const whole = yield* untilEnded(client, sessionId, 3);
+      yield* TestClock.adjust("10 minutes");
+      const later = yield* wholeOf(client, sessionId);
 
-          assert.lengthOf(asked, 1);
-          assert.deepStrictEqual(endsWithContinuations(whole), [
-            "completed",
-            "hostStopped",
-            "goes on: interrupted",
-          ]);
-          assert.deepStrictEqual(later.turns, whole.turns);
-          assert.isFalse(isOwed(dataFolder, sessionId));
-        }),
-    );
+      assert.lengthOf(asked, 1);
+      assert.deepStrictEqual(endsWithContinuations(whole), [
+        "completed",
+        "hostStopped",
+        "goes on: interrupted",
+      ]);
+      assert.deepStrictEqual(later.turns, whole.turns);
+      assert.isFalse(isOwed(dataFolder, sessionId));
+    }),
+  );
 
-    it.effect("drops it for good, also where a crash returns the user's message to the queue", () =>
-      Effect.gen(function* () {
-        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-        const { client, kill } = yield* killableHost(dataFolder, "whatComesBeforeAStream");
-        assert.isTrue(isOwed(dataFolder, sessionId));
-        const sent = yield* send(client, sessionId, "Something else.");
-        assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
-        yield* kill;
+  it.effect("drops it for good, also where a crash returns the user's message to the queue", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const { client, kill } = yield* killableHost(dataFolder, "whatComesBeforeAStream");
+      assert.isTrue(isOwed(dataFolder, sessionId));
+      const sent = yield* send(client, sessionId, "Something else.");
+      assert.strictEqual(knownOf(dataFolder, sent), "never handed over");
+      yield* kill;
 
-        const alone = yield* leftAlone(dataFolder, sessionId);
-        const { client: back } = yield* hostNow(warmAdapterFixture(), dataFolder);
+      const alone = yield* leftAlone(dataFolder, sessionId);
+      const { client: back } = yield* hostNow(warmAdapterFixture(), dataFolder);
 
-        assert.deepStrictEqual(alone, { asked: 0, ends: ["completed", "hostStopped"] });
-        assert.deepStrictEqual(waitingIn(yield* wholeOf(back, sessionId)), {
-          held: true,
-          texts: ["Something else."],
-        });
-      }),
-    );
+      assert.deepStrictEqual(alone, { asked: 0, ends: ["completed", "hostStopped"] });
+      assert.deepStrictEqual(waitingIn(yield* wholeOf(back, sessionId)), {
+        held: true,
+        texts: ["Something else."],
+      });
+    }),
+  );
 
-    it.effect("goes into the Turn once DM Bench's own was handed over", () =>
-      Effect.gen(function* () {
-        const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-        const fixture = warmAdapterFixture();
-        const { client } = yield* hostNow(goingOn(fixture, worksOn), dataFolder);
-        yield* untilTurns(client, sessionId, 3);
-        yield* send(client, sessionId, "And this.");
-        const whole = yield* untilEnded(client, sessionId, 3);
+  it.effect("goes into the Turn once DM Bench's own was handed over", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const fixture = warmAdapterFixture();
+      const { client } = yield* hostNow(goingOn(fixture, worksOn), dataFolder);
+      yield* untilTurns(client, sessionId, 3);
+      yield* send(client, sessionId, "And this.");
+      const whole = yield* untilEnded(client, sessionId, 3);
 
-        assert.deepStrictEqual(fixture.seen.sentInto, ["And this."]);
-        assert.deepStrictEqual(endsWithContinuations(whole), [
-          "completed",
-          "hostStopped",
-          "goes on: completed",
-        ]);
-      }),
-    );
-  },
-);
+      assert.deepStrictEqual(fixture.seen.sentInto, ["And this."]);
+      assert.deepStrictEqual(endsWithContinuations(whole), [
+        "completed",
+        "hostStopped",
+        "goes on: completed",
+      ]);
+    }),
+  );
+});
 
 describe("a continuation that is cut again", { timeout: 120_000 }, () => {
   const cutAgain = Effect.fnUntraced(function* (
@@ -586,7 +580,7 @@ describe("a continuation that is cut again", { timeout: 120_000 }, () => {
   );
 });
 
-describe("a continuation whose start fails", { timeout: 60_000 }, () => {
+describe("a continuation whose start fails", () => {
   for (const [how, as] of [
     ["ends its stream", breaksUnread],
     ["ends its stream and tells no end", neverReadAnywhere],
@@ -764,7 +758,7 @@ describe("a continuation whose start fails", { timeout: 60_000 }, () => {
 const triesOf = (dataFolder: string, sessionId: SessionId) =>
   continuationsOwed(dataFolder, sessionId)[0]?.tries;
 
-describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
+describe("the continuations of several Sessions", () => {
   it.effect(
     "start six at once at most, the one cut first at first, and another once one was handed over or failed",
     () =>
@@ -939,7 +933,7 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
   );
 });
 
-describe("a held queue", { timeout: 60_000 }, () => {
+describe("a held queue", () => {
   it.effect("stays held as the Turn before it goes on and completes", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;

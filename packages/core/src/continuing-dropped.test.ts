@@ -58,7 +58,7 @@ const receiptsOf = (dataFolder: string, request: string) =>
     db.prepare("SELECT outcome FROM receipts WHERE request_id = ?").all(request),
   ).map(({ outcome }) => outcome);
 
-describe("the user's Stop of a continuation", { timeout: 60_000 }, () => {
+describe("the user's Stop of a continuation", () => {
   it.effect(
     "before its message is handed over is saved with its Receipt, so that no Host goes on after a kill",
     () =>
@@ -139,7 +139,7 @@ const countingSettingsReadings = () => {
   return { readings, tracer };
 };
 
-describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
+describe("going on with cut Turns, switched off", () => {
   it.effect("before a continuation's message is handed over leaves nothing of it", () =>
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
@@ -461,7 +461,7 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
   );
 });
 
-describe("a Queued Message in a Session with a continuation", { timeout: 60_000 }, () => {
+describe("a Queued Message in a Session with a continuation", () => {
   const killedWithOneQueued = Effect.fnUntraced(function* () {
     const dataFolder = yield* throwawayDataFolder;
     const { client, kill } = yield* killableHost(dataFolder, "theClock");
@@ -575,7 +575,7 @@ describe("a Queued Message in a Session with a continuation", { timeout: 60_000 
   );
 });
 
-describe("a Session deleted before it goes on", { timeout: 60_000 }, () => {
+describe("a Session deleted before it goes on", () => {
   it.effect("while another stream is prepared for its next try starts none", () =>
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
@@ -606,7 +606,7 @@ const removalsOwed = (dataFolder: string, sessionId: SessionId) =>
       .all(sessionId, unsavedSnapshotPieces.name),
   ).length;
 
-describe("the first Snapshot of a Turn that was to go on", { timeout: 60_000 }, () => {
+describe("the first Snapshot of a Turn that was to go on", () => {
   const inARepository = Effect.gen(function* () {
     const folder = yield* throwawayDataFolder;
     const git = (...args: ReadonlyArray<string>) =>

@@ -412,7 +412,7 @@ const twoTurnsChangingFiles = async ({
   ];
   for (const [at, changes] of changing.entries()) {
     await sendIn(opened.window, messages[at] ?? "");
-    await expect.poll(() => commands.snapshotsIn(folder), { timeout: 10_000 }).toBe(2 * at + 1);
+    await expect.poll(() => commands.snapshotsIn(folder)).toBe(2 * at + 1);
     await commands.changeRepository(folder, changes);
     await playUntil((saved) => (saved.turns[at]?.changes ?? null) !== null);
   }

@@ -121,7 +121,7 @@ const expectHandedBack = async (
   items: () => ReadonlyArray<unknown>,
   refusal: string,
 ) => {
-  await expect.element(window.getByRole("alert"), { timeout: 10_000 }).toHaveTextContent(refusal);
+  await expect.element(window.getByRole("alert")).toHaveTextContent(refusal);
   await expect.element(messageBoxIn(window)).toHaveValue("Typed since\n\nWhat is this?");
   await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
   await expect.poll(items).toEqual([]);
@@ -286,7 +286,7 @@ describe("a message on its way to the Host", () => {
       expect(messagesSent()).toHaveLength(1);
 
       shell.unreachable = false;
-      await expect.poll(messagesSent, { timeout: 10_000 }).toHaveLength(2);
+      await expect.poll(messagesSent).toHaveLength(2);
       letThrough();
 
       const saved = await playUntil(turnEnded);
@@ -319,7 +319,7 @@ describe("a message on its way to the Host", () => {
     expect(messagesSent()).toHaveLength(1);
 
     shell.unreachable = false;
-    await expect.poll(messagesSent, { timeout: 10_000 }).toHaveLength(3);
+    await expect.poll(messagesSent).toHaveLength(3);
     await loseConnection();
     await expect.poll(stateOfTheFirstSent).toBe("saved");
     await loseConnection();
@@ -588,7 +588,7 @@ describe("a message on its way to the queue", () => {
       await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
       expect(messagesSent()).toHaveLength(2);
       shell.unreachable = false;
-      await expect.poll(messagesSent, { timeout: 10_000 }).toHaveLength(3);
+      await expect.poll(messagesSent).toHaveLength(3);
       const [, first, again] = messagesSent();
       expect(again).toEqual(first);
       expect(choicesToQueueSent()).toEqual([false, true, true]);
@@ -639,7 +639,7 @@ describe("a message on its way to the queue", () => {
 
     shell.unreachable = false;
 
-    await expect.element(window.getByRole("alert"), { timeout: 10_000 }).toHaveTextContent(refusal);
+    await expect.element(window.getByRole("alert")).toHaveTextContent(refusal);
     await expect.element(messageBoxIn(window)).toHaveValue("Next.");
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
     await expect.poll(() => queuedRowsIn(all)).toEqual([]);
