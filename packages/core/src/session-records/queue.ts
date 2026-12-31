@@ -25,11 +25,17 @@ const QueuedRow = Schema.Struct({
   picks: Picks,
   plan: Schema.Literals([0, 1]),
   waits_for_background_tasks: Schema.Literals([0, 1]),
+  skips_hold: Schema.Literals([0, 1]),
 });
 
 /** A Queued Message with what the Session was set to when it was sent. */
 export interface WaitingMessage extends SentWith {
   readonly message: QueuedMessage;
+}
+
+export interface NextOfQueue {
+  /** Whether only a message that skips the hold may go, also where the queue is not held. */
+  readonly ordinaryOnesWait: boolean;
 }
 
 const toQueued = (row: typeof QueuedRow.Type) =>
@@ -77,13 +83,19 @@ export const placeKept = (
 const placeOfTheFirst = (sql: Database["Service"], sessionId: SessionId) =>
   sql`(SELECT COALESCE(MIN(place), 1) FROM queued_messages WHERE session_id = ${sessionId})`;
 
+const rowsOf = <A, E>(...updates: ReadonlyArray<Effect.Effect<ReadonlyArray<A>, E>>) =>
+  Effect.map(Effect.all(updates), (rows) => rows.flat());
+
 const holdsOrReleases = ({ _tag }: QueueChange) => _tag === "Held" || _tag === "Released";
 
 /** The Session's Queued Messages and whether they are held, in the Core's database. */
 export const queueStatements = (sql: Database["Service"]) => {
+  const columns = sql.literal(
+    "id, text, images, sent_by, picks, plan, waits_for_background_tasks, skips_hold",
+  );
+
   const inOrder = (sessionId: string) =>
-    sql`SELECT id, text, images, sent_by, picks, plan, waits_for_background_tasks
-        FROM queued_messages WHERE session_id = ${sessionId} ORDER BY place`;
+    sql`SELECT ${columns} FROM queued_messages WHERE session_id = ${sessionId} ORDER BY place`;
 
   const waiting = SqlSchema.findAll({
     Request: Schema.String,
@@ -97,12 +109,19 @@ export const queueStatements = (sql: Database["Service"]) => {
     execute: (sessionId) => sql`${inOrder(sessionId)} LIMIT 1`,
   });
 
+  const firstSkipping = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: QueuedRow,
+    execute: (sessionId) =>
+      sql`SELECT ${columns} FROM queued_messages
+          WHERE session_id = ${sessionId} AND skips_hold = 1 ORDER BY place LIMIT 1`,
+  });
+
   const one = SqlSchema.findOneOption({
     Request: Schema.Struct({ sessionId: Schema.String, id: Schema.String }),
     Result: QueuedRow,
     execute: ({ id, sessionId }) =>
-      sql`SELECT id, text, images, sent_by, picks, plan, waits_for_background_tasks
-          FROM queued_messages WHERE session_id = ${sessionId} AND id = ${id}`,
+      sql`SELECT ${columns} FROM queued_messages WHERE session_id = ${sessionId} AND id = ${id}`,
   });
 
   const heldRow = SqlSchema.findOneOption({
@@ -118,18 +137,17 @@ export const queueStatements = (sql: Database["Service"]) => {
     );
 
   const queueOf = Effect.fnUntraced(function* (sessionId: SessionId) {
-    const messages = (yield* waiting(sessionId)).map(toQueued);
+    const rows = yield* waiting(sessionId);
     return new SessionQueue({
-      held: messages.length > 0 && (yield* isHeld(sessionId)),
-      messages,
+      held: rows.some(({ skips_hold }) => skips_hold === 0) && (yield* isHeld(sessionId)),
+      messages: rows.map(toQueued),
     });
   });
 
-  const nextOf = Effect.fnUntraced(function* (sessionId: SessionId) {
-    if (yield* isHeld(sessionId)) {
-      return Option.none<WaitingMessage>();
-    }
-    return Option.map(yield* first(sessionId), toWaiting);
+  const nextOf = Effect.fnUntraced(function* (sessionId: SessionId, which?: NextOfQueue) {
+    const next =
+      which?.ordinaryOnesWait === true || (yield* isHeld(sessionId)) ? firstSkipping : first;
+    return Option.map(yield* next(sessionId), toWaiting);
   });
 
   const messageOf = (sessionId: SessionId, id: QueuedMessageId) =>
@@ -145,6 +163,10 @@ export const queueStatements = (sql: Database["Service"]) => {
   const setHeld = (sessionId: SessionId, held: 0 | 1) =>
     sql`UPDATE sessions SET queue_held = ${held}
         WHERE id = ${sessionId} AND queue_held <> ${held} RETURNING id`;
+
+  const letNoneSkipTheHold = (sessionId: SessionId) =>
+    sql`UPDATE queued_messages SET skips_hold = 0
+        WHERE session_id = ${sessionId} AND skips_hold = 1 RETURNING id`;
 
   const places = SqlSchema.findAll({
     Request: Schema.String,
@@ -197,9 +219,10 @@ export const queueStatements = (sql: Database["Service"]) => {
       case "AddedLast": {
         const { id, images, picks, plan, sentBy, text } = change.message;
         return sql`INSERT INTO queued_messages
-              (session_id, id, place, text, images, sent_by, picks, plan)
+              (session_id, id, place, text, images, sent_by, picks, plan, skips_hold)
             VALUES (${sessionId}, ${id}, ${nextPlace(sql, sessionId)}, ${text},
-              ${encodeImages(images)}, ${sentBy}, ${encodePicks(picks)}, ${plan ? 1 : 0})
+              ${encodeImages(images)}, ${sentBy}, ${encodePicks(picks)}, ${plan ? 1 : 0},
+              ${change.skipsHold === true ? 1 : 0})
             RETURNING id`;
       }
       case "BackFromItsTurn":
@@ -217,19 +240,18 @@ export const queueStatements = (sql: Database["Service"]) => {
         return sql`DELETE FROM queued_messages
                    WHERE session_id = ${sessionId} AND id = ${change.message} RETURNING id`;
       case "Held":
-        return Effect.zipWith(
+        return rowsOf(
           setHeld(sessionId, 1),
+          letNoneSkipTheHold(sessionId),
           sql`UPDATE queued_messages SET waits_for_background_tasks = 1
               WHERE session_id = ${sessionId} AND id = ${change.byWaitingForTasks}
                 AND waits_for_background_tasks = 0 RETURNING id`,
-          (held, waits) => [...held, ...waits],
         );
       case "Released":
-        return Effect.zipWith(
+        return rowsOf(
           setHeld(sessionId, 0),
           sql`UPDATE queued_messages SET waits_for_background_tasks = 0
               WHERE session_id = ${sessionId} AND waits_for_background_tasks = 1 RETURNING id`,
-          (released, waits) => [...released, ...waits],
         );
     }
   };
@@ -278,7 +300,7 @@ export const queueStatements = (sql: Database["Service"]) => {
       JOIN session_items i ON i.session_id = h.session_id AND i.id = h.item_id
     WHERE (${returnsToItsPlace}) OR (${returnsToTheFront})
     UNION SELECT q.session_id FROM queued_messages q JOIN sessions s ON s.id = q.session_id
-    WHERE s.queue_held = 0`;
+    WHERE s.queue_held = 0 OR q.skips_hold = 1`;
 
   // After a Stop as `BackFromItsTurn` has it (#105), else as Orca places what it recovers (#106). The
   // front is that of the queue with those already back in their places.
@@ -299,10 +321,13 @@ export const queueStatements = (sql: Database["Service"]) => {
 
   const holdIfAnyWaits = (sessionId: SessionId) =>
     Effect.map(
-      sql`UPDATE sessions SET queue_held = 1
-          WHERE id = ${sessionId} AND queue_held = 0
-            AND EXISTS (SELECT 1 FROM queued_messages WHERE session_id = ${sessionId})
-          RETURNING id`,
+      rowsOf(
+        sql`UPDATE sessions SET queue_held = 1
+            WHERE id = ${sessionId} AND queue_held = 0
+              AND EXISTS (SELECT 1 FROM queued_messages WHERE session_id = ${sessionId})
+            RETURNING id`,
+        letNoneSkipTheHold(sessionId),
+      ),
       (rows) => rows.length > 0,
     );
 

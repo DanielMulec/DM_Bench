@@ -4,12 +4,13 @@ import type { Scope } from "effect";
 import { Database } from "./database/database.ts";
 import { OwedWork } from "./owed-work.ts";
 import { Projects } from "./projects.ts";
-import { SessionItemId, SessionNotFound, TurnId, WholeSession } from "./shapes.ts";
+import { SessionNotFound, TurnId, WholeSession } from "./shapes.ts";
 import type {
   ChangedTurns,
   QueuedMessageId,
   SessionChange,
   SessionId,
+  SessionItemId,
   SessionItem,
   SessionUpdate,
   Todo,
@@ -33,9 +34,9 @@ import { hostRunStatements } from "./session-records/host-runs.ts";
 import { leftOpenStatements } from "./session-records/left-open.ts";
 import { toItem, toTurn } from "./session-records/rows.ts";
 import { queueStatements } from "./session-records/queue.ts";
+import type { NextOfQueue, WaitingMessage } from "./session-records/queue.ts";
 import { sortingOut } from "./session-records/sorting-out.ts";
 import type { OwedAtTheStart } from "./session-records/sorting-out.ts";
-import type { WaitingMessage } from "./session-records/queue.ts";
 import { inOneStepOf, recordStatements } from "./session-records/statements.ts";
 import { writingOf } from "./session-records/writing.ts";
 
@@ -138,8 +139,11 @@ export class SessionRecords extends Context.Service<
     readonly markNeverRead: (sessionId: SessionId, message: SessionItemId) => Effect.Effect<void>;
     /** The Turn of the Session that has not ended, if one has not. */
     readonly openTurnOf: (sessionId: SessionId) => Effect.Effect<Option.Option<TurnId>>;
-    /** The Queued Message the Host takes next, none while the Session's queue is held or empty. */
-    readonly nextQueued: (sessionId: SessionId) => Effect.Effect<Option.Option<WaitingMessage>>;
+    /** The Queued Message the Host takes next: of a held queue, only one that skips the hold. */
+    readonly nextQueued: (
+      sessionId: SessionId,
+      which?: NextOfQueue,
+    ) => Effect.Effect<Option.Option<WaitingMessage>>;
     /** The Queued Message with that id, held or not, if it still waits. */
     readonly queuedMessage: (
       sessionId: SessionId,
@@ -151,8 +155,15 @@ export class SessionRecords extends Context.Service<
     readonly newestChangeOf: (sessionId: SessionId) => Effect.Effect<number>;
     /** Runs a check and what it lets be saved in one transaction, which a failure undoes whole. */
     readonly inOneStep: <A, E>(step: Effect.Effect<A, E>) => Effect.Effect<A, E>;
-    /** The Harness Request of the Session that waits for its answer, if one does. */
-    readonly openRequestOf: (sessionId: SessionId) => Effect.Effect<Option.Option<SessionItemId>>;
+    /** A Harness Request of the Session that waits for its answer, if one does besides those named. */
+    readonly openRequestOf: (
+      sessionId: SessionId,
+      besides?: ReadonlyArray<SessionItemId>,
+    ) => Effect.Effect<Option.Option<SessionItemId>>;
+    /** The Session's open questions whose Turn has ended, in their order. */
+    readonly openQuestionsOfEndedTurns: (
+      sessionId: SessionId,
+    ) => Effect.Effect<ReadonlyArray<SessionItem>>;
     /**
      * The todos of the Session's newest todo list of the main agent in a Turn on the Harness
      * Conversation with DM Bench's id `conversation`, as saved, or none while it has none.
@@ -249,19 +260,6 @@ export class SessionRecords extends Context.Service<
           Effect.catchTag("NoSuchElementError", () => Effect.succeed(0)),
           Effect.orDie,
         );
-
-      const nextQueued = (sessionId: SessionId) => Effect.orDie(queue.nextOf(sessionId));
-
-      const queuedMessage = (sessionId: SessionId, id: QueuedMessageId) =>
-        Effect.orDie(queue.messageOf(sessionId, id));
-
-      const queuedWasSent = (sessionId: SessionId, id: QueuedMessageId) =>
-        Effect.orDie(queue.wasSent(sessionId, id));
-
-      const openRequestOf = (sessionId: SessionId) =>
-        statements
-          .openRequest(sessionId)
-          .pipe(Effect.map(Option.map(({ id }) => SessionItemId.make(id))), Effect.orDie);
 
       const todoListOf = (sessionId: SessionId, conversation: string) =>
         statements
@@ -421,7 +419,7 @@ export class SessionRecords extends Context.Service<
 
       const closeLeftOpen: SessionRecords["Service"]["closeLeftOpen"] = Effect.fnUntraced(
         function* (owes) {
-          if (!(yield* leftOpen.notesHostRuns)) {
+          if (!(yield* leftOpen.keepsWhatItReads)) {
             return;
           }
           const afterACrash = !(yield* hostRuns.lastStoppedCleanly);
@@ -474,9 +472,9 @@ export class SessionRecords extends Context.Service<
       return SessionRecords.of({
         save,
         saved,
-        nextQueued,
-        queuedMessage,
-        queuedWasSent,
+        nextQueued: (...asked) => Effect.orDie(queue.nextOf(...asked)),
+        queuedMessage: (...asked) => Effect.orDie(queue.messageOf(...asked)),
+        queuedWasSent: (...asked) => Effect.orDie(queue.wasSent(...asked)),
         open,
         openChangedTurns,
         conversationOf,
@@ -487,7 +485,9 @@ export class SessionRecords extends Context.Service<
         markNeverRead: handOvers.neverRead,
         openTurnOf,
         newestChangeOf,
-        openRequestOf,
+        openRequestOf: (...asked) => Effect.orDie(statements.openRequestOf(...asked)),
+        openQuestionsOfEndedTurns: (sessionId) =>
+          Effect.orDie(statements.openQuestionsOfEndedTurns(sessionId)),
         todoListOf,
         item,
         inOneStep,

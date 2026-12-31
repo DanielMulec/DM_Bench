@@ -17,9 +17,9 @@ export interface OwedAtTheStart {
 }
 
 /**
- * Per Session, in one transaction: holds the queue, ends the open Turns at the latest of start, last change
- * and just after last seen, owes what follows, cancels lost owed work. What was never handed over waits first,
- * hidden with a Turn of it alone; after the user's Stop where it was sent, or in the Turn if it started that.
+ * Per Session, in one transaction: holds the queue, ends open Turns at the latest of start, last change and just after
+ * last seen, owes what follows, cancels lost owed work; a question stays open but after a Stop. What was never handed
+ * over waits first, hidden with a Turn of it alone; after a Stop where it was sent, or in its own Turn.
  */
 export const sortingOut = (
   leftOpen: ReturnType<typeof leftOpenStatements>,

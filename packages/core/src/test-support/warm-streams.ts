@@ -5,6 +5,7 @@ import {
   Duration,
   Effect,
   Exit,
+  Fiber,
   Option,
   Queue,
   Redacted,
@@ -35,6 +36,7 @@ import type { HostModule, HostOptions, RunningHost } from "../host.ts";
 import {
   Allow,
   AnswerText,
+  AskedQuestion,
   BackgroundTask,
   Deny,
   HarnessOption,
@@ -45,9 +47,12 @@ import {
   PermissionAnswer,
   PlanAnswer,
   PlanApproval,
+  Question,
+  QuestionOption,
   SessionItemId,
 } from "../shapes.ts";
-import type { SessionId, TurnEndReason, WholeSession } from "../shapes.ts";
+import type { ItemClosing, SessionId, TurnEndReason, WholeSession } from "../shapes.ts";
+import { text } from "../texts.ts";
 
 export const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -57,8 +62,25 @@ export const worksOn = "Work on.";
 export const declaresAndWorksOn = "Declare and work on.";
 /** Its Turn opens a Background Task and ends; the task's subagent then asks, while no Turn runs. */
 export const asksInTheBackground = "Ask in the background.";
-/** Its Turn asks for a permission, which offers Allow for this Session, and runs on. */
+/**
+ * Its Turn opens a Background Task whose subagent asks `subagentsQuestionId`, and runs on; a stop has the
+ * Harness give the question up and end the task.
+ */
+export const asksAQuestionInATask = "Ask a question in a task.";
+/**
+ * Its Turn asks for a permission, which offers Allow for this Session, and runs on; a stop has the
+ * Harness give it up.
+ */
 export const asksInItsTurn = "Ask in the Turn.";
+/**
+ * Its Turn asks `questionId`, which a stop has the Harness give up, and runs on. After a restart the
+ * answer "Blue" with `worksOn`, `asksInItsTurn` or `startsATask` as own words is taken as those words.
+ */
+export const asksAQuestion = "Ask a question.";
+/** As `asksAQuestion`, with `otherQuestionId` asked beside it. */
+export const asksTwoQuestions = "Ask two questions.";
+/** As `asksTwoQuestions`, with `thirdQuestionId` asked beside them. */
+export const asksThreeQuestions = "Ask three questions.";
 /** Its Turn opens a Background Task, which holds the stream, and ends; the task's subagent may ask. */
 export const startsATask = "Start a task.";
 /** Its Turn's end leaves the stream held. */
@@ -109,8 +131,8 @@ export const breaksAndGoesOn = "Break, and end later.";
 export const breaksUnread = "Break before reading.";
 export const itsWords = "The Harness broke.";
 /**
- * Its Turn presents a plan and runs on; an Approve has the Harness take the answer's Permission
- * Mode and close the plan approved, and the Turn runs on.
+ * Its Turn presents a plan, which a stop has the Harness give up, and runs on; an Approve has the
+ * Harness take the answer's Permission Mode and close the plan approved, and the Turn runs on.
  */
 export const presentsAPlan = "Present a plan.";
 /** As `presentsAPlan`, but an Approve has the Harness take the mode only once the test says so. */
@@ -163,7 +185,7 @@ export const planRequestId = SessionItemId.make("8e1d3c5b-7a9f-4b2e-9d4c-6f8a0b2
 export const turnRequestId = SessionItemId.make("6c2e8a4d-9b1f-4d7c-8e3a-1f5b7d9c0a2e");
 export const latePlanRequestId = SessionItemId.make("3a5c7e9b-1d2f-4e6a-8b0c-2d4f6a8c0e1b");
 
-export const planRequest = (answer: PlanAnswer | null, id = planRequestId): HarnessReport => ({
+export const planRequest = (answer: PlanAnswer | null, id = planRequestId): ItemReported => ({
   _tag: "ItemReported",
   id,
   rawId: null,
@@ -179,8 +201,9 @@ export const planRequest = (answer: PlanAnswer | null, id = planRequestId): Harn
 });
 
 export const backgroundTask = (
-  closing: "completed" | "interrupted" | null,
+  closing: ItemClosing | null,
   id = taskId,
+  toolCall = agentCall,
 ): HarnessReport => ({
   _tag: "ItemReported",
   id,
@@ -190,7 +213,7 @@ export const backgroundTask = (
     kind: "subagent",
     title: "Ask later",
     asked: "ask",
-    toolCall: agentCall,
+    toolCall,
     activity: null,
     endLine: null,
     ranForMillis: null,
@@ -223,10 +246,47 @@ const permissionRequest = (
   closing: answer === null ? null : "completed",
 });
 
-export const givenUpRequest: HarnessReport = {
-  ...permissionRequest(null, turnRequestId),
-  closing: "interrupted",
-};
+export const questionId = SessionItemId.make("1e3a5c7d-9b2f-4d6e-8a0c-4f6b8d0a2c5e");
+export const otherQuestionId = SessionItemId.make("9d7b5f3e-1c2a-4b8d-a6e4-7c5a3f1e9b2d");
+export const thirdQuestionId = SessionItemId.make("6a0c4e8d-3b5f-4d1a-9e7c-8f2d5b7a1c3e");
+export const subagentsQuestionId = SessionItemId.make("4d8f2b6a-7e1c-4a9d-b3f5-2c6e0a8d4b1f");
+
+const optionsOf = (...labels: ReadonlyArray<string>) =>
+  labels.map((label) => new QuestionOption({ label, description: "" }));
+
+const askedQuestions = [
+  new AskedQuestion({
+    text: "Which colour?",
+    header: "Colour",
+    options: optionsOf("Blue", "Green"),
+    multiSelect: false,
+  }),
+  new AskedQuestion({
+    text: "Which files?",
+    header: "Files",
+    options: optionsOf("a.txt", "b.txt", "c.txt"),
+    multiSelect: true,
+  }),
+] as const;
+
+export const questionRequest = (id: SessionItemId): ItemReported => ({
+  _tag: "ItemReported",
+  id,
+  rawId: null,
+  subagent: id === subagentsQuestionId ? { id: agentCall, parent: null } : null,
+  content: new HarnessRequest({
+    request: new Question({
+      questions: id === questionId ? askedQuestions : [askedQuestions[0]],
+      toolCall: SessionItemId.make(`${id}-call`),
+      answer: null,
+    }),
+  }),
+  closing: null,
+});
+
+const givenUp = (request: ItemReported): ItemReported => ({ ...request, closing: "interrupted" });
+
+const givenUpRequest = givenUp(permissionRequest(null, turnRequestId));
 
 const declaresAModel: HarnessAnswer = {
   slashCommands: [],
@@ -247,8 +307,52 @@ interface Step {
   readonly ends: boolean;
 }
 
+const lateAnswerWith = (words: string) =>
+  [
+    text("session.lateAnswer.several"),
+    text("session.lateAnswer.pair", { question: askedQuestions[0].text, answer: "Blue" }),
+    text("session.lateAnswer.pair", { question: askedQuestions[1].text, answer: words }),
+  ].join("\n\n");
+
+const wordsByTheirLateAnswer = new Map(
+  [worksOn, asksInItsTurn, startsATask].map((words) => [lateAnswerWith(words), words]),
+);
+
+const wordsOf = (message: string): string => wordsByTheirLateAnswer.get(message) ?? message;
+
+/** What a Turn asks that waits for its answer, and whether a Background Task's subagent asks it. */
+interface Asking {
+  readonly requests: ReadonlyArray<ItemReported>;
+  readonly inATask: boolean;
+}
+
+const askingByWords: ReadonlyMap<string, Asking> = new Map([
+  [asksAQuestion, { requests: [questionRequest(questionId)], inATask: false }],
+  [
+    asksTwoQuestions,
+    { requests: [questionId, otherQuestionId].map(questionRequest), inATask: false },
+  ],
+  [
+    asksThreeQuestions,
+    {
+      requests: [questionId, otherQuestionId, thirdQuestionId].map(questionRequest),
+      inATask: false,
+    },
+  ],
+  [asksAQuestionInATask, { requests: [questionRequest(subagentsQuestionId)], inATask: true }],
+  [asksInItsTurn, { requests: [permissionRequest(null, turnRequestId)], inATask: false }],
+  [presentsAPlan, { requests: [planRequest(null)], inATask: false }],
+  [presentsAPlanTakenLate, { requests: [planRequest(null, latePlanRequestId)], inATask: false }],
+]);
+
 const stepOf = (message: TurnStart["message"]): Step => {
-  switch (message.text) {
+  const words = wordsOf(message.text);
+  const asking = askingByWords.get(words);
+  if (asking !== undefined) {
+    const task = asking.inATask ? [backgroundTask(null)] : [];
+    return { reports: [taken(message.id), ...task, ...asking.requests], ends: false };
+  }
+  switch (words) {
     case worksOn:
       return { reports: [taken(message.id)], ends: false };
     case declaresAndWorksOn:
@@ -280,15 +384,6 @@ const stepOf = (message: TurnStart["message"]): Step => {
         ],
         ends: false,
       };
-    case asksInItsTurn:
-      return {
-        reports: [taken(message.id), permissionRequest(null, turnRequestId)],
-        ends: false,
-      };
-    case presentsAPlan:
-      return { reports: [taken(message.id), planRequest(null)], ends: false };
-    case presentsAPlanTakenLate:
-      return { reports: [taken(message.id), planRequest(null, latePlanRequestId)], ends: false };
     case holdsOn:
       return { reports: [held(true), ...answered(message)], ends: false };
     case letsGo:
@@ -380,10 +475,20 @@ const stepControlled = (happened: Controlled): Step => {
   }
 };
 
-const stopStep = (stopHeld: boolean, holding: boolean): Step => ({
-  reports: stopHeld ? [] : [ended("interrupted"), ...(holding ? [held(false)] : [])],
-  ends: false,
-});
+/** What Claude Code reports of a Turn's requests and Background Task as it is stopped, in its order. */
+export const givenUpAtAStop = (
+  message: string,
+  answered: ReadonlySet<SessionItemId> = new Set(),
+): ReadonlyArray<HarnessReport> => {
+  const { inATask, requests } = askingByWords.get(wordsOf(message)) ?? {
+    inATask: false,
+    requests: [],
+  };
+  return [
+    ...requests.filter(({ id }) => !answered.has(id)).map(givenUp),
+    ...(inATask ? [backgroundTask("interrupted")] : []),
+  ];
+};
 
 const unread = (id: SessionItemId): Step => ({ reports: [notRead(id, true)], ends: true });
 
@@ -450,6 +555,7 @@ export const warmAdapterFixture = (
   };
   const starts: Array<TurnStart> = [];
   const startedOnce = new Set<SessionItemId>();
+  const answeredRequests = new Set<SessionItemId>();
   const isItsFirstStart = ({ id }: TurnStart["message"]) => {
     const isFirst = !startedOnce.has(id);
     startedOnce.add(id);
@@ -457,7 +563,7 @@ export const warmAdapterFixture = (
   };
   const gate = Deferred.makeUnsafe<void>();
   const control = Effect.runSync(Queue.unbounded<Controlled>());
-  let stopHeld = false;
+  let toldAtTheStop: ReadonlyArray<HarnessReport> | undefined;
   let closesNothing = false;
   let takesNoAnswer = false;
   let namesAre: "written" | "refused" | "notAnswered" = "notAnswered";
@@ -471,6 +577,14 @@ export const warmAdapterFixture = (
     const goesOn = message.text === takenAtTheGate ? Deferred.await(gate) : Effect.void;
     return Effect.as(goesOn, sentIntoStep(message));
   };
+  const stopped = (start: TurnStart): Step => ({
+    reports: toldAtTheStop ?? [
+      ...givenUpAtAStop((seen.startTurns.at(-1) ?? start).message.text, answeredRequests),
+      ended("interrupted"),
+      ...(starts.at(-1)?.message.text === holdsAndWorksOn ? [held(false)] : []),
+    ],
+    ends: false,
+  });
   const afterTheStart = (start: TurnStart, input: StreamInput): Effect.Effect<Step> => {
     seen.inputs.push(input._tag === "StartTurn" ? `StartTurn ${input.message.text}` : input._tag);
     if (input._tag === "StartTurn") {
@@ -485,11 +599,12 @@ export const warmAdapterFixture = (
       case "SendMessage":
         return sentInto(input.message);
       case "StopTurn":
-        return Effect.succeed(stopStep(stopHeld, starts.at(-1)?.message.text === holdsAndWorksOn));
+        return Effect.succeed(stopped(start));
       case "StopTask":
         seen.openingMessageAtEachTaskStop.push(start.message.id);
         return Effect.succeed({ reports: [], ends: false });
       case "AnswerRequest":
+        answeredRequests.add(input.request);
         if (takesNoAnswer) {
           return Effect.succeed({ reports: [givenUpRequest], ends: false });
         }
@@ -587,7 +702,10 @@ export const warmAdapterFixture = (
     starts,
     control,
     holdTheStop: () => {
-      stopHeld = true;
+      toldAtTheStop = [];
+    },
+    tellAtTheStopOnly: (reports: ReadonlyArray<HarnessReport>) => {
+      toldAtTheStop = reports;
     },
     takeAnswersClosingNothing: () => {
       closesNothing = true;
@@ -733,12 +851,21 @@ export const untilDoneOnTheClock = Effect.fnUntraced(function* (
 export const toMillis = (millis: number) =>
   Effect.flatMap(Clock.currentTimeMillis, (now) => TestClock.adjust(millis - now));
 
-export const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Closeable) {
-  const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
-  while (stopping.pollUnsafe() === undefined) {
-    yield* TestClock.adjust("100 millis");
+/** Joins the fiber, moving the clock `by` at a time until it has ended. */
+export const joinMovingClock = Effect.fnUntraced(function* <A, E>(
+  fiber: Fiber.Fiber<A, E>,
+  by: Duration.Input = "100 millis",
+) {
+  while (fiber.pollUnsafe() === undefined) {
+    yield* TestClock.adjust(by);
   }
+  return yield* Fiber.join(fiber);
 });
+
+export const stopHostMovingClock = (run: Scope.Closeable) =>
+  Effect.flatMap(Effect.forkChild(Scope.close(run, Exit.void)), (stopping) =>
+    joinMovingClock(stopping),
+  );
 
 export const isOpen = (client: HostClient, fixture: WarmAdapterFixture) =>
   Effect.map(client.DescribeHost(), () => fixture.seen.open === 1);

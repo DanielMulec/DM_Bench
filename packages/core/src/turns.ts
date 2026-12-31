@@ -11,13 +11,7 @@ import { SessionRecords } from "./session-records.ts";
 import { RecordedItems } from "./recorded-items.ts";
 import { Snapshots } from "./snapshots.ts";
 import type { ConversationWrite, ItemWrite } from "./session-records/changes.ts";
-import type {
-  MessageTaking,
-  StartedTurn,
-  TaskClosing,
-  TurnEnding,
-  TurnToRecord,
-} from "./started-turn.ts";
+import type { MessageTaking, StartedTurn, TurnEnding, TurnToRecord } from "./started-turn.ts";
 import { HarnessStarted, TurnSnapshots } from "./shapes.ts";
 import {
   isAnsweredRequest,
@@ -165,22 +159,28 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
-  const closedWithItsSubagent = (task: ItemWrite) =>
+  const closedWithItsSubagent = (task: ItemWrite, requestsStay: boolean) =>
     saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
           const call = toolCallOfTask(task);
           const ended = new Set(call === null ? [] : [call]);
-          items.close("interrupted", (open) => isWorkOfSubagentStartedBy(ended, open, items.byId));
+          items.close(
+            "interrupted",
+            (open) =>
+              isWorkOfSubagentStartedBy(ended, open, items.byId) &&
+              !(requestsStay && isOpenRequest(open)),
+          );
           items.change(task);
           return saveChanged;
         }),
       ),
     );
 
-  const takeItem = (report: ItemReported) => Effect.suspend(() => takenItem(report));
+  const takeItem = (report: ItemReported, requestsStay: boolean) =>
+    Effect.suspend(() => takenItem(report, requestsStay));
 
-  const takenItem = (report: ItemReported): Effect.Effect<void> => {
+  const takenItem = (report: ItemReported, requestsStay: boolean): Effect.Effect<void> => {
     const known = items.byId.get(report.id);
     if (known !== undefined && isAnsweredRequest(known)) {
       return Effect.void;
@@ -197,7 +197,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       return change(item);
     }
     if (report.closing !== null && toolCallOfTask(item) !== null) {
-      return closedWithItsSubagent(item);
+      return closedWithItsSubagent(item, requestsStay);
     }
     return Effect.andThen(change(item), save);
   };
@@ -210,7 +210,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       }
     });
 
-  const take = (report: TurnReport): Effect.Effect<void> => {
+  const take = (report: TurnReport, requestsStay = false): Effect.Effect<void> => {
     switch (report._tag) {
       case "ConversationBegan":
       case "ResumePositionMoved":
@@ -229,7 +229,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
         return save;
       }
       case "ItemReported":
-        return takeItem(report);
+        return takeItem(report, requestsStay);
       case "TurnOpenedBy":
         return Effect.andThen(openedBy(report.task), save);
       case "TurnEnded":
@@ -379,10 +379,10 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
-  const closeTasks = (closing: TaskClosing) =>
+  const closeTasks: StartedTurn["closeTasks"] = (closing, tasks) =>
     saving.withPermit(
       Effect.andThen(
-        Effect.sync(() => items.close(closing, isTaskOrItsWork(items.byId))),
+        Effect.sync(() => items.close(closing, isTaskOrItsWork(items.byId, tasks))),
         saveChanged,
       ),
     );

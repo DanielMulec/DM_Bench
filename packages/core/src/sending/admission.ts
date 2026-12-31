@@ -2,6 +2,7 @@ import { Effect, Option, Queue } from "effect";
 
 import type { SlotFilling } from "../harness-slot.ts";
 import type { KeepReceipt } from "../receipts.ts";
+import type { ItemWrite } from "../session-records/changes.ts";
 import type { WaitingMessage } from "../session-records/queue.ts";
 import { QueuedMessageId, startsWithSlashCommand } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
@@ -69,11 +70,21 @@ const waitsForTheTurnsEnd = (
   { queue = false, sessionId, text }: SentMessage,
 ): boolean => queue || startsItsOwnTurn(harness, text) || isBeingStopped(state, sessionId);
 
-const queueMessage = Effect.fnUntraced(function* (
+/** The answer of a question that goes as a Queued Message, saved with that message. */
+interface QueuedAnswer {
+  /** The question, closed with its answer. */
+  readonly question: ItemWrite;
+  /** `AddedLast.skipsHold` of its message. */
+  readonly skipsHold: boolean;
+}
+
+/** Queues the message behind those that wait and, unless it is an answer, releases a held queue. */
+export const queueMessage = Effect.fnUntraced(function* (
   state: SendingState,
-  { itemId, sentBy, sessionId, text }: SentMessage,
+  { itemId, sentBy, sessionId, text }: Message,
   named: ReadonlyArray<ImageOfMessage>,
   keep: KeepReceipt<undefined>,
+  answer?: QueuedAnswer,
 ) {
   const { picks, plan } = (yield* settingsForTurn(state, sessionId)).settings;
   const id = QueuedMessageId.make(itemId);
@@ -81,7 +92,12 @@ const queueMessage = Effect.fnUntraced(function* (
   yield* state.records
     .save(
       sessionId,
-      { queue: [{ _tag: "Released" }, { _tag: "AddedLast", message }] },
+      answer === undefined
+        ? { queue: [{ _tag: "Released" }, { _tag: "AddedLast", message }] }
+        : {
+            items: [answer.question],
+            queue: [{ _tag: "AddedLast", message, skipsHold: answer.skipsHold }],
+          },
       { keep: () => keep(undefined) },
     )
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
@@ -89,14 +105,15 @@ const queueMessage = Effect.fnUntraced(function* (
 
 /**
  * Saves a message into the running Turn, with its hand-over owed: one just sent, or one that `waited`
- * in the queue, which it leaves with what it was sent with kept. Run under the permit of `taking`.
+ * in the queue, which it leaves with what it was sent with kept. The question it `answers` is saved
+ * with it, closed with its answer. Run under the permit of `taking`.
  */
 export const sendIntoRunningTurn = Effect.fnUntraced(function* (
   state: SendingState,
   message: Message,
   named: ReadonlyArray<ImageOfMessage>,
   keep: Effect.Effect<void>,
-  waited?: WaitingMessage,
+  { answers, waited }: { readonly answers?: ItemWrite; readonly waited?: WaitingMessage } = {},
 ) {
   const { records, streams } = state;
   const stream = streams.get(message.sessionId);
@@ -108,6 +125,7 @@ export const sendIntoRunningTurn = Effect.fnUntraced(function* (
   const { owed, saved } = savedAndOwed(message, named, last.started.id);
   const taking = yield* last.started
     .saveMessage(saved, setTo.permissionMode, {
+      items: answers === undefined ? [] : [answers],
       sentWith: waited ?? setTo,
       queue: waited === undefined ? [] : [{ _tag: "Taken", message: waited.message.id }],
       keep: (asSaved) =>

@@ -24,6 +24,7 @@ import { untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
+import { restartedHost } from "../test-support/restarted-host.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -620,6 +621,20 @@ describe("the Window's states, in Light and Dark", () => {
     await noRequestCardIn(opened);
     await expect.element(workedLineIn(opened)).toBeVisible();
     await shoot(opened, "10-question-answered");
+  });
+
+  it("a question left open under its cut Turn by a restart of the Host", async () => {
+    const recording = "question-answered";
+    const host = await startHost({ recording });
+    const id = await startSession(host, app, recording);
+    await rename(host, id, "Pick a drink and a cup");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, requestWaiting);
+    const again = await restartedHost(host, startHost, recording);
+    const opened = openWindow(await addressOf(again, id));
+    await expect.element(opened.window.getByText(text("session.turn.cut"))).toBeVisible();
+    await requestCard(opened).getByRole("radio", { name: "Tea" }).click();
+    await shoot(opened, "145-question-after-restart");
   });
 
   it("an answer the Harness did not confirm, while the Turn runs and once it was stopped", async () => {

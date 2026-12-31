@@ -117,6 +117,11 @@ export interface StreamState extends StreamTasks {
   held: boolean;
   phase: StreamPhase;
   /**
+   * Whether it had ended before the Host began to stop: its Turn and Background Tasks then close as at
+   * any stream's end, and none is left to the next start as cut by the Host.
+   */
+  endedBeforeTheHostStop: boolean;
+  /**
    * Whether the user stopped a Turn on it (`Sending.stop`), which it then ends with, held or not:
    * its open Background Tasks close as interrupted as that Turn ends, or as the stream does.
    */
@@ -153,6 +158,21 @@ export interface StreamState extends StreamTasks {
    */
   namedAhead: { readonly conversationId: string; readonly name: string } | null;
 }
+
+/** The open Harness Request with that id that a Turn on the stream holds, with that Turn. */
+export const openRequestOn = (
+  { subagents, turn }: Pick<StreamState, "subagents" | "turn">,
+  itemId: SessionItemId,
+): { readonly open: ItemWrite; readonly holder: StartedTurn } | undefined => {
+  const ofTasks = [...subagents.values()].map(({ holder }) => holder);
+  for (const holder of [turn.started, ...ofTasks]) {
+    const open = holder.openRequest(itemId);
+    if (open !== undefined) {
+      return { open, holder };
+    }
+  }
+  return undefined;
+};
 
 export interface OpenStream extends StreamState {
   readonly fiber: Fiber.Fiber<void>;
@@ -220,6 +240,7 @@ export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
     turnRunning: Latch.makeUnsafe(true),
     held: false,
     phase: "open",
+    endedBeforeTheHostStop: false,
     stoppedByUser: false,
     tasks: new Map(),
     stopsAsked: new Set(),

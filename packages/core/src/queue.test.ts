@@ -1215,8 +1215,8 @@ describe("a Queued Message of a Session whose delete is under way", () => {
       const { ask, out, session } = yield* servedRequests(fixture.module, dataFolder, {
         records: (records) => ({
           ...records,
-          nextQueued: (sessionId) =>
-            Effect.tap(records.nextQueued(sessionId), () =>
+          nextQueued: (...asked) =>
+            Effect.tap(records.nextQueued(...asked), () =>
               Effect.sync(() => {
                 looksAtTheNext += 1;
               }),

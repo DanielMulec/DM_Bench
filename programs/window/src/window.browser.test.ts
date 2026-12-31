@@ -24,6 +24,7 @@ import { settingsTold, untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
+import { restartedHost } from "../test-support/restarted-host.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -2069,6 +2070,18 @@ const decisionIn = (window: FrameLocator, name: string) =>
 const openRequestIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   requestsIn(saved).find((item) => item.closing === null);
 
+/** A Session in the Window whose Host stopped and started again while its Turn waited on a question. */
+const questionLeftOpen = async () => {
+  const opened = await sessionInWindow({ recording: questionAnswered });
+  const { host, playUntil, window } = opened;
+  await sendIn(window, await commands.recordedMessage(questionAnswered));
+  await playUntil(requestWaiting);
+  const again = await restartedHost(host, startHost, questionAnswered);
+  await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
+  await expect.element(requestCardIn(window)).toBeVisible();
+  return { ...opened, again };
+};
+
 describe("questions and plan approvals in the session view", () => {
   it("shows one question at a time with its number, options and descriptions; Next goes on once it has an answer, Send on the last sends one for each, and the question stays with its answers", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: questionAnswered });
@@ -2290,6 +2303,74 @@ describe("questions and plan approvals in the session view", () => {
     await buttonIn(window, "session.request.sendAnswers").click();
     const finished = await playUntil(turnEnded);
     expect(finished.turns[0]?.end?.reason).toBe("completed");
+  });
+
+  it("shows a question a restart of the Host left open under its cut Turn, and once it is answered the question with its answers and DM Bench's message as the user's", async () => {
+    const { again, sessionId, window } = await questionLeftOpen();
+    await expect.poll(() => messageBoxIn(window).query()).toBeNull();
+    await expect
+      .poll(() => regionIn(window).getByText(text("session.request.cancelled")).query())
+      .toBeNull();
+    await optionIn(window, "Tea", "radio").click();
+    await buttonIn(window, "session.request.next").click();
+    await optionIn(window, "Biscuits", "checkbox").click();
+    await optionIn(window, "Cake", "checkbox").click();
+    await buttonIn(window, "session.request.next").click();
+    await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
+    await buttonIn(window, "session.request.sendAnswers").click();
+
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    const decision = decisionIn(
+      window,
+      text("session.request.questions", { headers: "Drink, Snacks, Cup" }),
+    );
+    await expect.element(decision.getByText("A tall glass")).toBeVisible();
+    const saved = await savedSession(again, sessionId());
+    const [asked, sent] = userMessagesIn(saved);
+    expect(saved?.turns[0]?.id).toBe(asked?.turnId);
+    expect(saved?.turns[0]?.end?.reason).toBe("hostStopped");
+    expect(sent?.turnId).not.toBe(asked?.turnId);
+    await expect
+      .poll(() => bubbleOf(sent?.id)?.textContent)
+      .toContain(
+        text("session.lateAnswer.pair", {
+          question: "Which cup would you like?",
+          answer: "A tall glass",
+        }),
+      );
+    await expect
+      .poll(() => decision.query()?.closest("[data-turn]")?.getAttribute("data-turn"))
+      .toBe(asked?.turnId);
+    await expect
+      .poll(() => {
+        const bubble = bubbleOf(sent?.id);
+        const row = decision.query();
+        return bubble === undefined || row === null
+          ? undefined
+          : row.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING;
+      })
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("Stop on a question a restart of the Host left open closes it and gives the message box back", async () => {
+    const { again, rows, sessionId, window } = await questionLeftOpen();
+    await expect.poll(() => messageBoxIn(window).query()).toBeNull();
+
+    await stopButtonIn(window).click();
+
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    const saved = await savedSession(again, sessionId());
+    expect(saved?.turns.map(({ end }) => end?.reason)).toEqual(["hostStopped"]);
+    const request = saved === undefined ? undefined : requestsIn(saved)[0];
+    await regionIn(window)
+      .getByRole("button", { name: saved === undefined ? "" : workedLineFor(saved) })
+      .click();
+    await expect
+      .poll(() => rows().find((row) => row.id === request?.id)?.text)
+      .toContain(text("session.request.cancelled"));
+    expect(userMessagesIn(saved)).toHaveLength(1);
   });
 
   it("shows a plan drawn as Markdown; Approve lets the Turn go on, the Plan switch turns off without a reload, and the plan stays with the answer", async () => {

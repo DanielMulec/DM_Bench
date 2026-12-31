@@ -102,6 +102,16 @@ const permission = (id: string, position: number, toolCall: string) =>
     }),
   });
 
+const partsOfItsTurn = (items: ReadonlyArray<SessionItem>) => {
+  const [, shown] = shownSession(
+    { queue: emptyQueue, newestChange: 3, items, turns: [turn(true)] },
+    [],
+  );
+  return shown?._tag === "Turn"
+    ? { work: shown.work.map((row) => row.item.id), kept: shown.kept, answer: shown.answer }
+    : undefined;
+};
+
 const startedTask = (closing: SessionItem["closing"]) =>
   new SessionItem({
     id: SessionItemId.make("the-task"),
@@ -233,6 +243,31 @@ describe("what the session view shows", () => {
         ? finished.work.map((row) => [row.item.id, row.subagent.map((inner) => inner.item.id)])
         : [],
     ).toEqual([["the-agent", []]]);
+  });
+
+  it("leaves a question still open out of the work of a Turn that has ended", () => {
+    const thought = item("the-thought", 1, new AnswerText({ text: "One question first." }));
+    const question = new SessionItem({
+      id: SessionItemId.make("the-question"),
+      rawId: null,
+      turnId,
+      closing: null,
+      position: 2,
+      subagent: null,
+      content: new HarnessRequest({
+        request: new Question({
+          questions: [],
+          toolCall: SessionItemId.make("the-asking-call"),
+          answer: null,
+        }),
+      }),
+    });
+    expect(partsOfItsTurn([message, thought, question])).toEqual({
+      work: ["the-thought"],
+      kept: [],
+      answer: [],
+    });
+    expect(partsOfItsTurn([message, question])).toEqual({ work: [], kept: [], answer: [] });
   });
 
   it("shows a message sent into a running Turn among its work where it was sent, and keeps it in sight once the Turn ended and folded its work", () => {

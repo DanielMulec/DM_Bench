@@ -9,6 +9,7 @@ import type { QueuedMessage, SessionId, SessionSettings } from "../shapes.ts";
 import { turnIsOpen } from "./admission.ts";
 import { readImagesOfMessage } from "./images.ts";
 import type { ImageOfMessage, ImagesRefused } from "./images.ts";
+import { waitsForTheUser } from "./left-questions.ts";
 import type { Message } from "./message.ts";
 import { askTheStream, nextTurnOf } from "./next-turn.ts";
 import type { Asked, ToAsk } from "./next-turn.ts";
@@ -28,13 +29,17 @@ export const mayFreeTheNext = ({ change }: SavedChange): boolean =>
   change.items.some((item) => item.content._tag === "HarnessRequest" && item.closing !== null);
 
 // Orca holds its queue while a request waits for the user, and both apps wait for a running turn;
-// open background work holds none back (#103).
+// open background work holds none back (#103). T3 Code sends an answer that was queued although
+// another question a restart left open waits (#109).
 const freeToGo = Effect.fnUntraced(function* (state: SendingState, sessionId: SessionId) {
-  const free =
-    !state.hostStops &&
-    !(yield* turnIsOpen(state, sessionId)) &&
-    Option.isNone(yield* state.records.openRequestOf(sessionId));
-  return free ? yield* state.records.nextQueued(sessionId) : Option.none<WaitingMessage>();
+  const { records } = state;
+  if (state.hostStops || (yield* turnIsOpen(state, sessionId))) {
+    return Option.none<WaitingMessage>();
+  }
+  const { recoveredQuestions, theHarnessWaits } = yield* waitsForTheUser(state, sessionId);
+  return theHarnessWaits
+    ? Option.none<WaitingMessage>()
+    : yield* records.nextQueued(sessionId, { ordinaryOnesWait: recoveredQuestions.length > 0 });
 });
 
 export type ImagesRead = Result.Result<ReadonlyArray<ImageOfMessage>, ImagesRefused>;
@@ -162,9 +167,9 @@ const takeOrSayFolderToCheck = Effect.fnUntraced(function* (
 });
 
 /**
- * Takes the Session's next Queued Message as the start of a Turn, unless the queue is held, a Turn
- * runs or a Harness Request is open. Each look at the queue runs in the Session's send lane; the wait
- * for what the Harness declares does not, so that a message sent meanwhile is taken (#103).
+ * Starts a Turn with the next Queued Message unless a Turn runs or the Harness waits on a request; past a
+ * hold or a question a restart left open, only with one that skips the hold. A look runs in the send lane;
+ * the wait for what the Harness declares does not, so that a message sent meanwhile is taken (#103).
  */
 export const takeNextQueued = Effect.fn("Sending.takeNextQueued")(function* (
   state: SendingState,

@@ -24,6 +24,7 @@ import type {
   TurnId,
 } from "../shapes.ts";
 import type { SentMessage } from "./message.ts";
+import { passesAtAStart } from "./refusals.ts";
 
 /** A Client Request of a Session, by the id its Client made for it. */
 export interface SessionRequest {
@@ -169,17 +170,14 @@ export const taskStopRequest = ({
 
 /**
  * The request that gives an answer, with its words as the Client sent them: under one id they stay
- * the same to the letter. One refused while the Host stops keeps no Receipt either.
+ * the same to the letter.
  */
-export const answerRequest = (
-  given: Answer,
-  hostStops: () => boolean,
-): ClientRequest<void, AnswerRefused> => ({
+export const answerRequest = (given: Answer): ClientRequest<void, AnswerRefused> => ({
   id: given.requestId,
   kind: answer,
   of: { sessionId: given.sessionId },
   content: { itemId: given.itemId, answer: encodeAnswer(given.answer) },
-  liftable: ({ reason }) => reason === "sessionNotFound" || hostStops(),
+  liftable: (refusal) => refusal.reason === "sessionNotFound" || passesAtAStart(refusal),
 });
 
 export const settingsRequest = ({

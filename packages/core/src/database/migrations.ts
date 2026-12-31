@@ -6,6 +6,7 @@ import { firstTitle } from "../titles.ts";
 import type { Migration } from "./database.ts";
 import { continuingCutTurns } from "./continuing-cut-turns.ts";
 import { owedWorkOfEveryKind } from "./owed-work-of-every-kind.ts";
+import { queuedMessagesPastAHold } from "./queued-messages-past-a-hold.ts";
 
 /**
  * The one numbered list of migrations that tells the format of the Core's data. A step is
@@ -446,4 +447,5 @@ export const coreMigrations: ReadonlyArray<Migration> = [
     }),
   },
   continuingCutTurns,
+  queuedMessagesPastAHold,
 ];

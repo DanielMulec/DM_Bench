@@ -6,7 +6,7 @@ import type { HostModule, RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
 import { assert } from "@effect/vitest";
-import { Deferred, Effect, Option, Queue, Redacted, Stream } from "effect";
+import { Deferred, Effect, Exit, Fiber, Option, Queue, Redacted, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -51,6 +51,18 @@ export const hostOn = (
 
 export const connect = (host: RunningHost) =>
   TestClock.withLive(connectToHost({ url: host.url, access }));
+
+/**
+ * Stops the Host, moving the clock on while it stops, as a recorded answer to the stop passes on it. Of
+ * a recording without one the Host is stopped with the clock standing, so that its Turn goes no further.
+ */
+export const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Closeable) {
+  const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
+  while (stopping.pollUnsafe() === undefined) {
+    yield* TestClock.adjust("100 millis");
+  }
+  yield* Fiber.join(stopping);
+});
 
 export const wholeOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSession({ sessionId }).pipe(
@@ -136,7 +148,7 @@ export const playUntil = Effect.fnUntraced(function* (
   return assert.fail("The Session did not come to the state awaited.");
 });
 
-export const turnsEnded = (count: number) => (whole: WholeSession) =>
+export const turnsEnded = (count: number) => (whole: Pick<WholeSession, "turns">) =>
   whole.turns.length === count && whole.turns.every((turn) => turn.end !== null);
 
 export const answersOf = (whole: WholeSession) =>

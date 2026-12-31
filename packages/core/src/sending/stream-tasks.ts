@@ -90,22 +90,28 @@ export const opensARequestOfAnEndedTask = (
   !stream.tasks.has(ofTask.task);
 
 /**
- * Takes the stream's open Background Tasks off it, after which what they report is passed over,
- * and closes them as `closing` says, with their subagents' open Session Items and Harness Requests;
- * while the Host stops, they stay open for its next start. Run under the permit of `taking`.
+ * Takes the stream's open Background Tasks off it, after which what they report is passed over, and
+ * closes them with their subagents' open Session Items and Harness Requests; `cutByHost`, only those the
+ * user had stopped, and the rest stay open for the next start. Run under the permit of `taking`.
  */
 export const closeOpenTasks = (
-  stream: StreamTasks,
-  closing: TaskClosing,
-  hostStops: boolean,
+  stream: StreamTasks & { readonly stoppedByUser: boolean },
+  cutByHost: boolean,
 ): Effect.Effect<void> =>
   Effect.suspend(() => {
-    const holders = new Set(stream.tasks.values());
-    stream.tasks.clear();
-    stream.stopsAsked.clear();
+    const { stoppedByUser, stopsAsked, tasks } = stream;
+    const closing: TaskClosing = stoppedByUser || cutByHost ? "interrupted" : "cancelled";
+    const closes = new Set(
+      [...tasks.keys()].filter((task) => stoppedByUser || !cutByHost || stopsAsked.has(task)),
+    );
+    const holders = new Set(
+      [...tasks].flatMap(([task, holder]) => (closes.has(task) ? holder : [])),
+    );
+    tasks.clear();
+    stopsAsked.clear();
     stream.subagents.clear();
     stream.parents.clear();
-    return hostStops
-      ? Effect.void
-      : Effect.forEach(holders, (holder) => holder.closeTasks(closing), { discard: true });
+    return Effect.forEach(holders, (holder) => holder.closeTasks(closing, closes), {
+      discard: true,
+    });
   });

@@ -10,7 +10,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { HostClient } from "./client/connection.ts";
-import type { HarnessReport, TurnStart } from "./harness-contract.ts";
+import type { TurnStart } from "./harness-contract.ts";
 import { ConversationGone, HarnessMissing, NotSignedIn, UsageLimit } from "./shapes.ts";
 import type { SessionId, WholeSession } from "./shapes.ts";
 import {
@@ -24,7 +24,7 @@ import {
 } from "./test-support/continuations.ts";
 import { inDatabase, knownOf } from "./test-support/client-requests.ts";
 import { killableHost } from "./test-support/host-process.ts";
-import { adapterWith, queue, textsIn, waitingIn } from "./test-support/queues.ts";
+import { queue, textsIn, waitingIn } from "./test-support/queues.ts";
 import {
   betweenTwoTries,
   changeSetting,
@@ -48,7 +48,6 @@ import {
   conversation,
   dropped,
   ended,
-  givenUpRequest,
   itsWords,
   neverReadAnywhere,
   newSession,
@@ -66,7 +65,6 @@ import {
   wholeOf,
   worksOn,
 } from "./test-support/warm-streams.ts";
-import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 
 describe("a Turn that DM Bench's stop cut", { timeout: 60_000 }, () => {
   for (const [how, cut] of [
@@ -173,11 +171,9 @@ describe("the message DM Bench hands the Harness to go on", { timeout: 60_000 },
   it.effect("names those that the Harness gave up at the Host's clean stop", () =>
     Effect.gen(function* () {
       const fixture = warmAdapterFixture();
+      fixture.tellAtTheStopOnly([backgroundTask("interrupted"), ended("interrupted")]);
       const dataFolder = yield* throwawayDataFolder;
-      const { client, stopHost } = yield* hostNow(
-        givingUpAtTheStop(fixture, [backgroundTask("interrupted")]),
-        dataFolder,
-      );
+      const { client, stopHost } = yield* hostNow(fixture, dataFolder);
       const sessionId = yield* newSession(client);
       yield* send(client, sessionId, "Hello.");
       yield* untilEnded(client, sessionId, 1);
@@ -263,29 +259,6 @@ describe("the message DM Bench hands the Harness to go on", { timeout: 60_000 },
   );
 });
 
-/** The stand-in, whose Harness gives up what the reports say as the stop of its Turn is handed over. */
-const givingUpAtTheStop = (
-  fixture: WarmAdapterFixture,
-  givenUp: ReadonlyArray<HarnessReport>,
-): ReturnType<typeof adapterWith> => {
-  const { runTurn } = fixture.module.harnessAdapter();
-  return adapterWith(fixture, {
-    runTurn: (start, inputs) => {
-      const { reports, takesTurn } = runTurn(start, inputs);
-      return {
-        takesTurn,
-        reports: Stream.flatMap(reports, (report) =>
-          Stream.fromIterable(
-            report._tag === "TurnEnded" && report.reason === "interrupted"
-              ? [...givenUp, report]
-              : [report],
-          ),
-        ),
-      };
-    },
-  });
-};
-
 describe("a cut Turn does not go on", { timeout: 60_000 }, () => {
   it.effect("where the user had asked to stop it", () =>
     Effect.gen(function* () {
@@ -317,11 +290,7 @@ describe("a cut Turn does not go on", { timeout: 60_000 }, () => {
 
   it.effect("where the Harness gave its open request up at the Host's clean stop", () =>
     Effect.gen(function* () {
-      const fixture = warmAdapterFixture();
-      const { dataFolder, sessionId } = yield* quitWhileATurnRuns(
-        asksInItsTurn,
-        givingUpAtTheStop(fixture, [givenUpRequest]),
-      );
+      const { dataFolder, sessionId } = yield* quitWhileATurnRuns(asksInItsTurn);
 
       assert.deepStrictEqual(yield* leftAlone(dataFolder, sessionId), {
         asked: 0,

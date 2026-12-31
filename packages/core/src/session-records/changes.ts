@@ -82,7 +82,15 @@ type QueuedWrite = Pick<QueuedMessage, "id" | "images" | "sentBy" | "text"> & Se
  * behind those sent before it.
  */
 export type QueueChange =
-  | { readonly _tag: "AddedLast"; readonly message: QueuedWrite }
+  | {
+      readonly _tag: "AddedLast";
+      readonly message: QueuedWrite;
+      /**
+       * Whether it goes out although the queue is held or another question a restart left open waits
+       * for its answer, until the queue is held anew.
+       */
+      readonly skipsHold?: boolean;
+    }
   | { readonly _tag: "BackFromItsTurn"; readonly item: SessionItemId }
   | { readonly _tag: "Taken" | "Removed"; readonly message: QueuedMessageId }
   | {

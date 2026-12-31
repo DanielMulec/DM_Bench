@@ -28,6 +28,19 @@ export const refuseSessionGone = refuse("sessionNotFound", "The Host has no such
 export const refuseAnswer = (reason: AnswerRefusal, message: string) =>
   Effect.fail(new AnswerRefused({ reason, message }));
 
+class AnswerRefusedForNow extends AnswerRefused {
+  readonly passesAtAStart = true;
+}
+
+export const passesAtAStart = (refusal: AnswerRefused): boolean => "passesAtAStart" in refusal;
+
+/**
+ * Refuses an answer as no Turn waits, for a cause that the Host's next start can lift: the Host stops, or
+ * has no Harness. A Client is told an `AnswerRefused` like any other.
+ */
+export const refuseAnswerForNow = (message: string) =>
+  Effect.fail(new AnswerRefusedForNow({ reason: "noTurnWaiting", message }));
+
 export const refuseSettings = (reason: SettingsRefusal, message: string) =>
   Effect.fail(new SettingsRefused({ reason, message }));
 

@@ -78,9 +78,9 @@ export interface WorkRow {
 }
 
 /**
- * A Turn as the session view shows it. While it runs, its work holds the messages the user sent
- * into it too; once it has ended, its work folds behind one line. The tool call with which the
- * Harness asked a question or presented a plan is not shown: its request is.
+ * A Turn as the session view shows it. While it runs, its work holds the messages sent into it too; once
+ * it has ended, its work folds behind one line, without a question still open. The tool call with which
+ * the Harness asked a question or presented a plan is not shown: its request is.
  */
 export interface ShownTurn {
   readonly _tag: "Turn";
@@ -243,6 +243,9 @@ const permissionsOf = (items: ReadonlyArray<SessionItem>): ReadonlyMap<string, S
   );
 };
 
+const isWaiting = ({ closing, content }: SessionItem): boolean =>
+  content._tag === "HarnessRequest" && closing === null;
+
 const isTask = (item: SessionItem): boolean => item.content._tag === "BackgroundTask";
 
 const withTasksInThePlaceOfTheirToolCalls = (
@@ -306,7 +309,9 @@ const shownTurn = (
           isTask(item),
       )
     : [];
-  const work = shown.filter((item) => !answer.includes(item) && !stays.includes(item));
+  const work = shown.filter(
+    (item) => !answer.includes(item) && !stays.includes(item) && !(ended && isWaiting(item)),
+  );
   const grouping = {
     bySubagent: groupedBySubagent(work, stays.filter(isTask)),
     permissions,
@@ -334,9 +339,7 @@ const shownTurn = (
  * first: it is the one shown, and the others follow once it is answered.
  */
 export const waitingRequests = (record: HeldRecord | undefined): ReadonlyArray<SessionItem> =>
-  (record?.items ?? []).filter(
-    (item) => item.content._tag === "HarnessRequest" && item.closing === null,
-  );
+  (record?.items ?? []).filter(isWaiting);
 
 const subagentTaskIn = (items: ReadonlyArray<SessionItem>, item: SessionItem): string | null => {
   const started = items.find((other) => other.id === item.subagent?.id);

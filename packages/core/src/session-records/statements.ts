@@ -1,11 +1,18 @@
-import { Clock, Effect, Schema } from "effect";
+import { Clock, Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 import { isSqlError } from "effect/sql/SqlError";
 
 import type { Database } from "../database/database.ts";
 import { risingLastActivity } from "../projects/rows.ts";
 import { firstTitle } from "../titles.ts";
-import { ContinuationMessage, HarnessRequest, SessionChange, TodoList } from "../shapes.ts";
+import {
+  ContinuationMessage,
+  HarnessRequest,
+  Question,
+  SessionChange,
+  SessionItemId,
+  TodoList,
+} from "../shapes.ts";
 import type { SessionId, SessionQueue, TurnId } from "../shapes.ts";
 import type { ConversationWrite, ItemWrite, TurnWrite } from "./changes.ts";
 import {
@@ -189,12 +196,38 @@ export const recordStatements = (sql: Database["Service"]) => {
   });
 
   const openRequest = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: Schema.Struct({ id: Schema.String }),
-    execute: (sessionId) =>
+    Request: Schema.Struct({
+      sessionId: Schema.String,
+      besides: Schema.Array(Schema.String),
+    }),
+    Result: Schema.Struct({ id: SessionItemId }),
+    execute: ({ besides, sessionId }) =>
       sql`SELECT id FROM session_items WHERE session_id = ${sessionId}
-            AND kind = ${HarnessRequest.identifier} AND closing IS NULL LIMIT 1`,
+            AND kind = ${HarnessRequest.identifier} AND closing IS NULL
+            AND id NOT IN ${sql.in(besides)} LIMIT 1`,
   });
+
+  const openRequestOf = (sessionId: SessionId, besides: ReadonlyArray<SessionItemId> = []) =>
+    Effect.map(
+      openRequest({ sessionId, besides }),
+      Option.map(({ id }) => id),
+    );
+
+  const openQuestionRows = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ItemRow,
+    execute: (sessionId) =>
+      sql`SELECT i.id, i.raw_id, i.turn_id, i.closing, i.position, i.subagent_id,
+            i.subagent_parent_id, i.content
+          FROM session_items i JOIN turns t ON t.id = i.turn_id
+          WHERE i.session_id = ${sessionId} AND i.kind = ${HarnessRequest.identifier}
+            AND i.closing IS NULL AND i.content ->> '$.request._tag' = ${Question.identifier}
+            AND t.end_reason IS NOT NULL
+          ORDER BY i.position`,
+  });
+
+  const openQuestionsOfEndedTurns = (sessionId: SessionId) =>
+    Effect.map(openQuestionRows(sessionId), (rows) => rows.map(toItem));
 
   const newestTodoList = SqlSchema.findOneOption({
     Request: Schema.Struct({ sessionId: Schema.String, conversation: Schema.String }),
@@ -276,7 +309,8 @@ export const recordStatements = (sql: Database["Service"]) => {
     writeConversation,
     newestConversation,
     openTurn,
-    openRequest,
+    openRequestOf,
+    openQuestionsOfEndedTurns,
     newestTodoList,
     newestChange,
     nextChange,

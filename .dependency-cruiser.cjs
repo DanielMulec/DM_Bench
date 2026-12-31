@@ -117,7 +117,7 @@ module.exports = {
       from: { path: windowCode, pathNot: testFile },
       to: {
         path: [
-          String.raw`^packages/core/src/(?!(client|frame)(\.tsx?$|/)|shapes\.ts$|shapes/|texts\.ts$)`,
+          String.raw`^packages/core/src/(?!(client|frame)(\.tsx?$|/)|shapes\.ts$|shapes/|texts\.ts$|texts/)`,
           "^modules/harness-",
           "^programs/(host|shell)/",
           "(^|/)node_modules/@effect/platform-node",
@@ -155,7 +155,7 @@ module.exports = {
       from: { path: "^programs/shell/" },
       to: {
         path: String.raw`^(modules/|programs/(?!shell/)|packages/core/)`,
-        pathNot: String.raw`^packages/core/src/(client\.ts$|client/|shapes\.ts$|shapes/|texts\.ts$)`,
+        pathNot: String.raw`^packages/core/src/(client\.ts$|client/|shapes\.ts$|shapes/|texts\.ts$|texts/)`,
         reachable: true,
       },
     },

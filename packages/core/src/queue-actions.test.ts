@@ -584,10 +584,10 @@ describe("sending a Queued Message now, while a Harness Request is open", () => 
         {
           records: (records) => ({
             ...records,
-            openRequestOf: (id) =>
+            openRequestOf: (...asked) =>
               Effect.suspend(() => {
                 if (looksThatFindNone === 0) {
-                  return records.openRequestOf(id);
+                  return records.openRequestOf(...asked);
                 }
                 looksThatFindNone -= 1;
                 return Effect.succeedNone;

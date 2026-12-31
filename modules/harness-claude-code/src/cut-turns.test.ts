@@ -35,6 +35,7 @@ import {
   replayRecording,
 } from "./recordings.ts";
 import { adapterWithoutTrust, withAdapter } from "./test-support/adapters.ts";
+import { stopHostMovingClock } from "./test-support/next-message.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -125,16 +126,6 @@ const send = (client: HostClient, sessionId: SessionId, text: string) =>
     yield* client.SendMessage({ sessionId, itemId, text });
     return itemId;
   });
-
-// Stops the Host, moving the clock on while it stops, as Claude Code's answer to the stop
-// passes on it. A recording made without a stop gives no answer to it and needs no time, and
-// its Host is stopped with the clock standing, so that its Turn does not go on meanwhile.
-const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Closeable) {
-  const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
-  while (stopping.pollUnsafe() === undefined) {
-    yield* TestClock.adjust("100 millis");
-  }
-});
 
 const answerOpen = (received: ReadonlyArray<SessionUpdate>) =>
   [...itemsIn(received).values()].some(

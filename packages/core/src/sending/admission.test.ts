@@ -1,14 +1,37 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Scope, Stream } from "effect";
+import {
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Option,
+  Queue,
+  Scope,
+  Semaphore,
+  Stream,
+} from "effect";
 import { TestClock } from "effect/testing";
+import { join } from "node:path";
 
 import type { HostClient } from "../client/connection.ts";
 import type { HarnessAdapter, HarnessAnswer } from "../harness-contract.ts";
+import { databaseFileName } from "../host.ts";
 import { Receipts } from "../receipts.ts";
 import { Sending } from "../sending.ts";
 import { SessionRecords } from "../session-records.ts";
-import { Allow, AllowForSession, Approve, ClientRequestId, Deny, KeepPlanning } from "../shapes.ts";
-import type { SessionId, SessionItem, SessionItemId, SettingsOfSession } from "../shapes.ts";
+import {
+  Allow,
+  AllowForSession,
+  Approve,
+  ClientRequestId,
+  Deny,
+  KeepPlanning,
+  PickedOptions,
+  QuestionAnswers,
+  SessionId,
+} from "../shapes.ts";
+import type { SessionItem, SessionItemId, SettingsOfSession } from "../shapes.ts";
 import {
   inDatabase,
   newMessageId,
@@ -20,15 +43,29 @@ import { hostWithItsDatabase } from "../test-support/held-database.ts";
 import { servicesOn, startedSession } from "../test-support/host-services.ts";
 import { settingsOf } from "../test-support/settings.ts";
 import {
+  asksAQuestion,
+  asksAQuestionInATask,
   asksInItsTurn,
   asksInTheBackground,
+  asksTwoQuestions,
+  ended,
+  endsOf,
+  givenUpAtAStop,
   hostOfItsOwn,
+  joinMovingClock,
   newSession,
+  otherQuestionId,
   planRequest,
   planRequestId,
   presentsAPlan,
+  questionId,
+  questionRequest,
   requestId as backgroundRequestId,
   send,
+  startsATask,
+  subagentsQuestionId,
+  takenAtTheGate,
+  taskId,
   throwawayDataFolder,
   turnRequestId,
   untilEnded,
@@ -36,14 +73,15 @@ import {
   warmAdapterFixture,
   wholeOf,
   worksOn,
+  worksOnThenReads,
 } from "../test-support/warm-streams.ts";
 import { deleteRequest, messageRequest } from "./client-requests.ts";
 
 /** Sending as the Host builds it, with no connection before it, until `stop` stops it as the Host does. */
-const liveSending = Effect.fnUntraced(function* (adapter: HarnessAdapter, dataFolder: string) {
+const liveSending = Effect.fnUntraced(function* (...on: Parameters<typeof servicesOn>) {
   const run = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(run, Exit.void));
-  const services = yield* Layer.build(servicesOn(adapter, dataFolder)).pipe(Scope.provide(run));
+  const services = yield* Layer.build(servicesOn(...on)).pipe(Scope.provide(run));
   return { services, stop: Scope.close(run, Exit.void) };
 });
 
@@ -140,6 +178,91 @@ const installing = Effect.gen(function* () {
   };
 });
 
+const sendingWithTwoSessions = Effect.gen(function* () {
+  const sending = yield* Sending;
+  const answered = yield* Deferred.make<void>();
+  yield* Deferred.succeed(answered, undefined);
+  return {
+    records: yield* SessionRecords,
+    sending,
+    sessionId: yield* startedSession,
+    other: yield* startedSession,
+    say: (sessionId: SessionId, text: string) =>
+      sending.send({
+        sessionId,
+        itemId: newMessageId(),
+        text,
+        answered,
+        sentBy: "window",
+        queuedAs: null,
+      }),
+  };
+});
+
+/** Runs `run` and tells at which permits it, and the fibers it started, wait. */
+const notingItsPermits = <A, E>(run: Effect.Effect<A, E>) => {
+  const waiting = new Map<object, object>();
+  return {
+    permits: () => [...waiting.values()],
+    // oxlint-disable-next-line effecttsgo/experimental-api-usage -- tells that a fiber waits at a permit
+    run: Effect.withSupervisor(run, {
+      onStart: () => {},
+      onEnd: () => {},
+      onBlock: (fiber, blockedOn) => {
+        if (Semaphore.isSemaphore(blockedOn)) {
+          waiting.set(fiber, blockedOn);
+        }
+      },
+      onUnblock: (fiber) => {
+        waiting.delete(fiber);
+      },
+    }),
+  };
+};
+
+/** An answer to `subagentsQuestionId`. */
+const colour = (label: string) =>
+  new QuestionAnswers({ answers: [new PickedOptions({ labels: [label] })] });
+
+/** An answer to `questionId`. */
+const blueAnd = (file: string) =>
+  new QuestionAnswers({
+    answers: [new PickedOptions({ labels: ["Blue"] }), new PickedOptions({ labels: [file] })],
+  });
+
+/**
+ * A Session whose Turn asks `asks` and is stopped by the user, which its Harness tells nothing of, on a
+ * Host that then stops, and waits for another Session's Turn until `letTheHostStop` moves the clock.
+ */
+const stoppedByTheUserThenTheHost = Effect.fnUntraced(function* (
+  asks: string,
+  request: SessionItemId,
+) {
+  const dataFolder = yield* throwawayDataFolder;
+  const fixture = warmAdapterFixture();
+  const { services, stop } = yield* liveSending(fixture.module.harnessAdapter(), dataFolder);
+  const { other, records, say, sending, sessionId } = yield* sendingWithTwoSessions.pipe(
+    Effect.provideContext(services),
+  );
+  const itemIs = (id: SessionItemId, is: (item: SessionItem) => boolean) =>
+    until(Effect.map(records.item(sessionId, id), Option.exists(is)));
+  yield* say(sessionId, asks);
+  yield* itemIs(request, isOpen);
+  yield* say(other, takenAtTheGate);
+  yield* until(Effect.sync(() => fixture.starts.length === 2));
+  fixture.holdTheStop();
+  yield* sending.stop({ requestId: newRequestId(), sessionId });
+
+  const noSession = SessionId.make("none");
+  const stopping = yield* Effect.forkChild(stop);
+  // A Host that does not stop refuses it as sent to no Session of its own.
+  yield* until(
+    Effect.map(Effect.exit(say(noSession, "Hello.")), (sent) => refusalOf(sent) === "hostStopping"),
+  );
+  const letTheHostStop = joinMovingClock(stopping, "1 second");
+  return { dataFolder, fixture, itemIs, letTheHostStop, records, sending, sessionId, stopping };
+});
+
 describe("a request taken by the Host", () => {
   // The Host's stop closes its connections before this, so a Client is not told the refusal.
   it.effect("while the Host stops keeps no Receipt, and is taken at the next start", () =>
@@ -172,7 +295,9 @@ describe("a request taken by the Host", () => {
       const stopping = yield* Effect.forkChild(stop);
       yield* until(Effect.sync(() => fixture.seen.inputs.includes("StopTurn")));
       const sent = yield* Effect.exit(sending.send({ ...message, ...from }));
-      const approved = yield* Effect.exit(sending.answer(approve));
+      const approved = yield* Effect.exit(
+        sending.answer({ ...approve, hostAnswered: from.answered }),
+      );
       const kept = receiptsIn(dataFolder).map(([requestId]) => requestId);
       const stillStopping = stopping.pollUnsafe() === undefined;
       yield* Queue.offer(fixture.control, "stopEnds");
@@ -192,6 +317,308 @@ describe("a request taken by the Host", () => {
       assert.strictEqual(refusalOf(answeredAgain), "requestNotOpen");
       assert.isTrue(whole.items.some(({ id }) => id === message.itemId));
     }),
+  );
+
+  it.effect(
+    "as an answer to a question a restart left open is not saved where the Host begins to stop while the open stream is asked",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, stopHost } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, asksTwoQuestions);
+        yield* untilItem(client, sessionId, otherQuestionId, isOpen);
+        yield* stopHost;
+        const fixture = warmAdapterFixture(undefined, () => Effect.never);
+        const { services, stop } = yield* liveSending(fixture.module.harnessAdapter(), dataFolder);
+        const { records, sending } = yield* Effect.gen(function* () {
+          return { records: yield* SessionRecords, sending: yield* Sending };
+        }).pipe(Effect.provideContext(services));
+        yield* records.closeLeftOpen({
+          secondSnapshots: () => Effect.void,
+          sessionsToGoOn: Effect.succeed([]),
+          continuation: () => Effect.void,
+        });
+        const hostAnswered = yield* Deferred.make<void>();
+        yield* Deferred.succeed(hostAnswered, undefined);
+        const blue = new PickedOptions({ labels: ["Blue"] });
+        const answer = (itemId: SessionItemId, answers: ReadonlyArray<PickedOptions>) => ({
+          requestId: newRequestId(),
+          sessionId,
+          itemId,
+          answer: new QuestionAnswers({ answers }),
+          hostAnswered,
+        });
+        yield* sending.answer(answer(questionId, [blue, new PickedOptions({ labels: ["a.txt"] })]));
+        yield* until(Effect.map(records.openTurnOf(sessionId), Option.isNone));
+        const second = answer(otherQuestionId, [blue]);
+
+        const answering = yield* Effect.forkChild(Effect.exit(sending.answer(second)));
+        yield* until(Effect.sync(() => fixture.seen.asked.length === 1));
+        yield* stop;
+        const refused = yield* Fiber.join(answering);
+        const saved = inDatabase(dataFolder, (db) => ({
+          open: db.prepare("SELECT id FROM session_items WHERE closing IS NULL").all(),
+          turns: db.prepare("SELECT id FROM turns").all().length,
+          queued: db.prepare("SELECT id FROM queued_messages").all().length,
+        }));
+
+        assert.strictEqual(refusalOf(refused), "noTurnWaiting");
+        assert.deepStrictEqual(
+          saved.open.map((row) => row["id"]),
+          [otherQuestionId],
+        );
+        assert.deepStrictEqual([saved.turns, saved.queued], [2, 0]);
+        assert.notInclude(
+          receiptsIn(dataFolder).map(([requestId]) => requestId),
+          second.requestId,
+        );
+      }),
+  );
+
+  it.effect(
+    "as a stop of the user's closes the question of a Background Task's subagent, also where the Harness tells it only once the Host stops, which waits for another Session's Turn",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, itemIs, letTheHostStop, records, sessionId, stopping } =
+          yield* stoppedByTheUserThenTheHost(asksAQuestionInATask, subagentsQuestionId);
+        yield* Queue.offerAll(fixture.control, givenUpAtAStop(asksAQuestionInATask));
+        yield* itemIs(taskId, ({ closing }) => closing === "interrupted");
+        const question = yield* records.item(sessionId, subagentsQuestionId);
+        const stillStopping = stopping.pollUnsafe() === undefined;
+        yield* letTheHostStop;
+
+        assert.isTrue(stillStopping);
+        assert.strictEqual(Option.getOrUndefined(question)?.closing, "interrupted");
+      }),
+  );
+
+  it.effect(
+    "as an answer to a subagent's question is refused at the next start where the user had stopped the Turn and only its end is told once the Host stops",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, fixture, letTheHostStop, records, sessionId, stopping } =
+          yield* stoppedByTheUserThenTheHost(asksAQuestionInATask, subagentsQuestionId);
+        yield* Queue.offer(fixture.control, "stopEnds");
+        yield* until(Effect.map(records.openTurnOf(sessionId), Option.isNone));
+        const stillStopping = stopping.pollUnsafe() === undefined;
+        yield* letTheHostStop;
+
+        const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const question = yield* itemAt(client, sessionId, subagentsQuestionId);
+        const task = yield* itemAt(client, sessionId, taskId);
+        const answer = new QuestionAnswers({
+          answers: [new PickedOptions({ labels: ["Blue"] })],
+        });
+        const late = yield* Effect.exit(
+          client.AnswerRequest({ sessionId, itemId: subagentsQuestionId, answer }),
+        );
+
+        assert.isTrue(stillStopping);
+        assert.strictEqual(question?.closing, "interrupted");
+        assert.strictEqual(task?.closing, "interrupted");
+        assert.strictEqual(refusalOf(late), "requestNotOpen");
+      }),
+  );
+
+  it.effect.each([
+    ["the stopped Turn", [asksAQuestionInATask], []],
+    [
+      "the Turn before the stopped one",
+      [startsATask, worksOn],
+      [questionRequest(subagentsQuestionId)],
+    ],
+  ] as const)(
+    "as an answer to a subagent's question is refused at the next start where a kill came between the save of a stopped Turn's end and the one that closes the question, its task begun in %s",
+    ([, says, asked]) =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const asKilled = yield* throwawayDataFolder;
+        const fixture = warmAdapterFixture();
+        fixture.tellAtTheStopOnly([ended("interrupted")]);
+        const [closing, goesOn] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const { services } = yield* liveSending(fixture.module.harnessAdapter(), dataFolder, {
+          records: (records) => ({
+            ...records,
+            save: (of, changes, beside) =>
+              (changes.items ?? []).some(
+                ({ closing: closes, id }) => id === subagentsQuestionId && closes !== null,
+              )
+                ? Deferred.succeed(closing, undefined).pipe(
+                    Effect.andThen(Deferred.await(goesOn)),
+                    Effect.andThen(records.save(of, changes, beside)),
+                  )
+                : records.save(of, changes, beside),
+          }),
+        });
+        const { records, say, sending, sessionId } = yield* sendingWithTwoSessions.pipe(
+          Effect.provideContext(services),
+        );
+        const openTurn = records.openTurnOf(sessionId);
+        for (const [index, text] of says.entries()) {
+          yield* until(Effect.map(openTurn, Option.isNone));
+          yield* say(sessionId, text);
+          yield* until(
+            Effect.sync(() => fixture.seen.opened + fixture.seen.startTurns.length > index),
+          );
+        }
+        yield* Queue.offerAll(fixture.control, asked);
+        yield* until(
+          Effect.map(records.item(sessionId, subagentsQuestionId), Option.exists(isOpen)),
+        );
+        yield* sending.stop({ requestId: newRequestId(), sessionId });
+        yield* Deferred.await(closing);
+        inDatabase(dataFolder, (db) =>
+          db.prepare("VACUUM INTO ?").run(join(asKilled, databaseFileName)),
+        );
+        yield* Deferred.succeed(goesOn, undefined);
+        const left = inDatabase(asKilled, (db) => ({
+          ends: db.prepare("SELECT end_reason FROM turns ORDER BY rowid").all(),
+          question: db
+            .prepare("SELECT closing FROM session_items WHERE id = ?")
+            .get(subagentsQuestionId),
+        }));
+
+        const { client } = yield* hostOfItsOwn(warmAdapterFixture(), asKilled);
+        const whole = yield* wholeOf(client, sessionId);
+        const question = yield* itemAt(client, sessionId, subagentsQuestionId);
+        const late = yield* Effect.exit(
+          client.AnswerRequest({ sessionId, itemId: subagentsQuestionId, answer: colour("Blue") }),
+        );
+
+        assert.strictEqual(left.ends.at(-1)?.["end_reason"], "interrupted");
+        assert.isNull(left.question?.["closing"]);
+        assert.strictEqual(endsOf(whole).at(-1), "interrupted");
+        assert.strictEqual(question?.closing, "cancelled");
+        assert.strictEqual(refusalOf(late), "requestNotOpen");
+      }),
+  );
+
+  it.effect.each([
+    ["the Turn's", asksAQuestion, questionId, blueAnd("a.txt"), blueAnd("b.txt")],
+    ["a subagent's", asksAQuestionInATask, subagentsQuestionId, colour("Blue"), colour("Green")],
+  ] as const)(
+    "as an answer to %s question is refused for good where the Harness had ended by itself before the Host began to stop",
+    ([, asks, itemId, answer, otherAnswer]) =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const fixture = warmAdapterFixture();
+        const [handing, goesOn] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+        const held = new Set<SessionId>();
+        const happened = new Array<string>();
+        const { services, stop } = yield* liveSending(fixture.module.harnessAdapter(), dataFolder, {
+          records: (records) => ({
+            ...records,
+            markHanding: (of, message) =>
+              Effect.suspend(() =>
+                held.has(of)
+                  ? Effect.andThen(Deferred.succeed(handing, undefined), Deferred.await(goesOn))
+                  : Effect.void,
+              ).pipe(Effect.andThen(records.markHanding(of, message))),
+            markNeverRead: (of, message) =>
+              Effect.andThen(
+                Effect.sync(() => held.has(of) && happened.push("the Host stops")),
+                records.markNeverRead(of, message),
+              ),
+            item: (of, id) =>
+              Effect.tap(records.item(of, id), (found) =>
+                Effect.sync(
+                  () =>
+                    held.size > 0 &&
+                    happened.push(
+                      `the answer finds it ${Option.exists(found, isOpen) ? "open" : "closed"}`,
+                    ),
+                ),
+              ),
+          }),
+        });
+        const { other, records, say, sending, sessionId } = yield* sendingWithTwoSessions.pipe(
+          Effect.provideContext(services),
+        );
+        const hostAnswered = yield* Deferred.make<void>();
+        yield* Deferred.succeed(hostAnswered, undefined);
+        const stream = notingItsPermits(say(sessionId, asks));
+        yield* stream.run;
+        yield* until(Effect.map(records.item(sessionId, itemId), Option.exists(isOpen)));
+        yield* say(other, worksOnThenReads);
+        yield* until(Effect.sync(() => fixture.starts.length === 2));
+        const requestId = newRequestId();
+        const request = { requestId, sessionId, itemId };
+
+        // The hand-over keeps the permit of `taking`, for which the stream's end, the Host's stop and the
+        // answer then wait in this order. The stop takes the message back, which the Harness never reads.
+        held.add(other);
+        yield* say(other, "Read this later.");
+        yield* Deferred.await(handing);
+        yield* Queue.offer(fixture.control, "ends");
+        yield* until(Effect.sync(() => fixture.seen.open === 1 && stream.permits().length > 0));
+        const theStop = notingItsPermits(stop);
+        const stopping = yield* Effect.forkChild(theStop.run);
+        yield* until(Effect.sync(() => theStop.permits().length > 0));
+        const theAnswer = notingItsPermits(
+          Effect.exit(sending.answer({ ...request, answer, hostAnswered })),
+        );
+        const answering = yield* Effect.forkChild(theAnswer.run);
+        const [taking] = theStop.permits();
+        yield* until(Effect.sync(() => theAnswer.permits().some((permit) => permit === taking)));
+        const waitedFor = [stream, theStop, theAnswer].map(({ permits }) => permits());
+        yield* Deferred.succeed(goesOn, undefined);
+        const refused = yield* Fiber.join(answering);
+        const inOrder = [...happened];
+        const kept = receiptsIn(dataFolder).filter(([id]) => id === requestId);
+        yield* joinMovingClock(stopping, "1 second");
+
+        const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(client, sessionId);
+        const changed = yield* Effect.exit(
+          client.AnswerRequest({ ...request, answer: otherAnswer }),
+        );
+        const underANewId = yield* Effect.exit(
+          client.AnswerRequest({ sessionId, itemId, answer: otherAnswer }),
+        );
+
+        assert.isDefined(taking);
+        assert.deepStrictEqual(waitedFor, [[taking], [taking], [taking]]);
+        assert.deepStrictEqual(inOrder, ["the Host stops", "the answer finds it open"]);
+        assert.strictEqual(refusalOf(refused), "noTurnWaiting");
+        assert.deepStrictEqual(kept, [[requestId, "refused"]]);
+        assert.strictEqual(refusalOf(changed), "RequestIdUsed");
+        assert.strictEqual(refusalOf(underANewId), "requestNotOpen");
+        assert.deepStrictEqual(endsOf(whole), ["failed"]);
+      }),
+  );
+
+  it.effect(
+    "as an answer to a question whose Turn the user had stopped is refused for good, also where the Host stops by then",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, letTheHostStop, sending, sessionId, stopping } =
+          yield* stoppedByTheUserThenTheHost(asksAQuestion, questionId);
+        const requestId = newRequestId();
+        const answered = (file: string) => ({
+          requestId,
+          sessionId,
+          itemId: questionId,
+          answer: blueAnd(file),
+        });
+        const hostAnswered = yield* Deferred.make<void>();
+        const refused = yield* Effect.exit(sending.answer({ ...answered("a.txt"), hostAnswered }));
+        const kept = receiptsIn(dataFolder).filter(([id]) => id === requestId);
+        const stillStopping = stopping.pollUnsafe() === undefined;
+        yield* letTheHostStop;
+
+        const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const same = yield* Effect.exit(client.AnswerRequest(answered("a.txt")));
+        const other = yield* Effect.exit(client.AnswerRequest(answered("b.txt")));
+        const question = yield* itemAt(client, sessionId, questionId);
+
+        assert.isTrue(stillStopping);
+        assert.strictEqual(refusalOf(refused), "noTurnWaiting");
+        assert.deepStrictEqual(kept, [[requestId, "refused"]]);
+        assert.strictEqual(refusalOf(same), "noTurnWaiting");
+        assert.strictEqual(refusalOf(other), "RequestIdUsed");
+        assert.strictEqual(question?.closing, "cancelled");
+      }),
   );
 
   it.effect("as an answer is refused whose offer is withdrawn after it was looked up", () =>
@@ -238,7 +665,7 @@ describe("a request taken by the Host", () => {
 
   // However far the answer has come as its offer is withdrawn: a check of the offer in any step
   // before the transaction that saves the Receipt would accept it at the step after.
-  for (const steps of [0, 1, 2, 3, 4, 5, 6, 7]) {
+  for (const steps of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
     it.effect(
       `as an answer accepted only while it is offered, withdrawn at its step ${steps}`,
       () =>
@@ -279,8 +706,8 @@ describe("a request taken by the Host", () => {
               ? { kept: [["accepted", 1]], inputs: ["AnswerRequest", "StopTurn"] }
               : { kept: [["refused", 0]], inputs: ["StopTurn"] },
           );
-          // Its first step looks for its Receipt, and by the last it is through.
-          if (steps === 0 || steps === 7) {
+          // Its first steps look for its Receipt, and by the last it is through.
+          if (steps === 0 || steps === 8) {
             assert.strictEqual(refusalOf(answered), steps === 0 ? "answerNotOffered" : undefined);
           }
         }),
@@ -322,35 +749,57 @@ describe("a request taken by the Host", () => {
       }),
   );
 
-  // However far the answer has come as the Harness closes its request with none.
-  for (const steps of [1, 2, 3, 4, 5, 6, 7]) {
+  /** The answer to a permission, `steps` of it done as the Harness gives the request up. */
+  const answeredAsItIsGivenUp = Effect.fnUntraced(function* (steps: number) {
+    const fixture = warmAdapterFixture();
+    const { client, database } = yield* hostWithItsDatabase(fixture);
+    const sessionId = yield* newSession(client);
+    yield* send(client, sessionId, asksInItsTurn);
+    yield* untilItem(client, sessionId, turnRequestId, isOpen);
+    fixture.takeAnswersClosingNothing();
+    const emittedBefore = fixture.seen.emittedReportTags.length;
+
+    const holding = yield* database.hold;
+    const answering = yield* onItsWay(
+      client,
+      client.AnswerRequest({ sessionId, itemId: turnRequestId, answer: new Allow({}) }),
+    );
+    yield* Effect.forEach(Array.from({ length: steps }), () => holding.letOneThrough);
+    yield* Queue.offer(fixture.control, "givesTheRequestUp");
+    yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
+    yield* onItsWay(client, Effect.void);
+    yield* holding.letGo;
+    const answered = yield* Fiber.join(answering);
+    yield* untilItem(client, sessionId, turnRequestId, ({ closing }) => closing !== null);
+    return { answered, client, fixture, sessionId };
+  });
+
+  it.effect(
+    "as an answer is refused where the Harness gives the request up before the check, and nothing more is said",
+    () =>
+      Effect.gen(function* () {
+        const { answered, client, fixture, sessionId } = yield* answeredAsItIsGivenUp(1);
+        const whole = yield* wholeOf(client, sessionId);
+
+        assert.strictEqual(refusalOf(answered), "requestNotOpen");
+        assert.strictEqual(
+          whole.items.find(({ id }) => id === turnRequestId)?.closing,
+          "interrupted",
+        );
+        assert.lengthOf(unconfirmedIn(whole), 0);
+        assert.deepStrictEqual(fixture.seen.inputs, []);
+      }),
+  );
+
+  // However far the answer has come, its look for its Receipt done, as the Harness closes its request
+  // with none.
+  for (const steps of [2, 3, 4, 5, 6, 7, 8]) {
     it.effect(
       `as an answer the Harness gives the request up at its step ${steps} is saved and at once said not to be confirmed`,
       () =>
         Effect.gen(function* () {
-          const fixture = warmAdapterFixture();
-          const { client, database } = yield* hostWithItsDatabase(fixture);
-          const sessionId = yield* newSession(client);
-          yield* send(client, sessionId, asksInItsTurn);
-          yield* untilItem(client, sessionId, turnRequestId, isOpen);
-          fixture.takeAnswersClosingNothing();
-          const emittedBefore = fixture.seen.emittedReportTags.length;
-
-          const holding = yield* database.hold;
-          const answering = yield* onItsWay(
-            client,
-            client.AnswerRequest({ sessionId, itemId: turnRequestId, answer: new Allow({}) }),
-          );
-          yield* Effect.forEach(Array.from({ length: steps }), () => holding.letOneThrough);
-          yield* Queue.offer(fixture.control, "givesTheRequestUp");
-          yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
-          yield* onItsWay(client, Effect.void);
-          yield* holding.letGo;
-          const answered = yield* Fiber.join(answering);
-          yield* untilItem(client, sessionId, turnRequestId, ({ closing }) => closing !== null);
-          const unconfirmed = Effect.map(wholeOf(client, sessionId), ({ items }) =>
-            items.filter(({ content }) => content._tag === "AnswerUnconfirmed"),
-          );
+          const { answered, client, fixture, sessionId } = yield* answeredAsItIsGivenUp(steps);
+          const unconfirmed = Effect.map(wholeOf(client, sessionId), unconfirmedIn);
           yield* until(Effect.map(unconfirmed, (lines) => lines.length > 0));
           const request = yield* itemAt(client, sessionId, turnRequestId);
 
@@ -441,7 +890,8 @@ describe("a request taken by the Host", () => {
             answer: new KeepPlanning({ words: null }),
           }),
         );
-        // Once its look for its Receipt went ahead, the answer has the permit that the report waits for.
+        // Once its two looks for its Receipt went ahead, the answer has the permit the report waits for.
+        yield* holding.letOneThrough;
         yield* holding.letOneThrough;
         yield* Queue.offer(fixture.control, planRequest(new Approve({})));
         yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
@@ -469,7 +919,7 @@ describe("a request taken by the Host", () => {
   );
 
   // However far the answer has come as the record of its Harness Request gets another.
-  for (const steps of [0, 1, 2, 3, 4, 5, 6, 7]) {
+  for (const steps of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
     it.effect(
       `as an answer accepted a second time only while the record holds it, changed at its step ${steps}`,
       () =>
@@ -496,8 +946,8 @@ describe("a request taken by the Host", () => {
           assert.deepStrictEqual(kept, [
             Exit.isSuccess(answered) ? ["accepted", "Allow"] : ["refused", "Deny"],
           ]);
-          // Its first step looks for its Receipt, and by the last it is through.
-          if (steps === 0 || steps === 7) {
+          // Its first steps look for its Receipt, and by the last it is through.
+          if (steps === 0 || steps === 8) {
             assert.strictEqual(refusalOf(answered), steps === 0 ? "requestNotOpen" : undefined);
           }
         }),

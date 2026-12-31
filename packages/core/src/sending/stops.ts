@@ -7,6 +7,7 @@ import { allTasksStopRequest, stopRequest, taskStopRequest } from "./client-requ
 import type { SessionItemRequest, SessionRequest } from "./client-requests.ts";
 import { answersKind } from "./answers.ts";
 import { dropContinuation } from "./continuation-pieces.ts";
+import { questionsLeftOpen } from "./left-questions.ts";
 import { onceContinuationDropped } from "./withdrawing.ts";
 import { nameOnStreamKind } from "./naming.ts";
 import { turnRuns } from "./stream-state.ts";
@@ -40,9 +41,9 @@ const holdsTheQueue = { _tag: "Held", byWaitingForTasks: null } as const;
 // Both apps hold the queue at a stop that finds no work running too, as one that comes just after
 // the Turn's end: what was queued is not to start then either (#103).
 /**
- * Stops the Session's running Turn, which every Client is told, and holds its queue as `Sending.stop`
- * promises: its Receipt names that Turn, which takes no message and no answer from the save on, and
- * the Harness is handed the stop afterwards. What is still to go on with a cut Turn goes on no more.
+ * Stops the Session's running Turn as `Sending.stop` promises, which every Client is told: its Receipt
+ * names that Turn, which takes no message and no answer from the save on, and the Harness is handed the
+ * stop afterwards. What is still to go on with a cut Turn goes on no more.
  */
 export const stopTurn = (state: SendingState, asked: SessionRequest) =>
   state.receipts.once(stopRequest(asked), (keep) =>
@@ -52,10 +53,14 @@ export const stopTurn = (state: SendingState, asked: SessionRequest) =>
           const { sessionId } = asked;
           const stream = state.streams.get(sessionId);
           const dropsContinuation = dropContinuation(state.owedWork, sessionId);
+          const items = (yield* questionsLeftOpen(state, sessionId)).map(({ item }) => ({
+            ...item,
+            closing: "cancelled" as const,
+          }));
           if (stream === undefined || !turnRuns(stream)) {
             const kept = Effect.andThen(keep(), dropsContinuation);
             yield* state.records
-              .save(sessionId, { queue: [holdsTheQueue] }, { keep: () => kept })
+              .save(sessionId, { items, queue: [holdsTheQueue] }, { keep: () => kept })
               .pipe(Effect.orDie);
             return yield* onceContinuationDropped(state, sessionId);
           }
@@ -65,7 +70,7 @@ export const stopTurn = (state: SendingState, asked: SessionRequest) =>
           yield* state.records
             .save(
               sessionId,
-              { queue: [holdsTheQueue], stopping: started.id },
+              { items, queue: [holdsTheQueue], stopping: started.id },
               { keep: () => (stopping ? kept : Effect.andThen(kept, owes)) },
             )
             .pipe(Effect.orDie);

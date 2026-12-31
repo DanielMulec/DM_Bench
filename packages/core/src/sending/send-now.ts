@@ -92,7 +92,9 @@ const sendIntoTheTurnOrToTheFront = Effect.fnUntraced(function* (
   const images = yield* Effect.fromResult(read).pipe(
     Effect.catchTag("ImagesRefused", ({ message, reason }) => refuse(reason, message)),
   );
-  const taking = yield* sendIntoRunningTurn(state, item, images, keep("sent"), waiting);
+  const taking = yield* sendIntoRunningTurn(state, item, images, keep("sent"), {
+    waited: waiting,
+  });
   switch (taking._tag) {
     case "saved":
       return "sent";

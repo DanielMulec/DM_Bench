@@ -38,9 +38,9 @@ import type {
 } from "./shapes.ts";
 import { takeSent } from "./sending/admission.ts";
 import { handingAnswers, takeAnswer } from "./sending/answers.ts";
+import type { AnswerToTake } from "./sending/answers.ts";
 import { messageRequest } from "./sending/client-requests.ts";
 import type {
-  Answer,
   ChangeOfSession,
   QueuedEdit,
   QueuedMessageRequest,
@@ -118,9 +118,9 @@ export class Sending extends Context.Service<
       asked: SessionRequest,
     ) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
     /**
-     * Stops the Session's running Turn, also one that is still starting, once that is saved. As it
-     * ends, the Session's open Background Tasks close as interrupted, and its stream ends, held or
-     * not. It holds the Session's queue, which is all it does when no Turn runs.
+     * Stops the Session's running Turn, also one still starting, once that is saved. As it ends, the
+     * open Background Tasks close as interrupted, and its stream ends, held or not. Also when no Turn
+     * runs, it holds the queue and closes, with no answer, each question a restart left open.
      */
     readonly stop: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
     /**
@@ -135,7 +135,11 @@ export class Sending extends Context.Service<
      * deleted, it does nothing.
      */
     readonly stopAllTasks: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
-    readonly answer: (answer: Answer) => Effect.Effect<void, AnswerRefused | RequestIdUsed>;
+    /**
+     * Saves the answer of a Harness Request and hands it to the Harness that waits for it. The answer
+     * of a question a restart left open goes as a message of the user's, which releases no held queue.
+     */
+    readonly answer: (answer: AnswerToTake) => Effect.Effect<void, AnswerRefused | RequestIdUsed>;
     /**
      * Changes what the Session is set to from its next Turn on, also while a Turn runs; refused for
      * an undeclared value. New picks put each one left undeclared on Default; any other change
@@ -235,7 +239,7 @@ export class Sending extends Context.Service<
             const open = [...streams.values()];
             const stopped = open.filter((stream) => !turnRuns(stream) || !stream.turn.stopping);
             const stopTurns = Effect.forEach(
-              stopped.filter((stream) => turnRuns(stream)),
+              stopped.filter((stream) => turnRuns(stream) && !stream.endedBeforeTheHostStop),
               stopForHost,
               { discard: true },
             );

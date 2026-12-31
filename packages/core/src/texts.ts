@@ -1,5 +1,7 @@
 import { DateTime } from "effect";
 
+import { wordsForTheHarness } from "./texts/words-for-the-harness.ts";
+
 const english = {
   "window.title": "DM Bench",
   "frame.connecting": "Connecting to DM Bench…",
@@ -388,10 +390,7 @@ const english = {
   "session.reportedBack.watch": "A watch reported back. Worked for {duration}",
   "session.wentOnByItself": "{harness} went on by itself. Worked for {duration}",
   "session.wentOnByItselfUnnamed": "The Harness went on by itself. Worked for {duration}",
-  "harness.goOn":
-    "This message is from DM Bench, the program you run in, not from the user. DM Bench was restarted in the middle of your work, which ended before it was done. Take the work up again and finish it. The last command you ran or file you changed may be done, half done or still under way: look at how things stand before you do it a second time.",
-  "harness.goOn.tasksEnded":
-    "The background tasks that were still running in this conversation were ended by the restart. They report nothing any more: start again those you still need.",
+  ...wordsForTheHarness,
 } as const;
 
 export type TextKey = keyof typeof english;

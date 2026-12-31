@@ -74,11 +74,11 @@ interface AnswerToSave {
 export interface StartedTurn {
   readonly id: TurnId;
   /**
-   * Saves what the Harness reported of the Turn. Its end closes its open Session Items as
-   * `RecordedItems.closeAtTheEnd` says, no Background Task's; a failed one holds the queue. Another
-   * conversation than the one it runs on starts a new one, so that the Turns before keep theirs.
+   * Saves a report of the Turn. Its end closes what `RecordedItems.closeAtTheEnd` says, no Background
+   * Task's; a failed one holds the queue. A task's end closes its subagent's open items, its requests not
+   * where `requestsStay`. Another conversation than its own starts a new one, for later Turns too.
    */
-  readonly take: (report: TurnReport) => Effect.Effect<void>;
+  readonly take: (report: TurnReport, requestsStay?: boolean) => Effect.Effect<void>;
   /** Saves what changed of the Turn and its Session Items since the last save. */
   readonly save: Effect.Effect<void>;
   /** Whether the Turn has ended: its end is taken, and saved or being saved. */
@@ -106,7 +106,7 @@ export interface StartedTurn {
   readonly saveMessage: (
     message: ItemWrite,
     sessionsMode: PermissionMode,
-    beside: Pick<Changes, "queue" | "sentWith"> & Pick<SavedBeside<never>, "keep">,
+    beside: Pick<Changes, "items" | "queue" | "sentWith"> & Pick<SavedBeside<never>, "keep">,
   ) => Effect.Effect<MessageTaking, ItemIdTaken>;
   /** The Permission Mode the Turn runs in, as last known; null while it is not known. */
   readonly permissionMode: () => PermissionMode | null;
@@ -141,11 +141,14 @@ export interface StartedTurn {
    */
   readonly stopBegun: () => void;
   /**
-   * Closes the Turn's Background Tasks still open as `closing` says, with their subagents' Session
+   * Closes those of the `tasks` the Turn still holds open as `closing` says, with their subagents' Session
    * Items still open, and saves them, as when a Turn the user stopped on their stream ends, or that
    * stream does; tasks closed already stay as they are. A Turn's own end leaves them open.
    */
-  readonly closeTasks: (closing: TaskClosing) => Effect.Effect<void>;
+  readonly closeTasks: (
+    closing: TaskClosing,
+    tasks: ReadonlySet<SessionItemId>,
+  ) => Effect.Effect<void>;
   /**
    * Captures the Turn's first Snapshot, or why it has none, for its next save, once `after` is
    * done within the first Snapshot's limit, before the message is handed to the Harness; once only,

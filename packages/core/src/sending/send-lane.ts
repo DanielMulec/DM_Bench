@@ -43,7 +43,7 @@ export const makeSendLane = (): SendLane => {
  * Answers a request from its Receipt, and else carries it out in steps, each a turn of its own at
  * `receipts`, its id held for it until the last is done.
  */
-export const inStepsUnderItsId = <A extends string | undefined, E, B, E2>(
+export const inStepsUnderItsId = <A extends string | undefined | void, E, B, E2>(
   receipts: Receipts["Service"],
   request: ClientRequest<A, E>,
   carryOut: Effect.Effect<B, E2>,

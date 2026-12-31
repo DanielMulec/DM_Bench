@@ -2,7 +2,7 @@ import { Deferred, Effect, Option } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type { SlotFilling } from "../harness-slot.ts";
-import type { ConversationWrite, QueueChange } from "../session-records/changes.ts";
+import type { ConversationWrite, ItemWrite, QueueChange } from "../session-records/changes.ts";
 import { ContinuationMessage, SessionItemId } from "../shapes.ts";
 import type {
   NotSentReason,
@@ -34,6 +34,8 @@ export interface TurnToStart {
   readonly setTo: SessionSettings;
   /** What its start changes of the Session's queue. */
   readonly queue: ReadonlyArray<QueueChange>;
+  /** The question the message answers, closed with the answer and saved with the message. */
+  readonly answers?: ItemWrite;
 }
 
 export const conversationToResume = Effect.fnUntraced(function* (
@@ -65,7 +67,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
   keep: Effect.Effect<void>,
 ) {
   const { records } = state;
-  const { images, message, queue, setTo } = toStart;
+  const { answers, images, message, queue, setTo } = toStart;
   const { sessionId } = message;
   const conversation =
     onOpen?.turn.started.conversation() ??
@@ -78,6 +80,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
       {
         conversations: [conversation],
         turns: [turn],
+        items: answers === undefined ? [] : [answers],
         newItems: [userMessage],
         sentWith: setTo,
         queue,

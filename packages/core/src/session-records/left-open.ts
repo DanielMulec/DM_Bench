@@ -2,7 +2,13 @@ import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { ContinuationMessage, SessionId, SnapshotOutcome } from "../shapes.ts";
+import {
+  ContinuationMessage,
+  HarnessRequest,
+  Question,
+  SessionId,
+  SnapshotOutcome,
+} from "../shapes.ts";
 import type { TurnChanges, TurnId } from "../shapes.ts";
 import { encodeChanges } from "./rows.ts";
 import type { queueStatements } from "./queue.ts";
@@ -18,18 +24,28 @@ export const leftOpenStatements = (
 ) => {
   const shown = sql.literal(shownTurnCondition("turns"));
 
+  // T3 Code keeps a question for an answer that goes as a message, and ends every other request and
+  // each one of a stopped run (#109). A Stop also ends the Background Tasks of the Turns before, whose
+  // questions a kill can leave open behind the stopped Turn's saved end.
+  const staysAnswerable = sql`(session_items.kind = ${HarnessRequest.identifier}
+    AND session_items.content ->> '$.request._tag' = ${Question.identifier}
+    AND NOT EXISTS (SELECT 1 FROM turns stopped
+      JOIN turns asking ON asking.id = session_items.turn_id
+      WHERE stopped.session_id = session_items.session_id AND stopped.stopping = 1
+        AND stopped.rowid >= asking.rowid))`;
+
   const sessionsLeftOpen = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ session_id: SessionId }),
     execute: () =>
       sql`SELECT session_id FROM turns WHERE end_reason IS NULL
-          UNION SELECT session_id FROM session_items WHERE closing IS NULL
+          UNION SELECT session_id FROM session_items WHERE closing IS NULL AND NOT ${staysAnswerable}
           UNION ${queue.sessionsToSortOut}`,
   });
 
-  const notesHostRuns = Effect.map(
-    sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'host_runs'`,
-    (tables) => tables.length > 0,
+  const keepsWhatItReads = Effect.map(
+    sql`SELECT name FROM pragma_table_info('queued_messages') WHERE name = 'skips_hold'`,
+    (columns) => columns.length > 0,
   );
 
   const holdsOnlyMessagesNeverHandedOver = sql`harness_started IS NULL AND NOT EXISTS (
@@ -44,7 +60,7 @@ export const leftOpenStatements = (
     const held = yield* queue.holdIfAnyWaits(sessionId);
     const items = yield* sql<{ readonly id: string }>`
       UPDATE session_items SET closing = 'cancelled'
-      WHERE session_id = ${sessionId} AND closing IS NULL RETURNING id`;
+      WHERE session_id = ${sessionId} AND closing IS NULL AND NOT ${staysAnswerable} RETURNING id`;
     const ended = yield* sql<{ readonly id: string; readonly ended_at: number }>`
       UPDATE turns SET
         ended_at = MAX(started_at,
@@ -94,5 +110,5 @@ export const leftOpenStatements = (
       : Option.some(yield* statements.nextChange(sessionId, [], [turnId]));
   });
 
-  return { sessionsLeftOpen, notesHostRuns, closeSession, writeSecond };
+  return { sessionsLeftOpen, keepsWhatItReads, closeSession, writeSecond };
 };

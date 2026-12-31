@@ -140,9 +140,9 @@ export class PlanApproval extends Schema.TaggedClass<
 }) {}
 
 /**
- * Something the Harness waits on until the user answers it. It is open while the Harness
- * waits, completed with the answer recorded in it, interrupted when its Turn ended first, and
- * cancelled when DM Bench closed it at its next start.
+ * Something the Harness waits on until the user answers it: completed with the answer, interrupted when
+ * its Turn ended first, cancelled when DM Bench closed it at its next start. That start leaves a question
+ * open, for which no Harness waits any more, until its answer completes it or a Stop cancels it.
  */
 export class HarnessRequest extends Schema.TaggedClass<
   HarnessRequest,

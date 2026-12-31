@@ -137,8 +137,9 @@ export const runStream = (
     const withTasks = adapter.capabilities.includes("backgroundTasks");
     const handsOver = handingOverOn(stream, whileTaking);
     const captureBefore = capturingBefore(run.afterTheSecondSnapshot);
+    const cutByHost = () => run.hostStops() && !stream.endedBeforeTheHostStop;
     const answersUnconfirmed = (is: (given: AnsweredRequest) => boolean) =>
-      Effect.suspend(() => tellEachUnconfirmed(stream, is, run.hostStops()));
+      Effect.suspend(() => tellEachUnconfirmed(stream, is, cutByHost()));
     const stamp = Effect.flatMap(Clock.currentTimeMillis, (now) =>
       Effect.sync(() => {
         stream.lastWork = now;
@@ -157,7 +158,7 @@ export const runStream = (
         return stream.stoppedByUser
           ? Effect.andThen(
               answersUnconfirmed(() => true),
-              closeOpenTasks(stream, "interrupted", run.hostStops()),
+              closeOpenTasks(stream, cutByHost()),
             )
           : Effect.void;
       });
@@ -385,6 +386,7 @@ export const runStream = (
     const { handed, last, unread } = yield* whileTaking(
       Effect.flatMap(takeBackNotTaken(stream), () => {
         stream.phase = "ended";
+        stream.endedBeforeTheHostStop = !run.hostStops();
         if (stream.naming !== null) {
           Deferred.doneUnsafe(stream.naming.answered, Effect.succeed(null));
           stream.naming = null;
@@ -414,15 +416,7 @@ export const runStream = (
     yield* whileTaking(
       answersUnconfirmed(() => true).pipe(
         Effect.andThen(endOfTheTurn),
-        Effect.andThen(
-          Effect.suspend(() =>
-            closeOpenTasks(
-              stream,
-              stream.stoppedByUser ? "interrupted" : "cancelled",
-              run.hostStops(),
-            ),
-          ),
-        ),
+        Effect.andThen(Effect.suspend(() => closeOpenTasks(stream, cutByHost()))),
         Effect.andThen(run.turnSaved),
       ),
     );
