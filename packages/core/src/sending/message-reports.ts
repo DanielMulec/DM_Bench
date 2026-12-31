@@ -24,7 +24,16 @@ export interface StreamSteps {
  * Turn's end and while the next one runs, as Orca settles a send it gave up waiting for (#101).
  */
 export const takingMessageReports =
-  (stream: StreamState, { passedOver, savedWithItsEnd, stamp, whileTaking }: StreamSteps) =>
+  (
+    stream: StreamState,
+    {
+      passedOver,
+      savedWithItsEnd,
+      stamp,
+      startNeverRead,
+      whileTaking,
+    }: StreamSteps & { readonly startNeverRead: Effect.Effect<void> },
+  ) =>
   (report: MessageReport): Effect.Effect<void> =>
     Effect.suspend(() => {
       const turn = stream.unsettled.get(report.id);
@@ -52,5 +61,9 @@ export const takingMessageReports =
       const noted = Effect.suspend(() =>
         turn.started.neverRead(report.id, report.streamEnds || stream.draining),
       );
-      return turn === stream.turn ? savedWithItsEnd(turn, noted) : whileTaking(noted);
+      if (turn !== stream.turn) {
+        return whileTaking(noted);
+      }
+      const isItsStart = report.id === turn.first?.owed.message.id;
+      return savedWithItsEnd(turn, isItsStart ? Effect.andThen(startNeverRead, noted) : noted);
     });

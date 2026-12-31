@@ -110,6 +110,45 @@ export const severalKilled = Effect.fnUntraced(function* (count: number) {
   return { dataFolder, sessions };
 });
 
+/**
+ * Waits until the next try of the Session's continuation waits for the time saved for it, which is told
+ * with whether it still does.
+ */
+export const untilItsNextTryWaits = Effect.fnUntraced(function* (
+  client: HostClient,
+  dataFolder: string,
+  sessionId: SessionId,
+) {
+  const clock = yield* TestClock.testClockWith(Effect.succeed);
+  const savedFor = () => continuationsOwed(dataFolder, sessionId)[0]?.availableAt ?? null;
+  const waitsUntil = (at: number | null) =>
+    clock.stateUnsafe().sleeps.some(([until]) => until === at);
+  yield* untilSeen(client, () => waitsUntil(savedFor()));
+  const at = savedFor() ?? assert.fail("The next try waits for no time.");
+  return { at, stillWaits: () => waitsUntil(at) };
+});
+
+/** Whether it still waits right before its time, and what `asked` then holds. */
+export const rightBefore = Effect.fnUntraced(function* (
+  { at, stillWaits }: Effect.Success<ReturnType<typeof untilItsNextTryWaits>>,
+  asked: ReadonlyArray<unknown>,
+) {
+  yield* TestClock.setTime(at - 1);
+  assert.isTrue(stillWaits());
+  return asked.length;
+});
+
+/** Asserts that one try began whose message has no first mark, with which its Turn would be saved. */
+export const assertBegunUnhanded = (dataFolder: string, sessionId: SessionId) => {
+  const [owed = assert.fail("None is owed.")] = continuationsOwed(dataFolder, sessionId);
+  assert.strictEqual(owed.tries, 1);
+  assert.isNotNull(owed.turn);
+  assert.deepStrictEqual(
+    inDatabase(dataFolder, (db) => db.prepare("SELECT 1 FROM turns WHERE id = ?").all(owed.turn)),
+    [],
+  );
+};
+
 /** A Host that waits for the later tries, the first five and as many of the later ones as told over. */
 export const waitingForALaterTry = Effect.fnUntraced(function* (
   dataFolder: string,
@@ -125,15 +164,24 @@ export const waitingForALaterTry = Effect.fnUntraced(function* (
     yield* untilEnded(client, sessionId, 4);
   }
   yield* untilSeen(client, () => continuationsOwed(dataFolder, sessionId)[0]?.later === laterTries);
-  return { asked: going.asked, client, stopHost };
+  const nextTry = yield* untilItsNextTryWaits(client, dataFolder, sessionId);
+  return { asked: going.asked, client, nextTry, stopHost };
 });
 
-/** A Host whose first try to go on no Harness read: its Turn waits for the next, on a clock that stands. */
+/**
+ * A Host whose first try to go on no Harness read, on a clock that stands: the next waits for its time,
+ * and the stream it goes to has begun and waits for the message.
+ */
 export const betweenTwoTries = Effect.fnUntraced(function* (
   dataFolder: string,
   sessionId: SessionId,
 ) {
-  const going = goingOn(warmAdapterFixture(), breaksUnread);
+  let streams = 0;
+  const recordTrust = () =>
+    Effect.sync(() => {
+      streams += 1;
+    });
+  const going = goingOn(warmAdapterFixture(), breaksUnread, { recordTrust });
   const { client, stopHost } = yield* hostNow(going, dataFolder);
   const isGoOnUnread = () =>
     inDatabase(dataFolder, (db) =>
@@ -145,27 +193,34 @@ export const betweenTwoTries = Effect.fnUntraced(function* (
         )
         .all(),
     ).length === 1;
-  yield* untilSeen(client, isGoOnUnread);
+  yield* untilSeen(client, () => streams === 2 && isGoOnUnread());
+  const nextTry = yield* untilItsNextTryWaits(client, dataFolder, sessionId);
   const whole = yield* wholeOf(client, sessionId);
   assert.deepStrictEqual(endsWithContinuations(whole).at(-1), "goes on: null");
-  return { asked: going.asked, client, stopHost };
+  return { asked: going.asked, client, nextTry, stopHost };
 });
 
 /**
  * The stand-in, whose first streams, as many as told, do not start until the gate is open: DM Bench's
- * messages to them wait unhanded.
+ * messages to them wait unhanded. `came` counts the streams that came to the gate, and `left` those that
+ * left it before it was open.
  */
 export const waitingAtAGate = (streams = Infinity, as: Parameters<typeof goingOn>[1] = worksOn) => {
   const gate = Deferred.makeUnsafe<void>();
   const fixture = warmAdapterFixture();
-  let asked = 0;
+  let came = 0;
+  let left = 0;
+  const leaves = Effect.sync(() => {
+    left += 1;
+  });
   const recordTrust = () =>
     Effect.suspend(() => {
-      asked += 1;
-      return asked > streams ? Effect.void : Deferred.await(gate);
+      came += 1;
+      return came > streams ? Effect.void : Effect.onInterrupt(Deferred.await(gate), () => leaves);
     });
   const going = goingOn(fixture, as, { recordTrust });
-  return { fixture, going, open: Deferred.succeed(gate, undefined) };
+  const open = Deferred.succeed(gate, undefined);
+  return { came: () => came, fixture, going, left: () => left, open };
 };
 
 /** The continuation as it was owed for the cut Turn, before any try of it. */

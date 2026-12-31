@@ -894,12 +894,9 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
     () =>
       Effect.gen(function* () {
         const { dataFolder, sessions } = yield* severalKilled(atOnce + 1);
-        const { going } = waitingAtAGate();
+        const { came, going } = waitingAtAGate();
         const { client, stopHost } = yield* hostNow(going, dataFolder);
-        yield* untilSeen(
-          client,
-          () => sessions.filter((id) => triesOf(dataFolder, id) === 1).length === atOnce,
-        );
+        yield* untilSeen(client, () => came() === atOnce);
         yield* stopHost;
         const triesAtTheStop = sessions.map((id) => triesOf(dataFolder, id));
         const later = goingOn(warmAdapterFixture(), ({ message }) => message.text);

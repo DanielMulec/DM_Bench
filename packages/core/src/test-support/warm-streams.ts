@@ -733,7 +733,7 @@ export const untilDoneOnTheClock = Effect.fnUntraced(function* (
 export const toMillis = (millis: number) =>
   Effect.flatMap(Clock.currentTimeMillis, (now) => TestClock.adjust(millis - now));
 
-const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Closeable) {
+export const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Closeable) {
   const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
   while (stopping.pollUnsafe() === undefined) {
     yield* TestClock.adjust("100 millis");

@@ -218,6 +218,7 @@ describe("the saves of a stream's text", () => {
             hostStops: () => false,
             afterTheSecondSnapshot: Effect.void,
             handOver: () => Effect.succeed(false),
+            startNeverRead: Effect.void,
             planApproved: Effect.void,
           },
         ),

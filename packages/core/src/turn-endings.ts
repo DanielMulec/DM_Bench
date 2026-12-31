@@ -11,8 +11,11 @@ export const endOnceHeldUp = (held: TurnEnding, stopping: boolean): TurnEnding =
     : { ...held, usage: null };
 
 /** Whether the Turn failed for no reason known that the next one would meet again. */
-export const failedUnexplained = ({ end }: Pick<TurnWrite, "end">): boolean =>
-  end?.reason === "failed" && end.stopReason === null;
+export const failedUnexplained = ({
+  end,
+}: {
+  readonly end: Pick<NonNullable<TurnWrite["end"]>, "reason" | "stopReason"> | null;
+}): boolean => end?.reason === "failed" && end.stopReason === null;
 
 /** What follows from a Turn's end, in the transaction that saves it. */
 export const followingItsEnd = (

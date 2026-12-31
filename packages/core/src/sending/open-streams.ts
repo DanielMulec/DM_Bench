@@ -109,6 +109,11 @@ export interface StreamRun {
    */
   readonly handOver: (turn: StreamTurn, first: FirstMessage) => Effect.Effect<boolean>;
   /**
+   * Run as the Harness told that it never read the message that started the stream's Turn, before that
+   * is saved, under the permit of `taking`.
+   */
+  readonly startNeverRead: Effect.Effect<void>;
+  /**
    * Turns the Session's Plan off once the Harness reported a plan approval closed with the user's
    * Approve. Run under the permit of `taking`.
    */
@@ -230,7 +235,10 @@ export const runStream = (
       captureBefore,
     });
     const steps = { whileTaking, stamp, savedWithItsEnd, passedOver };
-    const takeOfMessage = takingMessageReports(stream, steps);
+    const takeOfMessage = takingMessageReports(stream, {
+      ...steps,
+      startNeverRead: run.startNeverRead,
+    });
     const takeEnd = takingTurnEnds(stream, steps);
     const { takeItem, takeTask } = takingItemReports(stream, {
       ...steps,

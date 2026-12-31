@@ -21,16 +21,10 @@ import { dropContinuation } from "./continuation-pieces.ts";
 import { afterTheSecondSnapshot, oweSecondSnapshot } from "./second-snapshots.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
-import {
-  giveTurn,
-  isUnhandedContinuation,
-  messagesOf,
-  newStream,
-  tellOutcome,
-} from "./stream-state.ts";
+import { giveTurn, messagesOf, newStream, tellOutcome } from "./stream-state.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
-import { askStop, endStream } from "./stream-stops.ts";
-import { stoppedBeforeTheHarness } from "./turn-ends.ts";
+import { endStream } from "./stream-stops.ts";
+import { endUnhandedContinuation, noNextTryWhileOff } from "./withdrawing.ts";
 
 export interface TurnPlace {
   readonly sessionId: SessionId;
@@ -191,6 +185,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     ),
     hostStops: () => state.hostStops,
     handOver: (turn, first) => handOverOnce(state, stream, turn, first, place),
+    startNeverRead: noNextTryWhileOff(state, stream, sessionId),
     planApproved: Effect.uninterruptible(planOffOnceApproved(state, sessionId)),
   });
   const holdsNoMore = () => {
@@ -301,23 +296,6 @@ interface TurnToBegin
     Pick<FirstMessage, "mayPrepareAnotherStream" | "origin" | "owed"> {
   readonly item: ItemWrite;
 }
-
-const endContinuation = Effect.fnUntraced(function* (open: OpenStream) {
-  yield* askStop(open, "deleteOrHost");
-  yield* open.turn.started.take(stoppedBeforeTheHarness);
-  tellOutcome(open.turn, "over");
-  yield* endStream(open);
-});
-
-/**
- * Ends the Session's continuation, with its stream, where no Harness has its message yet: one of the
- * user's takes its place, as in T3 Code, where a newer run drops it (#108). Run under the permit of `taking`.
- */
-export const endUnhandedContinuation = ({ streams }: SendingState, sessionId: SessionId) =>
-  Effect.suspend(() => {
-    const open = streams.get(sessionId);
-    return open !== undefined && isUnhandedContinuation(open) ? endContinuation(open) : Effect.void;
-  });
 
 /**
  * Begins a Turn on `onOpen`, the open stream that takes it, else on a new one once the open one has

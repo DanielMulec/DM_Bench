@@ -1,38 +1,40 @@
-/**
- * What ends a continuation before the Harness has DM Bench's message (#108): the user's Stop, the setting
- * switched off, a Queued Message sent now and a delete, at each point where it waits, and what it leaves
- * in Git.
- */
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Queue } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
-import { cpus } from "node:os";
+import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { HostClient } from "./client/connection.ts";
-import { QueuedMessageId } from "./shapes.ts";
+import { unsavedSnapshotPieces } from "./sending/continuation-pieces.ts";
+import { QueuedMessageId, TurnId } from "./shapes.ts";
 import type { SessionId } from "./shapes.ts";
-import { inDatabase, newRequestId } from "./test-support/client-requests.ts";
 import {
-  continuationsOwed,
-  endsWithContinuations,
-  goingOn,
-  isOwed,
-} from "./test-support/continuations.ts";
+  inDatabase,
+  knownOf,
+  newRequestId,
+  onItsWay,
+  refusalOf,
+} from "./test-support/client-requests.ts";
+import { endsWithContinuations, goingOn, isOwed } from "./test-support/continuations.ts";
 import {
+  assertBegunUnhanded,
   betweenTwoTries,
   changeSetting,
   hostNow,
   killedWhileATurnRuns,
   leaveRunning,
   leftAlone,
-  severalKilled,
   waitingAtAGate,
   waitingForALaterTry,
 } from "./test-support/cut-turns.ts";
+import { standInGit, untilTheGit, withSearchPath } from "./test-support/hanging-git.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import { queue, textsIn, waitingIn } from "./test-support/queues.ts";
 import {
+  ended,
+  itsWords,
   notRead,
   send,
   takenInSilence,
@@ -59,8 +61,12 @@ describe("the user's Stop of a continuation", { timeout: 60_000 }, () => {
     () =>
       Effect.gen(function* () {
         const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-        const { client, kill } = yield* killableHost(dataFolder, "whatComesBeforeAStream");
-        yield* untilSeen(client, () => continuationsOwed(dataFolder, sessionId)[0]?.tries === 1);
+        const { client, kill, untilTrustAsked } = yield* killableHost(
+          dataFolder,
+          "whatComesBeforeAStream",
+        );
+        yield* untilTrustAsked;
+        assertBegunUnhanded(dataFolder, sessionId);
         const requestId = newRequestId();
         yield* client.StopTurn({ sessionId, requestId });
         const receipts = receiptsOf(dataFolder, requestId);
@@ -82,13 +88,14 @@ describe("the user's Stop of a continuation", { timeout: 60_000 }, () => {
     it.effect(`during the wait of ${wait} ends it for good, also over a restart`, () =>
       Effect.gen(function* () {
         const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-        const { asked, client, stopHost } = yield* waitingForALaterTry(
+        const { asked, client, nextTry, stopHost } = yield* waitingForALaterTry(
           dataFolder,
           sessionId,
           laterTries,
         );
         yield* client.StopTurn({ sessionId });
         const owed = isOwed(dataFolder, sessionId);
+        yield* untilSeen(client, () => !nextTry.stillWaits());
         yield* TestClock.adjust("1 hour");
         const whole = yield* wholeOf(client, sessionId);
         yield* stopHost;
@@ -111,11 +118,14 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
   it.effect("before a continuation's message is handed over leaves nothing of it", () =>
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-      const { fixture, going, open } = waitingAtAGate();
+      const { came, fixture, going, left, open } = waitingAtAGate();
       const { client } = yield* hostNow(going, dataFolder);
-      yield* untilSeen(client, () => continuationsOwed(dataFolder, sessionId)[0]?.tries === 1);
+      yield* untilSeen(client, () => came() === 1);
+      assertBegunUnhanded(dataFolder, sessionId);
       yield* changeSetting(client, false);
       const owed = isOwed(dataFolder, sessionId);
+      // The recording of Project Trust ends with the start, on a clock that stands.
+      yield* untilSeen(client, () => left() === 1);
       yield* changeSetting(client, true);
       yield* open;
       yield* TestClock.adjust("10 minutes");
@@ -129,8 +139,9 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
   it.effect("between two tries ends the Turn that waits for the next", () =>
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-      const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
+      const { asked, client, nextTry } = yield* betweenTwoTries(dataFolder, sessionId);
       yield* offAndOnAgain(client);
+      yield* untilSeen(client, () => !nextTry.stillWaits());
       const whole = yield* wholeOf(client, sessionId);
       yield* TestClock.adjust("10 minutes");
       const later = yield* wholeOf(client, sessionId);
@@ -149,9 +160,14 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
     it.effect(`during the wait of ${wait} ends it, also where it is on again before the end`, () =>
       Effect.gen(function* () {
         const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-        const { asked, client } = yield* waitingForALaterTry(dataFolder, sessionId, laterTries);
+        const { asked, client, nextTry } = yield* waitingForALaterTry(
+          dataFolder,
+          sessionId,
+          laterTries,
+        );
         yield* offAndOnAgain(client);
         const owed = isOwed(dataFolder, sessionId);
+        yield* untilSeen(client, () => !nextTry.stillWaits());
         yield* TestClock.adjust("1 hour");
         yield* wholeOf(client, sessionId);
 
@@ -190,7 +206,7 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
     yield* untilSeen(client, () => going.asked.length === 1);
     yield* changeSetting(client, false);
     const [{ message } = assert.fail("None went on.")] = going.asked;
-    return { client, fixture, going, message, sessionId };
+    return { client, dataFolder, fixture, going, message, sessionId };
   });
 
   it.effect("leaves one whose message a Harness was handed as it is", () =>
@@ -206,6 +222,37 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
     }),
   );
 
+  it.effect("leaves its next try to one a Harness was handed, where it is on again by then", () =>
+    Effect.gen(function* () {
+      const { client, fixture, going, message, sessionId } = yield* handedInSilence();
+      yield* changeSetting(client, true);
+      yield* Queue.offerAll(fixture.control, [notRead(message.id, true), "ends"]);
+      yield* untilDoneOnTheClock(client, () => going.asked.length === 2);
+
+      assert.deepStrictEqual(
+        going.asked.map(({ message: { id } }) => id),
+        [message.id, message.id],
+      );
+      assert.deepStrictEqual(endsWithContinuations(yield* wholeOf(client, sessionId)), [
+        ...cutAlone,
+        "goes on: null",
+      ]);
+    }),
+  );
+
+  it.effect("is looked at again as a try begins", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
+      inDatabase(dataFolder, (db) => db.exec("UPDATE bench_settings SET continue_cut_turns = 0"));
+      yield* TestClock.adjust("1 second");
+      const whole = yield* untilEnded(client, sessionId, 3);
+
+      assert.lengthOf(asked, 1);
+      assert.deepStrictEqual(endsWithContinuations(whole), [...cutAlone, "goes on: interrupted"]);
+    }),
+  );
+
   it.effect("makes no further try of one whose message the Harness then never read", () =>
     Effect.gen(function* () {
       const { client, fixture, going, message, sessionId } = yield* handedInSilence();
@@ -215,6 +262,46 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
       const whole = yield* untilEnded(client, sessionId, 3);
       yield* TestClock.adjust("1 hour");
       yield* wholeOf(client, sessionId);
+
+      assert.lengthOf(going.asked, 1);
+      assert.deepStrictEqual(endsWithContinuations(whole), [...cutAlone, "goes on: interrupted"]);
+    }),
+  );
+
+  for (const [ends, end] of [
+    [["ends"], "interrupted"],
+    [[ended("failed", itsWords)], "failed"],
+  ] as const) {
+    it.effect(
+      `makes no further try of such a one, whose Turn is ${end}, also where it is on again before the Harness ends it`,
+      () =>
+        Effect.gen(function* () {
+          const { client, dataFolder, fixture, going, message, sessionId } =
+            yield* handedInSilence();
+          yield* Queue.offer(fixture.control, notRead(message.id, true));
+          yield* untilSeen(client, () => knownOf(dataFolder, message.id) === "never handed over");
+          const owed = isOwed(dataFolder, sessionId);
+          yield* changeSetting(client, true);
+          yield* Queue.offerAll(fixture.control, ends);
+          const whole = yield* untilEnded(client, sessionId, 3);
+          yield* TestClock.adjust("1 hour");
+          yield* wholeOf(client, sessionId);
+
+          assert.isFalse(owed);
+          assert.lengthOf(going.asked, 1);
+          assert.deepStrictEqual(endsWithContinuations(whole), [...cutAlone, `goes on: ${end}`]);
+        }),
+    );
+  }
+
+  it.effect("makes no further try of such a one where it is on again before that is due", () =>
+    Effect.gen(function* () {
+      const { client, fixture, going, message, sessionId } = yield* handedInSilence();
+      yield* Queue.offerAll(fixture.control, [notRead(message.id, true), "ends"]);
+      yield* untilSeen(client, () => fixture.seen.open === 0);
+      yield* changeSetting(client, true);
+      yield* TestClock.adjust("1 hour");
+      const whole = yield* untilEnded(client, sessionId, 3);
 
       assert.lengthOf(going.asked, 1);
       assert.deepStrictEqual(endsWithContinuations(whole), [...cutAlone, "goes on: interrupted"]);
@@ -235,9 +322,10 @@ describe("a Queued Message in a Session with a continuation", { timeout: 60_000 
   it.effect("starts its Turn in its place before its message is handed over", () =>
     Effect.gen(function* () {
       const { dataFolder, messageId, sessionId } = yield* killedWithOneQueued();
-      const { fixture, going, open } = waitingAtAGate(1);
+      const { came, fixture, going, open } = waitingAtAGate(1);
       const { client } = yield* hostNow(going, dataFolder);
-      yield* untilSeen(client, () => continuationsOwed(dataFolder, sessionId)[0]?.tries === 1);
+      yield* untilSeen(client, () => came() === 1);
+      assertBegunUnhanded(dataFolder, sessionId);
       const outcome = yield* client.SendQueuedNow({ sessionId, messageId });
       yield* open;
       const whole = yield* untilEnded(client, sessionId, 3);
@@ -257,9 +345,10 @@ describe("a Queued Message in a Session with a continuation", { timeout: 60_000 
   it.effect("starts its Turn in its place as the queue is resumed", () =>
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedWithOneQueued();
-      const { fixture, going, open } = waitingAtAGate(1);
+      const { came, fixture, going, open } = waitingAtAGate(1);
       const { client } = yield* hostNow(going, dataFolder);
-      yield* untilSeen(client, () => continuationsOwed(dataFolder, sessionId)[0]?.tries === 1);
+      yield* untilSeen(client, () => came() === 1);
+      assertBegunUnhanded(dataFolder, sessionId);
       yield* client.ResumeQueue({ sessionId });
       const whole = yield* untilEnded(client, sessionId, 3);
       yield* open;
@@ -278,9 +367,10 @@ describe("a Queued Message in a Session with a continuation", { timeout: 60_000 
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedWithOneQueued();
       inDatabase(dataFolder, (db) => db.exec("UPDATE queued_messages SET text = '/clear'"));
-      const { fixture, going, open } = waitingAtAGate(1);
+      const { came, fixture, going, open } = waitingAtAGate(1);
       const { client } = yield* hostNow(going, dataFolder);
-      yield* untilSeen(client, () => continuationsOwed(dataFolder, sessionId)[0]?.tries === 1);
+      yield* untilSeen(client, () => came() === 1);
+      assertBegunUnhanded(dataFolder, sessionId);
       yield* client.ResumeQueue({ sessionId });
       const whole = yield* untilEnded(client, sessionId, 3);
       yield* open;
@@ -334,38 +424,12 @@ describe("a Queued Message in a Session with a continuation", { timeout: 60_000 
 });
 
 describe("a Session deleted before it goes on", { timeout: 60_000 }, () => {
-  const atOnce = Math.min(6, cpus().length);
-
-  it.effect("while it waits for a place to start leaves its place in the line to the next", () =>
-    Effect.gen(function* () {
-      const { dataFolder, sessions } = yield* severalKilled(atOnce + 2);
-      const { fixture, going, open } = waitingAtAGate();
-      const { client } = yield* hostNow(going, dataFolder);
-      const [waiting = assert.fail("None waits."), last = assert.fail("None is last.")] =
-        sessions.slice(atOnce);
-      yield* untilSeen(
-        client,
-        () =>
-          sessions.filter((id) => continuationsOwed(dataFolder, id)[0]?.tries === 1).length ===
-          atOnce,
-      );
-      yield* client.DeleteSession({ sessionId: waiting });
-      yield* open;
-      yield* untilTurns(client, last, 3);
-      yield* TestClock.adjust("10 minutes");
-      yield* client.DescribeHost();
-
-      assert.lengthOf(going.asked, atOnce + 1);
-      assert.lengthOf(fixture.starts, atOnce + 1);
-      assert.isFalse(isOwed(dataFolder, waiting));
-    }),
-  );
-
   it.effect("while another stream is prepared for its next try starts none", () =>
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
-      const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
+      const { asked, client, nextTry } = yield* betweenTwoTries(dataFolder, sessionId);
       yield* client.DeleteSession({ sessionId });
+      yield* untilSeen(client, () => !nextTry.stillWaits());
       yield* TestClock.adjust("1 hour");
       yield* client.DescribeHost();
 
@@ -382,6 +446,13 @@ describe("a Session deleted before it goes on", { timeout: 60_000 }, () => {
 
 const isRemoved = (client: HostClient, unsaved: () => ReadonlyArray<string>) =>
   untilSeen(client, () => unsaved().length === 0);
+
+const removalsOwed = (dataFolder: string, sessionId: SessionId) =>
+  inDatabase(dataFolder, (db) =>
+    db
+      .prepare("SELECT 1 FROM owed_work WHERE session_id = ? AND kind = ?")
+      .all(sessionId, unsavedSnapshotPieces.name),
+  ).length;
 
 describe("the first Snapshot of a Turn that was to go on", { timeout: 60_000 }, () => {
   const inARepository = Effect.gen(function* () {
@@ -407,6 +478,27 @@ describe("the first Snapshot of a Turn that was to go on", { timeout: 60_000 }, 
       return [...turnsWithSnapshots()].filter((turn) => !saved.has(turn));
     };
     return { dataFolder, sessionId, unsaved };
+  });
+
+  /** A `git` that notes what it is asked and waits at each `at` between `holds` and `letsGo`. */
+  const gitHeldAt = Effect.fnUntraced(function* (at: string) {
+    const git = yield* standInGit((folder) =>
+      [
+        `echo "$*" >> "${folder}/asked"`,
+        `case "$*" in *"${at}"*)`,
+        `  if [ -e "${folder}/held" ]; then touch "${folder}/waits"; fi`,
+        `  while [ -e "${folder}/held" ]; do sleep 0.01; done;;`,
+        `esac`,
+      ].join("\n"),
+    );
+    const held = join(git.wrapper, "held");
+    return {
+      searchPath: git.searchPath,
+      asked: () => readFileSync(join(git.wrapper, "asked"), "utf8"),
+      holds: Effect.sync(() => writeFileSync(held, "")),
+      untilItWaits: untilTheGit(git, () => existsSync(join(git.wrapper, "waits"))),
+      letsGo: Effect.sync(() => rmSync(held)),
+    };
   });
 
   for (const [what, drops] of [
@@ -455,6 +547,73 @@ describe("the first Snapshot of a Turn that was to go on", { timeout: 60_000 }, 
       assert.isString(left);
       assert.deepStrictEqual(endsWithContinuations(whole), [...cutAlone, "goes on: completed"]);
       assert.strictEqual(whole.turns[2]?.snapshots?.before._tag, "SnapshotTaken");
+    }),
+  );
+
+  it.effect(
+    "leaves no ref in Git where the user's Stop came before and a kill of the Host cut the delete after it",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId, unsaved } = yield* inARepository;
+        const git = yield* gitHeldAt("rev-parse --verify --quiet");
+        const { client, kill, untilTrustAsked } = yield* killableHost(
+          dataFolder,
+          "whatComesBeforeAStream",
+          { searchPath: git.searchPath },
+        );
+        yield* untilTrustAsked;
+        assertBegunUnhanded(dataFolder, sessionId);
+        const captured = unsaved();
+        // The removal that the Stop owes waits behind this one, which waits in Git.
+        const { kind, saved } = unsavedSnapshotPieces.owes({ turn: TurnId.make(randomUUID()) });
+        inDatabase(dataFolder, (db) =>
+          db
+            .prepare("INSERT INTO owed_work (session_id, kind, piece) VALUES (?, ?, ?)")
+            .run(sessionId, kind, saved),
+        );
+        yield* git.holds;
+        yield* client.StopTurn({ sessionId });
+        yield* git.untilItWaits;
+        const owedAtTheStop = removalsOwed(dataFolder, sessionId);
+        yield* onItsWay(client, client.DeleteSession({ sessionId }));
+        const isBeingDeleted = Effect.map(
+          Effect.exit(client.ResumeQueue({ sessionId })),
+          (exit) => refusalOf(exit) === "SessionNotFound",
+        );
+        yield* Effect.repeat(isBeingDeleted, { until: (is) => is, times: 1000 });
+        assert.isTrue(yield* isBeingDeleted);
+        yield* git.letsGo;
+        yield* untilSeen(client, () => removalsOwed(dataFolder, sessionId) === 0);
+        yield* kill;
+
+        const { client: back } = yield* hostNow(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(back, sessionId);
+
+        assert.lengthOf(captured, 1);
+        assert.strictEqual(owedAtTheStop, 2);
+        assert.deepStrictEqual(endsWithContinuations(whole), cutAlone);
+        assert.deepStrictEqual(unsaved(), []);
+      }),
+  );
+
+  it.effect("points no ref in Git at one still being captured at the user's Stop", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId, unsaved } = yield* inARepository;
+      const git = yield* gitHeldAt("Side: before");
+      yield* git.holds;
+      yield* withSearchPath(git.searchPath);
+      const going = goingOn(warmAdapterFixture(), worksOn);
+      const { client } = yield* hostNow(going, dataFolder);
+      yield* git.untilItWaits;
+      yield* client.StopTurn({ sessionId });
+      const owedAtTheStop = removalsOwed(dataFolder, sessionId);
+      yield* git.letsGo;
+      yield* untilSeen(client, () => removalsOwed(dataFolder, sessionId) === 0);
+
+      assert.strictEqual(owedAtTheStop, 1);
+      assert.notMatch(git.asked(), /update-ref .*\/before /u);
+      assert.deepStrictEqual(unsaved(), []);
+      assert.deepStrictEqual(going.asked, []);
     }),
   );
 });

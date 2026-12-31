@@ -7,7 +7,10 @@ import { TurnId } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import { text } from "../texts.ts";
 
-/** The waits before the tries of a continuation after the first five, in milliseconds, in their order. */
+/**
+ * The waits before the tries of a continuation after the first five, in milliseconds, in their order: each
+ * from the saved failure of the try before or, where a crash left none, from the Host's start after it.
+ */
 export const laterWaits = [60_000, 180_000] as const;
 
 const Continuation = Schema.Struct({
@@ -21,7 +24,7 @@ const Continuation = Schema.Struct({
   }),
   turn: Schema.NullOr(TurnId).annotate({
     description:
-      "The Turn of the try begun last, whose first Snapshot Git can hold though the Turn is not saved.",
+      "The Turn of the try begun last, whose first Snapshot Git can hold though the Turn is not saved; null for none begun since the last of `laterWaits`, unless Git may still hold it.",
   }),
 });
 export type Continuation = typeof Continuation.Type;

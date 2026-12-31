@@ -24,6 +24,7 @@ export interface Around {
   readonly records?: (records: SessionRecords["Service"]) => SessionRecords["Service"];
   readonly database?: (file: string) => ReturnType<typeof Database.layer>;
   readonly owedWork?: ReadonlyArray<OwedWorkKind>;
+  readonly list?: (list: OwedWork["Service"]) => OwedWork["Service"];
 }
 
 const asItIs = <A>(service: A): A => service;
@@ -34,6 +35,7 @@ export const servicesUnderSending = (
   dataFolder: string,
   {
     database = (file) => Database.layer(file, coreMigrations),
+    list = asItIs,
     owedWork = [],
     receipts = asItIs,
     records = asItIs,
@@ -48,7 +50,11 @@ export const servicesUnderSending = (
         Layer.provide(SessionRecords.layer),
       ),
     ),
-    Layer.provideMerge(OwedWork.layer(owedWork)),
+    Layer.provideMerge(
+      Layer.effect(OwedWork, Effect.map(OwedWork, list)).pipe(
+        Layer.provide(OwedWork.layer(owedWork)),
+      ),
+    ),
     Layer.provideMerge(Projects.layer),
     Layer.provideMerge(
       Layer.effect(Receipts, Effect.map(Receipts, receipts)).pipe(Layer.provide(Receipts.layer)),

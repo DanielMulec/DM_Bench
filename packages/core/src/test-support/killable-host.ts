@@ -6,10 +6,14 @@ import { goingOn } from "./continuations.ts";
 import { runKillableHost, tellTheTest } from "./host-process.ts";
 import type { StandsStill } from "./host-process.ts";
 import { adapterWith } from "./queues.ts";
-import { warmAdapterFixture, worksOn } from "./warm-streams.ts";
+import { breaksUnread, takenInSilence, warmAdapterFixture, worksOn } from "./warm-streams.ts";
+
+const tellAtOnce = (told: Parameters<typeof tellTheTest>[0]) => {
+  writeSync(process.stdout.fd, `${tellTheTest(told)}\n`);
+};
 
 const stopTheProcessWhereItIs = Effect.sync(() => {
-  writeSync(process.stdout.fd, `${tellTheTest({ _tag: "ReplacementWaits" })}\n`);
+  tellAtOnce({ _tag: "ReplacementWaits" });
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 });
 
@@ -44,7 +48,17 @@ const moduleWhere = (still: StandsStill): HostModule => {
     case "theContinuation":
       return goingOn(warmAdapterFixture(), worksOn).module;
     case "whatComesBeforeAStream":
-      return adapterWith(warmAdapterFixture(), { recordTrust: () => Effect.never }).module;
+      return adapterWith(warmAdapterFixture(), {
+        recordTrust: () =>
+          Effect.andThen(Console.log(tellTheTest({ _tag: "TrustAsked" })), Effect.never),
+      }).module;
+    case "theContinuationTakenInSilence":
+      return goingOn(warmAdapterFixture(), () => {
+        tellAtOnce({ _tag: "ContinuationHanded" });
+        return takenInSilence;
+      }).module;
+    case "theContinuationNeverRead":
+      return goingOn(warmAdapterFixture(), breaksUnread).module;
     case "theTitles":
       return warmAdapterFixture(undefined, undefined, {
         makeTitle: () =>

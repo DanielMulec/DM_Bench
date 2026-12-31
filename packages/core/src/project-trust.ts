@@ -33,27 +33,27 @@ const recordWithinLimit = (
           }),
     ),
   );
-  return Effect.flatMap(beside(recording), (fiber) =>
-    Fiber.await(fiber).pipe(
-      Effect.timeoutOption(trustLimit),
-      Effect.flatMap((ended) =>
-        Option.isSome(ended)
-          ? Effect.void
-          : Effect.andThen(
-              beside(Fiber.interrupt(fiber)),
-              Effect.logWarning(
+  return Effect.acquireUseRelease(
+    beside(recording),
+    (fiber) =>
+      Fiber.await(fiber).pipe(
+        Effect.timeoutOption(trustLimit),
+        Effect.flatMap((ended) =>
+          Option.isSome(ended)
+            ? Effect.void
+            : Effect.logWarning(
                 "Project Trust was not recorded within its limit; the Harness starts all the same.",
                 { workingFolder },
               ),
-            ),
+        ),
       ),
-    ),
+    (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
   );
 };
 
 /**
  * Runs the operation only while `switchedOn` says Project Trust is on for the folder, and waits
- * `trustLimit` at most for it, run beside the caller, then interrupts it without waiting; a
+ * `trustLimit` at most for it, run beside the caller, whose end interrupts it without waiting; a
  * failure and a timeout go to the log, and the caller goes on to start the Harness.
  */
 export const recordProjectTrust = (

@@ -1,8 +1,8 @@
-import { Clock, Data, Deferred, Duration, Effect, Option } from "effect";
+import { Clock, Data, DateTime, Deferred, Duration, Effect, Option } from "effect";
 
 import type { OwedPiece, OwedWorkKind } from "../owed-work/kinds.ts";
-import type { SessionId, TurnId } from "../shapes.ts";
-import { endUnhandedContinuation } from "./beginning.ts";
+import type { SessionId, Turn, TurnId } from "../shapes.ts";
+import { failedUnexplained } from "../turn-endings.ts";
 import {
   continuationPieces,
   laterWaits,
@@ -18,6 +18,7 @@ import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 import { isUnhandedContinuation } from "./stream-state.ts";
 import type { OpenStream } from "./stream-state.ts";
+import { endUnhandedContinuation } from "./withdrawing.ts";
 
 const placeOfASilentStartIsKeptFor = Duration.seconds(30);
 
@@ -80,7 +81,11 @@ const goOnWithTheTurn = Effect.fnUntraced(function* (
     mayPrepareAnotherStream: !isLastTry,
   };
   yield* Deferred.succeed(first.owed.answered, undefined);
-  return { turn: turn.started.id, handed: first.owed.left, outcome } satisfies BegunTry;
+  return {
+    turn: turn.started.id,
+    handOverSettled: first.owed.left,
+    outcome,
+  } satisfies BegunTry;
 });
 
 const isStillAskedFor = Effect.fnUntraced(function* (
@@ -131,15 +136,27 @@ const leftInGitBy = (state: SendingState, sessionId: SessionId, turn: TurnId | n
         }),
       );
 
-const outcomeOf = (state: SendingState, sessionId: SessionId, { handed, outcome }: BegunTry) =>
+const outcomeOf = (
+  state: SendingState,
+  sessionId: SessionId,
+  { handOverSettled, outcome }: BegunTry,
+) =>
   Effect.raceFirst(
     Deferred.await(outcome),
-    Deferred.await(handed).pipe(
+    Deferred.await(handOverSettled).pipe(
       Effect.andThen(Effect.sleep(placeOfASilentStartIsKeptFor)),
       Effect.andThen(state.startPlaces.free(sessionId)),
       Effect.andThen(Effect.never),
     ),
   );
+
+const savedTurnOf = (state: SendingState, sessionId: SessionId, { turn }: Continuation) =>
+  turn === null ? Effect.succeedNone : state.records.turn(sessionId, turn);
+
+const whenItsTurnFailedOrNow = (saved: Turn | undefined) =>
+  saved?.end && failedUnexplained(saved)
+    ? Effect.succeed(DateTime.toEpochMillis(saved.end.at))
+    : Clock.currentTimeMillis;
 
 const laterTry = Effect.fnUntraced(function* (
   state: SendingState,
@@ -151,8 +168,10 @@ const laterTry = Effect.fnUntraced(function* (
     yield* Effect.logWarning("No Harness could be started to go on with a cut Turn; it is left.");
     return yield* leftInGitBy(state, sessionId, piece.turn);
   }
-  const now = yield* Clock.currentTimeMillis;
-  return continuationPieces.owes({ ...piece, later }, now + laterWaits[later]);
+  const saved = Option.getOrUndefined(yield* savedTurnOf(state, sessionId, piece));
+  const since = yield* whenItsTurnFailedOrNow(saved);
+  const next = { ...piece, later, turn: saved === undefined ? piece.turn : null } as const;
+  return continuationPieces.owes(next, since + laterWaits[later]);
 });
 
 /**
@@ -195,18 +214,19 @@ export const continuingTurns = (state: SendingState): OwedWorkKind =>
 
 /**
  * Removing the first Snapshot of a Turn whose message was handed to no Harness, so that the Turn was never
- * saved: Git took it before. What captures it is over or refused by then, which the permit is waited for.
+ * saved: Git took it before. A Session whose delete is on its way still has it, as a Host that ends
+ * before that is saved keeps the Session; one that is gone owes the removal of all its Snapshots.
  */
 export const removingUnsavedSnapshots = (state: SendingState): OwedWorkKind =>
   unsavedSnapshotPieces.kind({
     atHostStart: "takenUpAgain",
     besideTheRest: true,
     carryOut: Effect.fnUntraced(function* (sessionId, { turn }) {
-      const [here, saved] = yield* state.taking.withPermit(
-        Effect.all([sessionHere(state, sessionId), state.records.turn(sessionId, turn)]),
+      const [session, saved] = yield* state.taking.withPermit(
+        Effect.all([state.projects.session(sessionId), state.records.turn(sessionId, turn)]),
       );
-      if (Option.isSome(here) && Option.isNone(saved)) {
-        const { folder } = here.value;
+      if (Option.isSome(session) && Option.isNone(saved)) {
+        const { folder } = session.value;
         yield* state.snapshots.removeFirst({ folder, sessionId, turnId: turn });
       }
     }),

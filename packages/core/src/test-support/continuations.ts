@@ -66,6 +66,7 @@ export const endsWithContinuations = (whole: WholeSession) => {
 
 interface OwedContinuation {
   readonly piece: string;
+  readonly turn: string | null;
   readonly later: number | null;
   readonly tries: number;
   readonly availableAt: number | null;
@@ -75,12 +76,14 @@ export const continuationsOwed = (dataFolder: string, sessionId: SessionId) =>
   inDatabase(dataFolder, (db) =>
     db
       .prepare(
-        `SELECT piece, piece ->> '$.later' AS later, tries, available_at AS availableAt
+        `SELECT piece, piece ->> '$.turn' AS turn, piece ->> '$.later' AS later, tries,
+           available_at AS availableAt
          FROM owed_work WHERE session_id = ? AND kind = ?`,
       )
       .all(sessionId, continuationPieces.name)
-      .map(({ availableAt, later, piece, tries }): OwedContinuation => ({
+      .map(({ availableAt, later, piece, tries, turn }): OwedContinuation => ({
         piece: String(piece),
+        turn: turn === null ? null : String(turn),
         later: later === null ? null : Number(later),
         tries: Number(tries),
         availableAt: availableAt === null ? null : Number(availableAt),

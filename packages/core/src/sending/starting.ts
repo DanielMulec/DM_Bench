@@ -11,7 +11,7 @@ import type {
   SessionSettings,
   TurnId,
 } from "../shapes.ts";
-import { beginTurn, endUnhandedContinuation, newTurn } from "./beginning.ts";
+import { beginTurn, newTurn } from "./beginning.ts";
 import type { TurnPlace } from "./beginning.ts";
 import { oweHandOver } from "./hand-over.ts";
 import type { ImageOfMessage } from "./images.ts";
@@ -23,6 +23,7 @@ import type { TryOutcome } from "./owed-message.ts";
 import { refuseTaken } from "./refusals.ts";
 import type { SendingState } from "./state.ts";
 import type { StreamState } from "./stream-state.ts";
+import { endUnhandedContinuation } from "./withdrawing.ts";
 
 /** What a message that starts a Turn starts it with, as Sending checked it. */
 export interface TurnToStart {
@@ -102,7 +103,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
 export interface BegunTry {
   readonly turn: TurnId;
   /** Done once the Harness Adapter has the message, or is not to get it. */
-  readonly handed: Deferred.Deferred<void>;
+  readonly handOverSettled: Deferred.Deferred<void>;
   readonly outcome: Deferred.Deferred<TryOutcome>;
 }
 
@@ -150,7 +151,7 @@ export const startContinuation = Effect.fnUntraced(function* (
     origin: { _tag: "Continuation", outcome },
     mayPrepareAnotherStream: !isLastTry,
   });
-  return { turn: turn.id, handed: owed.left, outcome } satisfies BegunTry;
+  return { turn: turn.id, handOverSettled: owed.left, outcome } satisfies BegunTry;
 });
 
 /**

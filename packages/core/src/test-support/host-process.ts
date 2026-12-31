@@ -32,6 +32,8 @@ export const HostTold = Schema.fromJsonString(
   Schema.Union([
     Schema.TaggedStruct("Ready", { url: HostEndpoint }),
     Schema.TaggedStruct("StreamAsked", {}),
+    Schema.TaggedStruct("TrustAsked", {}),
+    Schema.TaggedStruct("ContinuationHanded", {}),
     Schema.TaggedStruct("ReplacementWaits", {}),
     Schema.TaggedStruct("OwedWorkWaits", {}),
     Schema.TaggedStruct("TitleAsked", {}),
@@ -88,6 +90,8 @@ export const StandsStill = Schema.Literals([
   "nothingAndNamesAreRefused",
   "theContinuation",
   "whatComesBeforeAStream",
+  "theContinuationTakenInSilence",
+  "theContinuationNeverRead",
 ]);
 export type StandsStill = typeof StandsStill.Type;
 
@@ -117,29 +121,24 @@ const startProcess = (
   });
   const ended = Deferred.makeUnsafe<NodeJS.Signals | null, Error>();
   const ready = Deferred.makeUnsafe<string>();
-  const streamAsked = Deferred.makeUnsafe<void>();
-  const replacementWaits = Deferred.makeUnsafe<void>();
-  const owedWorkWaits = Deferred.makeUnsafe<void>();
-  const titleAsked = Deferred.makeUnsafe<void>();
-  const owedWorkGivenUp = Deferred.makeUnsafe<void>();
-  const waits = { streamAsked, replacementWaits, owedWorkWaits, titleAsked, owedWorkGivenUp };
-  const started = { child, ended, ready, ...waits, diagnostics: "" };
+  const waits = {
+    StreamAsked: Deferred.makeUnsafe<void>(),
+    TrustAsked: Deferred.makeUnsafe<void>(),
+    ContinuationHanded: Deferred.makeUnsafe<void>(),
+    ReplacementWaits: Deferred.makeUnsafe<void>(),
+    OwedWorkWaits: Deferred.makeUnsafe<void>(),
+    TitleAsked: Deferred.makeUnsafe<void>(),
+    OwedWorkGivenUp: Deferred.makeUnsafe<void>(),
+  };
+  const started = { child, ended, ready, waits, diagnostics: "" };
   child.on("error", (error) => Deferred.doneUnsafe(ended, Effect.fail(error)));
   child.once("close", (_code, signal) => Deferred.doneUnsafe(ended, Effect.succeed(signal)));
   createInterface({ input: child.stdout }).on("line", (line) => {
     const told = Option.getOrUndefined(Schema.decodeOption(HostTold)(line));
     if (told?._tag === "Ready") {
       Deferred.doneUnsafe(ready, Effect.succeed(told.url));
-    } else if (told?._tag === "StreamAsked") {
-      Deferred.doneUnsafe(streamAsked, Effect.void);
-    } else if (told?._tag === "ReplacementWaits") {
-      Deferred.doneUnsafe(replacementWaits, Effect.void);
-    } else if (told?._tag === "OwedWorkWaits") {
-      Deferred.doneUnsafe(owedWorkWaits, Effect.void);
-    } else if (told?._tag === "TitleAsked") {
-      Deferred.doneUnsafe(titleAsked, Effect.void);
-    } else if (told?._tag === "OwedWorkGivenUp") {
-      Deferred.doneUnsafe(owedWorkGivenUp, Effect.void);
+    } else if (told !== undefined) {
+      Deferred.doneUnsafe(waits[told._tag], Effect.void);
     }
   });
   child.stderr.on("data", (chunk: Buffer) => {
@@ -203,11 +202,13 @@ export const killableHost = Effect.fnUntraced(function* (
             .run(sessionId, kind, saved),
         );
       }),
-    untilTheListStandsStill: untilTold(host, host.owedWorkWaits),
-    untilTitleAsked: untilTold(host, host.titleAsked),
-    untilOwedWorkGivenUp: untilTold(host, host.owedWorkGivenUp),
-    untilStreamAsked: untilTold(host, host.streamAsked),
-    untilReplacementWaits: untilTold(host, host.replacementWaits),
+    untilTheListStandsStill: untilTold(host, host.waits.OwedWorkWaits),
+    untilTitleAsked: untilTold(host, host.waits.TitleAsked),
+    untilOwedWorkGivenUp: untilTold(host, host.waits.OwedWorkGivenUp),
+    untilStreamAsked: untilTold(host, host.waits.StreamAsked),
+    untilTrustAsked: untilTold(host, host.waits.TrustAsked),
+    untilContinuationHanded: untilTold(host, host.waits.ContinuationHanded),
+    untilReplacementWaits: untilTold(host, host.waits.ReplacementWaits),
   };
 });
 
@@ -241,6 +242,13 @@ const runHostOn = (folder: string, module: HostModule) =>
     ),
   );
 
+const whereTheClockStands: ReadonlySet<StandsStill> = new Set([
+  "theClock",
+  "whatComesBeforeAStream",
+  "theContinuationTakenInSilence",
+  "theContinuationNeverRead",
+]);
+
 const refuseToStart = Effect.andThen(
   Console.error(
     "The Host of a test runs only on an existing throwaway folder, named by its absolute path, and told what stands still in it.",
@@ -268,9 +276,7 @@ export const runKillableHost = (
         onNone: () => refuseToStart,
         onSome: ({ folder, still }) => {
           const host = runHostOn(folder, moduleWhere(still, folder));
-          return still === "theClock" || still === "whatComesBeforeAStream"
-            ? onAClockThatStands(host)
-            : host;
+          return whereTheClockStands.has(still) ? onAClockThatStands(host) : host;
         },
       },
     ).pipe(Effect.provideService(Logger.LogToStderr, true)),

@@ -6324,7 +6324,7 @@ describe("the Settings page", () => {
       .element(regionIn(window).getByText(text("session.turn.cut")), { timeout: 10_000 })
       .toBeVisible();
     await commands.advanceClock(back.url, 300_000);
-    // What the Host tells next shows that the Window has all it told before.
+    // The Window shows this change, which the Host told after the five minutes.
     await askHost(back, (client) =>
       client.RenameSession({ sessionId: sessionId(), title: "After five minutes" }),
     );
