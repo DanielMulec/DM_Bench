@@ -9450,6 +9450,27 @@ const expectNotAskedAgain = async (name: string) => {
   expect(timesAsked(name)).toBe(1);
 };
 
+/** Has the Host carry the request of that name out, with its answer lost and no other connection to be had. */
+const loseItsAnswer = (name: string) => {
+  shell.unreachable = true;
+  shell.trouble = { name, what: "closesAfter", times: 1 };
+};
+
+const expectAlertUntilConnected = async (
+  window: FrameLocator,
+  said:
+    | "session.notStopped.unreachable"
+    | "session.notAnswered.unreachable"
+    | "session.notChanged.unreachable",
+  isDone: () => Promise<boolean>,
+) => {
+  await expect.element(window.getByRole("alert")).toHaveTextContent(text(said));
+  await expect.poll(isDone).toBe(true);
+  await expect.element(window.getByRole("alert")).toBeVisible();
+  shell.unreachable = false;
+  await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+};
+
 describe("a request other than a message whose connection is lost before its answer", () => {
   it("a rename is not asked again", async () => {
     const { all, host, sessionId, window } = await sessionInWindow();
@@ -9523,6 +9544,39 @@ describe("a request other than a message whose connection is lost before its ans
       .element(window.getByRole("alert"))
       .toHaveTextContent(text("session.notAnswered.unreachable"));
     await expect.element(requestCardIn(window)).toBeVisible();
+  });
+
+  it("a Stop the Host carried out is said not to be until the page is connected again", async () => {
+    const { host, sessionId, window } = await sessionAtWork();
+    loseItsAnswer("StopTurn");
+
+    await stopButtonIn(window).click();
+
+    await expectAlertUntilConnected(window, "session.notStopped.unreachable", async () => {
+      const saved = await savedSession(host, sessionId());
+      return saved?.turns[0]?.end?.reason === "interrupted";
+    });
+    await expect.element(regionIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    expect(timesAsked("StopTurn")).toBe(1);
+  });
+
+  it("an answer the Host took is said not to be given until the page is connected again", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: permissionAllowed,
+    });
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    await playUntil(requestWaiting);
+    await expect.element(requestCardIn(window)).toBeVisible();
+    loseItsAnswer("AnswerRequest");
+
+    await buttonIn(window, "session.request.allow").click();
+
+    await expectAlertUntilConnected(window, "session.notAnswered.unreachable", async () => {
+      const saved = await savedSession(host, sessionId());
+      return saved !== undefined && requestsIn(saved)[0]?.closing === "completed";
+    });
+    await expect.poll(() => requestCardIn(window).query()).toBeNull();
+    expect(timesAsked("AnswerRequest")).toBe(1);
   });
 
   it("a change of the Session's settings is not asked again", async () => {
@@ -10963,6 +11017,34 @@ describe("Send now whose connection is lost", () => {
         .element(window.getByRole("alert"))
         .toHaveTextContent(text("session.notChanged.unreachable"));
       await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
+    },
+  );
+
+  it.each([
+    { control: "remove", asks: "RemoveQueuedMessage", after: ["One."] },
+    { control: "moveUp", asks: "MoveQueuedMessage", after: ["Two.", "One."] },
+    { control: "edit", asks: "EditQueuedMessage", after: ["One.", "Edited."] },
+  ] as const)(
+    "a $control the Host carried out is said not to be until the page is connected again",
+    async ({ after, asks, control }) => {
+      const { all, host, sessionId, window } = await sessionAtWork();
+      await queueByHost(host, sessionId(), ["One.", "Two."]);
+      await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
+      loseItsAnswer(asks);
+
+      await byPointer.use(window, "Two.", control);
+      if (control === "edit") {
+        await messageBoxIn(window).fill("Edited.");
+        await userEvent.keyboard("{Enter}");
+      }
+
+      await expectAlertUntilConnected(window, "session.notChanged.unreachable", async () => {
+        const saved = await savedSession(host, sessionId());
+        const waiting = saved?.queue.messages.map((message) => message.text);
+        return JSON.stringify(waiting) === JSON.stringify(after);
+      });
+      await expect.poll(() => linesIn(all)).toEqual(after);
+      expect(timesAsked(asks)).toBe(1);
     },
   );
 });
