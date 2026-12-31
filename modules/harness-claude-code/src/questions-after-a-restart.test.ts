@@ -16,11 +16,8 @@ import { join } from "node:path";
 import { recordedMessages, replayRecording } from "./recordings.ts";
 import type { Played } from "./replay/recorded.ts";
 import { withAdapter, withoutTitles } from "./test-support/adapters.ts";
-import {
-  askingInTheSecondTurn,
-  askingLines,
-  secondTurn,
-} from "./test-support/asking-in-the-second-turn.ts";
+import { askingIn, askingLines, secondTurn } from "./test-support/asking-questions.ts";
+import type { AskingTurn } from "./test-support/asking-questions.ts";
 import { completingEach } from "./test-support/hand-overs.ts";
 import {
   connect,
@@ -75,13 +72,15 @@ const waitsOnItsQuestion = (whole: Shown) => questionIn(whole)?.closing === null
 
 const endsOf = ({ turns }: Shown) => turns.map(({ end }) => end?.reason);
 
-/** A Session whose second Turn waits on Claude Code's questions, on the Host of `client`. */
-const waitingInTheSecondTurn = Effect.fnUntraced(function* (client: HostClient, until: Until) {
+/** A Session whose first or second Turn waits on Claude Code's questions, on the Host of `client`. */
+const waitingIn = Effect.fnUntraced(function* (turn: AskingTurn, client: HostClient, until: Until) {
   const [first = "", second = ""] = recordedMessages(secondTurn);
   const sessionId = yield* startSession(client, secondTurn);
   yield* send(client, sessionId, first);
-  yield* until(client, sessionId, turnsEnded(1));
-  yield* send(client, sessionId, second);
+  if (turn === "second") {
+    yield* until(client, sessionId, turnsEnded(1));
+    yield* send(client, sessionId, second);
+  }
   yield* until(client, sessionId, waitsOnItsQuestion);
   return sessionId;
 });
@@ -98,32 +97,39 @@ const hostToStop = Effect.fnUntraced(function* (host: ReturnType<typeof hostOn>)
 });
 
 const leftBy = {
-  "a kill": Effect.fnUntraced(function* (dataFolder: string) {
-    const program = join(import.meta.dirname, "test-support/asking-host.ts");
+  "a kill": Effect.fnUntraced(function* (dataFolder: string, turn: AskingTurn) {
+    const program = join(import.meta.dirname, `test-support/asking-in-the-${turn}-turn-host.ts`);
     const { client, kill } = yield* killableHost(dataFolder, undefined, { program });
-    const sessionId = yield* waitingInTheSecondTurn(client, untilInItsOwnTime);
+    const sessionId = yield* waitingIn(turn, client, untilInItsOwnTime);
     yield* kill;
     // The killed Host ran on the real clock, the next one runs on the test's.
     yield* TestClock.setTime(yield* TestClock.withLive(Clock.currentTimeMillis));
     return sessionId;
   }),
-  "a clean stop": Effect.fnUntraced(function* (dataFolder: string) {
+  "a clean stop": Effect.fnUntraced(function* (dataFolder: string, turn: AskingTurn) {
     const { client, run } = yield* hostToStop(
-      hostOn(dataFolder, askingInTheSecondTurn(), {}, withoutTitles),
+      hostOn(dataFolder, askingIn(turn), {}, withoutTitles),
     );
-    const sessionId = yield* waitingInTheSecondTurn(client, playUntil);
+    const sessionId = yield* waitingIn(turn, client, playUntil);
     yield* Scope.close(run, Exit.void);
     return sessionId;
   }),
 };
 
-describe("a question of Claude Code's second Turn", () => {
-  it.effect.each(["a kill", "a clean stop"] as const)(
-    "stays open over %s, and Claude Code reads its answer once, in the conversation it resumes",
-    (end) =>
+describe("a question of Claude Code's", () => {
+  it.effect.each([
+    ["first", "a kill"],
+    ["first", "a clean stop"],
+    ["second", "a kill"],
+    ["second", "a clean stop"],
+  ] as const)(
+    "of a Session's %s Turn stays open over %s, and Claude Code reads its answer once, in the conversation it resumes",
+    ([turn, end]) =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        const sessionId = yield* leftBy[end](dataFolder);
+        const sessionId = yield* leftBy[end](dataFolder, turn);
+        const cut =
+          turn === "first" ? (["hostStopped"] as const) : (["completed", "hostStopped"] as const);
 
         const { sdk, started } = noting(secondTurn);
         const claude = completingEach(sdk);
@@ -134,16 +140,16 @@ describe("a question of Claude Code's second Turn", () => {
         const question = questionIn(atTheStart) ?? assert.fail("The question is gone.");
         yield* client.AnswerRequest({ sessionId, itemId: question.id, answer: teaAndCake });
         yield* untilStill(client, sessionId, () => claude.read.length > 0);
-        yield* playUntil(client, sessionId, turnsEnded(3));
+        yield* playUntil(client, sessionId, turnsEnded(cut.length + 1));
         yield* TestClock.adjust("1 minute");
         const answered = yield* wholeOf(client, sessionId);
 
         assert.isTrue(waitsOnItsQuestion(atTheStart));
-        assert.deepStrictEqual(endsOf(atTheStart), ["completed", "hostStopped"]);
+        assert.deepStrictEqual(endsOf(atTheStart), [...cut]);
         assert.deepStrictEqual([startedBefore, readBefore], [[], []]);
         assert.strictEqual(questionIn(answered)?.closing, "completed");
         assert.deepStrictEqual(answerIn(answered), teaAndCake);
-        assert.deepStrictEqual(endsOf(answered), ["completed", "hostStopped", "completed"]);
+        assert.deepStrictEqual(endsOf(answered), [...cut, "completed"]);
         assert.deepStrictEqual(
           started.map(({ resume }) => resume),
           [conversation],

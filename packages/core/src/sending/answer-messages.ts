@@ -18,6 +18,7 @@ import {
   queueMessage,
   sendIntoRunningTurn,
   startsItsOwnTurn,
+  turnIsOpen,
 } from "./admission.ts";
 import { windowAccess } from "./message.ts";
 import { answeredItem } from "./answered-item.ts";
@@ -61,7 +62,7 @@ const sendIntoRunningTurnOrSayWhereItGoes = Effect.fnUntraced(function* (
   keep: Effect.Effect<void>,
 ) {
   const { sessionId } = message;
-  if (Option.isSome(yield* state.records.openTurnOf(sessionId))) {
+  if (yield* turnIsOpen(state, sessionId)) {
     // T3 Code's answer passes the hold of an older message, not a Stop of the Turn it waits for (#109).
     if (isBeingStopped(state, sessionId)) {
       return "queuedBehindTheHold";

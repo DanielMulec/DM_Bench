@@ -18,7 +18,13 @@ import {
   refusalOf,
   savedOf,
 } from "./test-support/client-requests.ts";
-import { goOn } from "./test-support/continuations.ts";
+import {
+  endsWithContinuations,
+  goOn,
+  goOnWithoutTheTasks,
+  isOwed,
+} from "./test-support/continuations.ts";
+import { betweenTwoTries, hostNow, isConfirmed } from "./test-support/cut-turns.ts";
 import { heldList } from "./test-support/held-list.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import { messagesIn, queue, textsIn, waitingIn } from "./test-support/queues.ts";
@@ -201,12 +207,12 @@ describe("a request that waited as the Host ended", { timeout: 60_000 }, () => {
   );
 
   it.effect.each([
-    ["killed", undefined, "cancelled"],
-    ["stopped", undefined, "cancelled"],
-    ["stopped", [backgroundTask("failed"), ended("interrupted")], "failed"],
+    ["killed", "cancelled", undefined],
+    ["stopped", "cancelled", undefined],
+    ["stopped", "failed", [backgroundTask("failed"), ended("interrupted")]],
   ] as const)(
     "is open after the next start where a Background Task's subagent asked it, the task cancelled unless the Harness told another end of it (%s, %s)",
-    ([end, tellsAtTheStop, taskCloses]) =>
+    ([end, taskCloses, tellsAtTheStop]) =>
       Effect.gen(function* () {
         const { client, fixture, sessionId } = yield* leftWaitingAndStarted(end, {
           asks: asksAQuestionInATask,
@@ -1175,6 +1181,127 @@ describe("an answer that waits for the open stream's word", { timeout: 60_000 },
       assert.deepStrictEqual(before.queue.messages, []);
       assert.strictEqual(handedTo(fixture).length, 1);
       assert.deepStrictEqual(handedTo(next), [messageInOwnWords("Red.")]);
+    }),
+  );
+});
+
+/**
+ * A Session whose third Turn runs as its Host stops cleanly, while the subagent of a Background Task that
+ * its second Turn began waits on a question or a permission.
+ */
+const leftRunningBesideASubagent = Effect.fnUntraced(function* (asks: "question" | "permission") {
+  const dataFolder = yield* throwawayDataFolder;
+  const fixture = warmAdapterFixture();
+  const { client, stopHost } = yield* hostOfItsOwn(fixture, dataFolder);
+  const sessionId = yield* newSession(client);
+  yield* send(client, sessionId, "Hello.");
+  yield* untilEnded(client, sessionId, 1);
+  yield* send(client, sessionId, startsATask);
+  yield* untilEnded(client, sessionId, 2);
+  const running = yield* send(client, sessionId, worksOn);
+  yield* untilSeen(client, isConfirmed(dataFolder, running));
+  const [id, request] =
+    asks === "question"
+      ? ([subagentsQuestionId, questionRequest(subagentsQuestionId)] as const)
+      : ([requestId, "asks"] as const);
+  yield* Queue.offer(fixture.control, request);
+  yield* untilWhole(client, sessionId, (whole) => itemIn(whole, id)?.closing === null);
+  if (asks === "question") {
+    fixture.tellAtTheStopOnly([...givenUpAtAStop(asksAQuestionInATask), ended("interrupted")]);
+  }
+  yield* stopHost;
+  return { dataFolder, id, sessionId };
+});
+
+/** A Session whose third Turn, on the answer of the first of two questions, runs as its Host is killed. */
+const leftRunningBesideAQuestion = Effect.gen(function* () {
+  const { dataFolder, sessionId } = yield* leftWaiting("stopped", {
+    asks: asksTwoQuestions,
+    id: otherQuestionId,
+  });
+  const { client, kill } = yield* killableHost(dataFolder);
+  yield* answerWith(client, sessionId, blueAnd(worksOn));
+  const running = messagesIn(yield* wholeOf(client, sessionId)).at(-1);
+  yield* untilSeen(client, isConfirmed(dataFolder, running?.id ?? assert.fail("None was sent.")));
+  yield* kill;
+  return { dataFolder, id: otherQuestionId, sessionId };
+});
+
+const leftOnItsQuestion = (end: End) =>
+  Effect.map(leftWaiting(end, { asks: asksAQuestionInATask, id: subagentsQuestionId }), (left) => ({
+    ...left,
+    id: subagentsQuestionId,
+  }));
+
+describe("a cut Turn beside a request a restart found open", { timeout: 60_000 }, () => {
+  it.effect.each([
+    ["it asked itself, after a kill", leftOnItsQuestion("killed"), 2],
+    ["it asked itself, after a clean stop", leftOnItsQuestion("stopped"), 2],
+    ["of an earlier Turn's subagent", leftRunningBesideASubagent("question"), 3],
+    ["of an earlier Turn, after a kill", leftRunningBesideAQuestion, 3],
+  ] as const)(
+    "does not go on past a question %s, whose answer starts the next Turn",
+    ([, cut, turns]) =>
+      Effect.gen(function* () {
+        const { dataFolder, id, sessionId } = yield* cut;
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostNow(fixture, dataFolder);
+        yield* TestClock.adjust("10 minutes");
+        const waiting = yield* wholeOf(client, sessionId);
+        const [handedBefore, owed] = [handedTo(fixture), isOwed(dataFolder, sessionId)];
+        yield* answerWith(client, sessionId, inOwnWords("Red."), { itemId: id });
+        const answered = yield* untilEnded(client, sessionId, turns + 1);
+        yield* TestClock.adjust("10 minutes");
+        yield* wholeOf(client, sessionId);
+
+        assert.deepStrictEqual(requestIn(waiting, id), open);
+        assert.strictEqual(endsOf(waiting).at(-1), "hostStopped");
+        assert.lengthOf(waiting.turns, turns);
+        assert.deepStrictEqual([handedBefore, owed], [[], false]);
+        assert.deepStrictEqual(endsOf(answered), [...endsOf(waiting), "completed"]);
+        assert.deepStrictEqual(handedTo(fixture), [messageInOwnWords("Red.")]);
+        assert.deepStrictEqual(
+          fixture.starts.map(({ resume }) => resume?.conversationId),
+          [conversation],
+        );
+      }),
+  );
+
+  it.effect("goes on past an earlier Turn's permission, which that start cancels", () =>
+    Effect.gen(function* () {
+      const { dataFolder, id, sessionId } = yield* leftRunningBesideASubagent("permission");
+      const fixture = warmAdapterFixture();
+      const { client } = yield* hostNow(fixture, dataFolder);
+      const whole = yield* untilEnded(client, sessionId, 4);
+
+      assert.deepStrictEqual(requestIn(whole, id), cancelled);
+      assert.deepStrictEqual(handedTo(fixture), [goOnWithoutTheTasks]);
+    }),
+  );
+
+  it.effect("goes on no more once an answer comes between two of its tries", () =>
+    Effect.gen(function* () {
+      const { dataFolder, id, sessionId } = yield* leftRunningBesideASubagent("question");
+      const close = (closing: "cancelled" | null) =>
+        inDatabase(dataFolder, (db) =>
+          db.prepare("UPDATE session_items SET closing = ? WHERE id = ?").run(closing, id),
+        );
+      close("cancelled");
+      const { asked, client } = yield* betweenTwoTries(dataFolder, sessionId);
+      close(null);
+      yield* answerWith(client, sessionId, inOwnWords("Red."), { itemId: id });
+      const whole = yield* untilEnded(client, sessionId, 5);
+      yield* TestClock.adjust("10 minutes");
+      yield* wholeOf(client, sessionId);
+
+      assert.deepStrictEqual(endsWithContinuations(whole).slice(2), [
+        "hostStopped",
+        "goes on: interrupted",
+        "completed",
+      ]);
+      assert.strictEqual(textsIn(whole).at(-1), messageInOwnWords("Red."));
+      assert.lengthOf(asked, 1);
+      assert.isFalse(isOwed(dataFolder, sessionId));
     }),
   );
 });

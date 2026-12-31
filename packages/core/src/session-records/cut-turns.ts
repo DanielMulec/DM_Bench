@@ -10,6 +10,7 @@ import {
   UserMessage,
 } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
+import type { RecordStatements } from "./statements.ts";
 
 const continuationsCutInARow = 3;
 
@@ -24,7 +25,7 @@ interface CutTurn {
 
 /**
  * What the Host's start makes of a Session's continuation: one to owe in place of any owed before, none
- * any more, as while the setting is off, or, where no Turn was cut that a Client is told of, what the last
+ * any more, as while the setting is off or a question waits for its answer, or, where no Turn was cut that a Client is told of, what the last
  * run left on the list.
  */
 export type ToContinue =
@@ -45,7 +46,10 @@ const LeftRunning = Schema.Struct({
  * Which Turns DM Bench's stop cut are to go on. `aroundTheClose` reads what the last run left open of a
  * Session before `close` ends it, in the transaction that sorts the Session out.
  */
-export const cutTurnStatements = (sql: Database["Service"]) => {
+export const cutTurnStatements = (
+  sql: Database["Service"],
+  { openRequestOf }: Pick<RecordStatements, "openRequestOf">,
+) => {
   const leftRunning = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: LeftRunning,
@@ -93,7 +97,9 @@ export const cutTurnStatements = (sql: Database["Service"]) => {
   ) {
     const left = yield* leftRunning(sessionId);
     const closed = yield* close;
-    if (!(yield* isSwitchedOn)) {
+    // Of the requests, the close leaves open only the questions whose answers still go out (#109).
+    const waitsForAnAnswer = Option.isSome(yield* openRequestOf(sessionId));
+    if (waitsForAnAnswer || !(yield* isSwitchedOn)) {
       return [closed, { _tag: "None" } satisfies ToContinue] as const;
     }
     if (Option.isNone(left)) {

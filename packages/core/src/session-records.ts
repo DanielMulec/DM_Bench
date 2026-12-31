@@ -213,7 +213,7 @@ export class SessionRecords extends Context.Service<
       const statements = recordStatements(sql);
       const handOvers = handOverStatements(sql);
       const queue = queueStatements(sql);
-      const cutTurns = cutTurnStatements(sql);
+      const cutTurns = cutTurnStatements(sql, statements);
       const write = writingOf(sql, statements, queue, cutTurns);
       const inOneStep = inOneStepOf(sql);
       const names = conversationNames(sql, statements);

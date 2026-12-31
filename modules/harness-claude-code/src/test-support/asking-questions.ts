@@ -5,6 +5,8 @@ import type { Played } from "../replay/recorded.ts";
 export const secondTurn = "second-turn";
 const questionAnswered = "question-answered";
 
+export type AskingTurn = "first" | "second";
+
 /** The lines in which Claude Code asked its three questions, and which the test's stand-in never answers. */
 export const askingLines = (
   t: number,
@@ -37,19 +39,19 @@ export const askingLines = (
 const isOfTheMessageShown = (line: Played) => "out" in line && line.out.type === "user";
 
 /**
- * Claude Code that answers the first message of `second-turn` and asks its three questions on the
- * second, in the same process, where it waits.
+ * Claude Code that takes the messages of `second-turn` and asks its three questions in that Turn of the
+ * two, where it waits.
  */
-export const askingInTheSecondTurn = () =>
+export const askingIn = (turn: AskingTurn) =>
   replayRecording(secondTurn, {
     edit: (lines, query) => {
-      if (query === 0) {
+      if (query !== (turn === "first" ? 0 : 1)) {
         return lines;
       }
-      const begun = lines.slice(0, lines.findIndex(isOfTheMessageShown));
+      const begun = lines.slice(0, lines.findIndex(isOfTheMessageShown) + 1);
       const last = begun.at(-1);
       if (last === undefined || !("out" in last)) {
-        throw new Error(`The second query of ${secondTurn} holds no start of its Turn.`);
+        throw new Error(`The ${turn} query of ${secondTurn} shows no message.`);
       }
       return [...begun, ...askingLines(last.t, { conversation: last.out.session_id ?? "" })];
     },
