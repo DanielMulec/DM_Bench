@@ -115,10 +115,12 @@ const startPage = Effect.gen(function* () {
   return { drafts, leave: Scope.close(scope, Exit.void) };
 });
 
-const editOf = (message: string): DraftRef => ({
-  ...box,
-  draft: editDraftOf(QueuedMessageId.make(message)),
-});
+const [one, two] = [
+  QueuedMessageId.make("5b7c1a52-9f0e-4d3b-8a6c-2e4f60718293"),
+  QueuedMessageId.make("c3d9e8f7-1b2a-4c5d-9e6f-708192a3b4c5"),
+];
+
+const editOf = (message: QueuedMessageId): DraftRef => ({ ...box, draft: editDraftOf(message) });
 
 const loadPage = Effect.tap(startPage, ({ drafts }) => drafts.kept(box));
 
@@ -425,10 +427,10 @@ describe("what the Window keeps of unsent text", () => {
     Effect.gen(function* () {
       const first = yield* loadPage;
       first.drafts.keep(box, words("My own"));
-      first.drafts.keep(editOf("one"), words("An edit"));
-      first.drafts.keep(editOf("two"), words("Another"));
+      first.drafts.keep(editOf(one), words("An edit"));
+      first.drafts.keep(editOf(two), words("Another"));
       first.drafts.keep(boxOf("another-session"), words("Of another"));
-      first.drafts.clear(editOf("two"));
+      first.drafts.clear(editOf(two));
       const now = yield* first.drafts.draftsOf(box);
       yield* hidePage;
       yield* first.leave;
@@ -436,10 +438,39 @@ describe("what the Window keeps of unsent text", () => {
       const after = yield* next.drafts.draftsOf(box);
       yield* next.leave;
 
-      expect(new Set(now)).toEqual(new Set([messageBoxDraft, editOf("one").draft]));
+      expect(new Set(now)).toEqual(new Set([messageBoxDraft, editOf(one).draft]));
       expect(new Set(after)).toEqual(new Set(now));
-      expect(now.flatMap((draft) => editedIn(draft) ?? [])).toEqual(["one"]);
+      expect(now.flatMap((draft) => editedIn(draft) ?? [])).toEqual([one]);
+      expect(editedIn("queued-message/no-id")).toBeNull();
     }),
+  );
+
+  it.effect(
+    "of an edit keep what it was begun from, also once it is emptied, until it is closed",
+    () =>
+      Effect.gen(function* () {
+        const asSent = words("As sent");
+        const first = yield* loadPage;
+        first.drafts.keep(editOf(one), { ...asSent, editedFrom: asSent });
+        first.drafts.keep(editOf(one), { text: "" });
+        yield* hidePage;
+        yield* first.leave;
+        const next = yield* startPage;
+        const emptied = yield* next.drafts.kept(editOf(one));
+        next.drafts.keep(editOf(one), { editedFrom: words("As saved") });
+        next.drafts.keep(editOf(one), { text: "As typed" });
+        yield* hidePage;
+        yield* next.leave;
+        const last = yield* startPage;
+        const typed = yield* last.drafts.kept(editOf(one));
+        last.drafts.clear(editOf(one));
+        const closed = yield* last.drafts.draftsOf(box);
+        yield* last.leave;
+
+        expect(emptied).toEqual({ ...words(""), editedFrom: asSent });
+        expect(typed).toEqual({ ...words("As typed"), editedFrom: words("As saved") });
+        expect(closed).toEqual([]);
+      }),
   );
 
   it.effect("goes with its Session, once the list tells that one gone or no longer holds it", () =>

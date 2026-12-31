@@ -49,9 +49,9 @@ export const MessageImagesRefusal = Schema.Literals([
 export type MessageImagesRefusal = typeof MessageImagesRefusal.Type;
 
 /**
- * Why a message was neither taken nor queued, or, where it was a Queued Message, not sent now or not
- * edited: `permissionModeChanged` into a Turn in another or an unknown mode, `notRunnable` with what
- * it was queued with, `backgroundTasksRunning` where a task's stream cannot take the Turn.
+ * Why a message was not taken, or a Queued Message not sent now or not edited. `modeNotRunnable`: the
+ * Session's Permission Mode cannot run what it was queued with; `notRunnable`: some of that is offered
+ * no more; `permissionModeChanged`: the running Turn's mode is another one, or unknown.
  */
 export const SendRefusal = Schema.Literals([
   "itemIdInvalid",
@@ -65,6 +65,7 @@ export const SendRefusal = Schema.Literals([
   "hostStopping",
   "requestOpen",
   "turnStopping",
+  "modeNotRunnable",
   "notRunnable",
   "messageEmpty",
 ]);
@@ -79,6 +80,8 @@ export const RefusedFor = Schema.Union([
     recordChange: Count,
   }),
   Schema.TaggedStruct("BackgroundTasks", { itemIds: Schema.NonEmptyArray(SessionItemId) }),
+  /** The Harness Request that waited for its answer, by its Session Item. */
+  Schema.TaggedStruct("OpenRequest", { itemId: SessionItemId }),
 ]);
 export type RefusedFor = typeof RefusedFor.Type;
 

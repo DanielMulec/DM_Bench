@@ -20,7 +20,7 @@ import type { SendNowDoes, ShownQueued } from "../client.ts";
 /** What the user can do with a Queued Message in its row. */
 export interface QueueActions {
   /** The messages an action is under way on, on which no other begins. */
-  readonly busy: ReadonlySet<QueuedMessageId>;
+  readonly busy: Pick<ReadonlySet<QueuedMessageId>, "has">;
   /** The message being edited in the message box, or null. */
   readonly editing: QueuedMessageId | null;
   /** Whether a request card stands in the message box's place, where no edit fits. */

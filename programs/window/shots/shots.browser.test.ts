@@ -2123,31 +2123,39 @@ describe("the queue above the message box, in Light and Dark", () => {
     await queueTo(host, id, [...linedUp, { text: withPicture, images: [image] }, { text: second }]);
     const rowOf = (message: string) =>
       queueOf(opened).getByRole("listitem").filter({ hasText: message });
+    const controlOf = (message: string, control: "edit" | "moveUp" | "remove") =>
+      rowOf(message).getByRole("button", { name: text(`session.queue.${control}`) });
+    const untilControlsShow = (message: string) =>
+      expect
+        .poll(() => {
+          const tools = controlOf(message, "edit").element().parentElement;
+          return tools === null ? undefined : getComputedStyle(tools).opacity;
+        })
+        .toBe("1");
     const [long = ""] = linedUp.map((message) => message.text);
     await userEvent.hover(rowOf(long));
+    await untilControlsShow(long);
     await shoot(opened, "134-queue-row-controls");
 
     await rowOf(long)
       .getByRole("button", { name: text("session.queue.showWhole") })
       .click();
+    await untilControlsShow(long);
     await shoot(opened, "136-queue-row-controls-shown-whole");
     await rowOf(long)
       .getByRole("button", { name: text("session.queue.showLess") })
       .click();
 
     await userEvent.hover(window.getByRole("banner"));
-    rowOf("/compact")
-      .getByRole("button", { name: text("session.queue.remove") })
-      .element()
-      .focus();
+    controlOf("/compact", "remove").element().focus();
     await userEvent.keyboard("{Tab}");
+    await expect.element(controlOf("/compact", "moveUp")).toHaveFocus();
+    await untilControlsShow("/compact");
     await shoot(opened, "137-queue-row-controls-by-keyboard");
 
     const edit = async (message: string) => {
       await userEvent.hover(rowOf(message));
-      await rowOf(message)
-        .getByRole("button", { name: text("session.queue.edit") })
-        .click();
+      await controlOf(message, "edit").click();
     };
     const box = window.getByRole("textbox", { name: text("session.messageBox") });
     await edit(withPicture);

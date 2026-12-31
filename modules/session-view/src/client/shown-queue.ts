@@ -115,7 +115,12 @@ export const whileTurnRunsOf = ({
 };
 
 /** What "Send now" does with a Queued Message as things stand, or that the Host refuses it now. */
-export type SendNowDoes = "startsATurn" | "goesIntoTheTurn" | "goesToTheFront" | "waitsForTheStop";
+export type SendNowDoes =
+  | "startsATurn"
+  | "goesIntoTheTurn"
+  | "goesToTheFront"
+  | "goesToThePausedFront"
+  | "waitsForTheStop";
 
 export const sendNowDoesOf = (
   { text }: Pick<ShownQueued, "text">,
@@ -134,7 +139,7 @@ export const sendNowDoesOf = (
     return "startsATurn";
   }
   if (startsItsOwnTurn(text, harness)) {
-    return "goesToTheFront";
+    return record?.queue.held === true ? "goesToThePausedFront" : "goesToTheFront";
   }
   return isBeingStopped(openTurn, stopAsked) ? "waitsForTheStop" : "goesIntoTheTurn";
 };

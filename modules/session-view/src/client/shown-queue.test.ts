@@ -82,18 +82,27 @@ const openRequest = itemOf(
   }),
 );
 
-const queued = (id: string, waitsForBackgroundTasks = false) =>
+const ids = new Map<string, string>();
+
+/** The UUID of the message with that text, one and the same each time. */
+const uuidOf = (message: string): string => {
+  const id = ids.get(message) ?? crypto.randomUUID();
+  ids.set(message, id);
+  return id;
+};
+
+const queued = (message: string, waitsForBackgroundTasks = false) =>
   new QueuedMessage({
-    id: QueuedMessageId.make(id),
-    text: id,
+    id: QueuedMessageId.make(uuidOf(message)),
+    text: message,
     images: [],
     sentBy: "window",
     waitsForBackgroundTasks,
   });
 
-const pending = (id: string, goesTo: "conversation" | "queue") => ({
-  id: SessionItemId.make(id),
-  text: id,
+const pending = (message: string, goesTo: "conversation" | "queue") => ({
+  id: SessionItemId.make(uuidOf(message)),
+  text: message,
   images: [],
   goesTo,
 });
@@ -111,12 +120,12 @@ describe("the queue as the session view shows it", () => {
     const taken = new UserMessage({
       text: "taken",
       sentBy: "window",
-      queuedAs: QueuedMessageId.make("taken"),
+      queuedAs: QueuedMessageId.make(uuidOf("taken")),
     });
 
     const { messages } = shownQueue(recordWith([itemOf("by-the-host", taken)], queue), sent);
 
-    expect(messages.map(({ id, saving }) => [id, saving])).toEqual([
+    expect(messages.map((message) => [message.text, message.saving])).toEqual([
       ["saved", false],
       ["on-its-way", true],
     ]);
@@ -127,7 +136,7 @@ describe("the queue as the session view shows it", () => {
     const unanswered = unansweredFromNow(record, pending("sent", "queue"));
 
     expect(shownQueue(record, [unanswered]).messages).toMatchObject([
-      { id: "sent", saved: false, saving: false },
+      { text: "sent", saved: false, saving: false },
     ]);
     expect(shownSession(record, [unanswered])).toEqual([]);
   });
@@ -141,7 +150,7 @@ describe("the queue as the session view shows it", () => {
       pending("goes-in", "conversation"),
     ]);
 
-    expect(shown.flatMap((entry) => (entry._tag === "Message" ? [entry.id] : []))).toEqual([
+    expect(shown.flatMap((entry) => (entry._tag === "Message" ? [entry.text] : []))).toEqual([
       "goes-in",
     ]);
   });
@@ -190,6 +199,9 @@ describe("what Send now does with a Queued Message", () => {
     ]) {
       expect(sendNowDoesOf(message, now)).toBe("waitsForTheStop");
       expect(sendNowDoesOf(command, now)).toBe("goesToTheFront");
+      const queue = new SessionQueue({ held: true, messages: [queued("one")] });
+      const paused = { ...now, record: { ...now.record, queue } };
+      expect(sendNowDoesOf(command, paused)).toBe("goesToThePausedFront");
     }
   });
 });

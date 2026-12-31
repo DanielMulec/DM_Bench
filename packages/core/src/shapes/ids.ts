@@ -29,7 +29,9 @@ export const SessionItemId = Schema.String.pipe(Schema.brand("SessionItemId"));
 export type SessionItemId = typeof SessionItemId.Type;
 
 /** The id of a Queued Message: the one it was sent under, and not that of the Session Item it becomes. */
-export const QueuedMessageId = Schema.String.pipe(Schema.brand("QueuedMessageId"));
+export const QueuedMessageId = Schema.String.check(Schema.isGUID()).pipe(
+  Schema.brand("QueuedMessageId"),
+);
 export type QueuedMessageId = typeof QueuedMessageId.Type;
 
 export const TurnId = Schema.String.pipe(Schema.brand("TurnId"));

@@ -5,15 +5,16 @@ import { HostId, QueuedMessageId, SessionId, StoredImage } from "../../shapes.ts
 export const messageBoxDraft = "message-box";
 
 const editDraftPrefix = "queued-message/";
+const isQueuedMessageId = Schema.is(QueuedMessageId);
 
 /** The draft in which a Queued Message is edited, beside what the Session's message box holds. */
 export const editDraftOf = (message: QueuedMessageId): string => `${editDraftPrefix}${message}`;
 
 /** The Queued Message that the draft is the edit of, or null for another draft. */
-export const editedIn = (draft: string): QueuedMessageId | null =>
-  draft.startsWith(editDraftPrefix)
-    ? QueuedMessageId.make(draft.slice(editDraftPrefix.length))
-    : null;
+export const editedIn = (draft: string): QueuedMessageId | null => {
+  const id = draft.slice(editDraftPrefix.length);
+  return draft.startsWith(editDraftPrefix) && isQueuedMessageId(id) ? id : null;
+};
 
 /**
  * Names a draft: one of a Session's, filed under its Host (ADR 0018). A Session's drafts differ in
@@ -29,14 +30,21 @@ export type DraftRef = typeof DraftRef.Type;
 const Text = Schema.String;
 const Images = Schema.Array(Schema.Struct({ image: StoredImage, name: Schema.String }));
 
+const Content = Schema.Struct({ text: Text, images: Images });
+
 /** What was written and attached and not sent; an image by its stored file, never by its bytes. */
-export const UnsentDraft = Schema.Struct({ text: Text, images: Images });
+export const UnsentDraft = Schema.Struct({
+  ...Content.fields,
+  /** For the edit of a Queued Message: the message as the edit began, or as it was saved last. */
+  editedFrom: Schema.optionalKey(Content),
+});
 export type UnsentDraft = typeof UnsentDraft.Type;
 
 /** The fields of a draft that a change names; it leaves the others as they are. */
 export const DraftFields = Schema.Struct({
   text: Schema.optionalKey(Text),
   images: Schema.optionalKey(Images),
+  editedFrom: Schema.optionalKey(Content),
 });
 export type DraftFields = typeof DraftFields.Type;
 
@@ -57,8 +65,10 @@ export type DraftChange = DraftEdit<UnsentDraft>;
 export const draftKey = ({ draft, hostId, sessionId }: DraftRef): string =>
   JSON.stringify([hostId, sessionId, draft]);
 
+const isOpenEdit = ({ editedFrom }: UnsentDraft): boolean => editedFrom !== undefined;
+
 const nullIfEmpty = (draft: UnsentDraft): UnsentDraft | null =>
-  draft.text === "" && draft.images.length === 0 ? null : draft;
+  draft.text === "" && draft.images.length === 0 && !isOpenEdit(draft) ? null : draft;
 
 export const isWholeDraft = (fields: DraftFields): fields is UnsentDraft =>
   fields.text !== undefined && fields.images !== undefined;
@@ -83,6 +93,7 @@ export const fieldsAfter = (
 
 const idsOf = ({ images }: UnsentDraft): string => images.map(({ image }) => image.id).join();
 
+/** Whether the two hold the same text and images. */
 export const sameDraft = (a: UnsentDraft, b: UnsentDraft): boolean =>
   a.text === b.text && idsOf(a) === idsOf(b);
 

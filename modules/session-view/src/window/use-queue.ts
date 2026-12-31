@@ -7,7 +7,7 @@ import { useEffect, useEffectEvent } from "react";
 import type { RefObject } from "react";
 
 import { sendNowDoesOf } from "../client.ts";
-import type { QueueNotChanged, SessionAtoms, ShownQueued } from "../client.ts";
+import type { QueueNotChanged, QueueNotice, SessionAtoms, ShownQueued } from "../client.ts";
 import { failureOrNotReached } from "./failed-requests.ts";
 import type { FailedRequest } from "./failed-requests.ts";
 import type { QueueActions } from "./queue-row.tsx";
@@ -37,6 +37,13 @@ const namedImages = ({ images }: ShownQueued) =>
     image,
     name: text("session.message.image", { number: String(place + 1) }),
   }));
+
+const noticeText = (notice: QueueNotice, held: boolean): string =>
+  text(
+    notice === "waitsInFront" && held
+      ? "session.queue.notice.waitsInPausedFront"
+      : `session.queue.notice.${notice}`,
+  );
 
 /** What the user does with the Session's queue: in its rows, by ⌘⇧Enter and in the message box. */
 export const useQueue = (
@@ -110,7 +117,7 @@ export const useQueue = (
   return {
     actions,
     editing,
-    notices: notice === undefined ? [] : [text(`session.queue.notice.${notice}`)],
+    notices: notice === undefined ? [] : [noticeText(notice, record?.queue.held === true)],
     clearNotice: () => setNotice(undefined),
     saveEdit: () => void change(saveEdit),
   };

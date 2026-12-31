@@ -3,7 +3,13 @@ import { Effect, Option, Result } from "effect";
 import type { SlotFilling } from "../harness-slot.ts";
 import type { KeepReceipt } from "../receipts.ts";
 import type { WaitingMessage } from "../session-records/queue.ts";
-import type { NotSentReason, SendNowOutcome, SendRefusal, SendRefused } from "../shapes.ts";
+import type {
+  NotSentReason,
+  SendNowOutcome,
+  SendRefusal,
+  SendRefused,
+  SessionItemId,
+} from "../shapes.ts";
 import { isBeingStopped, sendIntoRunningTurn, startsItsOwnTurn } from "./admission.ts";
 import { sendNowRequest } from "./client-requests.ts";
 import type { QueuedMessageRequest } from "./client-requests.ts";
@@ -20,13 +26,12 @@ import { startTurnFor } from "./starting.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
-/** A Client Request to send a Queued Message now. */
 export interface SendNow extends QueuedMessageRequest {
   readonly answered: Message["answered"];
 }
 
 /** What has to come before the message can be sent; nothing is changed until then. */
-type First = "declarationsFirst" | { readonly _tag: "ask"; readonly toAsk: ToAsk };
+type SendNowPrerequisite = "declarationsFirst" | { readonly _tag: "ask"; readonly toAsk: ToAsk };
 
 const refusalFor = (why: NotSentReason): SendRefusal => {
   switch (why._tag) {
@@ -34,12 +39,15 @@ const refusalFor = (why: NotSentReason): SendRefusal => {
       return "commandHeldBack";
     case "ImagesNotRead":
       return why.refusal;
-    default:
+    case "ModeNotRunnable":
+      return "modeNotRunnable";
+    case "OptionNotDeclared":
+    case "PlanNotDeclared":
       return "notRunnable";
   }
 };
 
-interface Sending {
+interface PreparedQueuedSend {
   readonly asked: SendNow;
   readonly harness: SlotFilling;
   readonly folder: string;
@@ -48,26 +56,34 @@ interface Sending {
   readonly read: ImagesRead;
 }
 
-const refuseWhileARequestIsOpen = refuse(
-  "requestOpen",
-  "A Harness Request of the Session waits for its answer.",
-);
+const refuseUntilAnswered = (itemId: SessionItemId) =>
+  refuse("requestOpen", "A Harness Request of the Session waits for its answer.", {
+    _tag: "OpenRequest",
+    itemId,
+  });
+
+const noRequestIsOpen = ({ records }: SendingState, { sessionId }: SendNow) =>
+  Effect.flatMap(
+    records.openRequestOf(sessionId),
+    Option.match({ onNone: () => Effect.succeed(true), onSome: refuseUntilAnswered }),
+  );
 
 // T3 Code moves a command to the front, also while the Turn is being stopped, and refuses any other
 // message then, which the Harness would never get (#104).
 const sendIntoTheTurnOrToTheFront = Effect.fnUntraced(function* (
   state: SendingState,
-  { asked: { messageId, sessionId }, harness, item, read, waiting }: Sending,
+  { asked, harness, item, read, waiting }: PreparedQueuedSend,
   keep: KeepReceipt<SendNowOutcome>,
 ): Effect.fn.Return<SendNowOutcome | "turnEnded", SendRefused> {
+  const { messageId, sessionId } = asked;
   if (startsItsOwnTurn(harness, item.text)) {
     yield* state.records
       .save(
         sessionId,
         { queue: [{ _tag: "Moved", message: messageId, to: "front" }] },
-        { keep: () => keep("waitsInFront") },
+        { admits: noRequestIsOpen(state, asked), keep: () => keep("waitsInFront") },
       )
-      .pipe(Effect.orDie);
+      .pipe(Effect.catchTag("ItemIdTaken", Effect.die));
     return "waitsInFront";
   }
   if (isBeingStopped(state, sessionId)) {
@@ -77,11 +93,11 @@ const sendIntoTheTurnOrToTheFront = Effect.fnUntraced(function* (
     Effect.catchTag("ImagesRefused", ({ message, reason }) => refuse(reason, message)),
   );
   const taking = yield* sendIntoRunningTurn(state, item, images, keep("sent"), waiting);
-  switch (taking) {
+  switch (taking._tag) {
     case "saved":
       return "sent";
     case "requestOpen":
-      return yield* refuseWhileARequestIsOpen;
+      return yield* refuseUntilAnswered(taking.request);
     case "turnEnded":
       return "turnEnded";
   }
@@ -89,10 +105,10 @@ const sendIntoTheTurnOrToTheFront = Effect.fnUntraced(function* (
 
 const startOrSayWhatFirst = Effect.fnUntraced(function* (
   state: SendingState,
-  { asked: { messageId, sessionId }, folder, harness, item, read, waiting }: Sending,
+  { asked: { messageId, sessionId }, folder, harness, item, read, waiting }: PreparedQueuedSend,
   streamAsked: Asked | undefined,
   keep: KeepReceipt<SendNowOutcome>,
-): Effect.fn.Return<SendNowOutcome | First, SendRefused> {
+): Effect.fn.Return<SendNowOutcome | SendNowPrerequisite, SendRefused> {
   const settings = yield* settingsForQueued(state, sessionId, waiting);
   if (Option.isNone(settings)) {
     return yield* refuseSessionGone;
@@ -132,7 +148,7 @@ const sendOrSayWhatFirst = Effect.fnUntraced(function* (
   read: ImagesRead,
   known: { readonly streamAsked: Asked | undefined; readonly declared: boolean },
   keep: KeepReceipt<SendNowOutcome>,
-): Effect.fn.Return<SendNowOutcome | First, SendRefused> {
+): Effect.fn.Return<SendNowOutcome | SendNowPrerequisite, SendRefused> {
   const { records, slot } = state;
   const { messageId, sessionId } = asked;
   if (state.hostStops) {
@@ -150,10 +166,8 @@ const sendOrSayWhatFirst = Effect.fnUntraced(function* (
   if (Option.isNone(slot)) {
     return yield* refuse("noHarness", "No Harness Adapter is registered to take the message.");
   }
-  if (Option.isSome(yield* records.openRequestOf(sessionId))) {
-    return yield* refuseWhileARequestIsOpen;
-  }
-  const sending: Sending = {
+  yield* noRequestIsOpen(state, asked);
+  const prepared: PreparedQueuedSend = {
     asked,
     harness: slot.value,
     folder: here.value.folder,
@@ -162,13 +176,13 @@ const sendOrSayWhatFirst = Effect.fnUntraced(function* (
     read,
   };
   if (Option.isSome(yield* records.openTurnOf(sessionId))) {
-    const outcome = yield* sendIntoTheTurnOrToTheFront(state, sending, keep);
+    const outcome = yield* sendIntoTheTurnOrToTheFront(state, prepared, keep);
     if (outcome !== "turnEnded") {
       return outcome;
     }
   }
   return known.declared
-    ? yield* startOrSayWhatFirst(state, sending, known.streamAsked, keep)
+    ? yield* startOrSayWhatFirst(state, prepared, known.streamAsked, keep)
     : "declarationsFirst";
 });
 
@@ -191,12 +205,14 @@ const sendInTheLane = Effect.fnUntraced(function* (
         onSome: ({ adapter }) => readImagesOfMessage(images, adapter, named),
       }),
     );
-    const step: SendNowOutcome | First = yield* receipts.once(sendNowRequest(asked), (keep) =>
-      taking.withPermit(
-        Effect.uninterruptible(
-          sendOrSayWhatFirst(state, asked, read, { streamAsked, declared }, keep),
+    const step: SendNowOutcome | SendNowPrerequisite = yield* receipts.once(
+      sendNowRequest(asked),
+      (keep) =>
+        taking.withPermit(
+          Effect.uninterruptible(
+            sendOrSayWhatFirst(state, asked, read, { streamAsked, declared }, keep),
+          ),
         ),
-      ),
     );
     if (typeof step === "string") {
       return step;

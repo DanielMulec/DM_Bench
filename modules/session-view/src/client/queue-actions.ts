@@ -1,7 +1,18 @@
-import { askAgainOnceBack, editDraftOf, editedIn, WindowClient } from "@dm-bench/core/client";
+import {
+  askAgainOnceBack,
+  editDraftOf,
+  editedIn,
+  sameDraft,
+  WindowClient,
+} from "@dm-bench/core/client";
 import type { HeldRecord, HostClient, UnsentDraft } from "@dm-bench/core/client";
 import { ClientRequestId } from "@dm-bench/core/shapes";
-import type { QueuedMessageId, QueueChangeOutcome, QueueMove } from "@dm-bench/core/shapes";
+import type {
+  QueuedMessageId,
+  QueueChangeOutcome,
+  QueueMove,
+  SendRefusal,
+} from "@dm-bench/core/shapes";
 import { Effect, Stream, SubscriptionRef } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
@@ -12,13 +23,9 @@ import type { NotSent } from "./sending.ts";
 import { openTurnOf, unsavedOf } from "./shown-session.ts";
 import type { PendingMessage } from "./shown-session.ts";
 import { attachedAgain } from "./unsent-message.ts";
-import { makeWrittenMessage, write, written } from "./written-message.ts";
-import type { WrittenMessage } from "./written-message.ts";
+import { isStillAsWritten, makeWrittenMessage, write, written } from "./written-message.ts";
+import type { Written, WrittenMessage } from "./written-message.ts";
 
-/**
- * What the user is told of the queue: that a message was already sent as he acted on it, or waits in
- * front as no running Turn takes it, or that the one he edited was sent, and what became of his edit.
- */
 export type QueueNotice =
   | "alreadySent"
   | "waitsInFront"
@@ -28,11 +35,7 @@ export type QueueNotice =
 
 /** Why an edit, a removal or a move of a Queued Message came to nothing. */
 export type QueueNotChanged =
-  | {
-      readonly _tag: "Refused";
-      /** The refusal in the Host's words, or null where it no longer has the Session. */
-      readonly detail: string | null;
-    }
+  | { readonly _tag: "Refused"; readonly reason: SendRefusal }
   | NotCarriedOut;
 
 export interface QueuedToEdit {
@@ -40,17 +43,23 @@ export interface QueuedToEdit {
   readonly unsent: UnsentDraft;
 }
 
+interface OpenEdit {
+  readonly id: QueuedMessageId;
+  /** What an edit that changed nothing equals; unknown for one kept without it. */
+  readonly editedFrom: UnsentDraft | undefined;
+}
+
 const notChangedOf = (
   failure:
-    | { readonly _tag: "SendRefused"; readonly message: string }
+    | { readonly _tag: "SendRefused"; readonly reason: SendRefusal }
     | { readonly _tag: "SessionNotFound" }
     | SharedRequestFailure,
 ): QueueNotChanged => {
   switch (failure._tag) {
     case "SendRefused":
-      return { _tag: "Refused", detail: failure.message };
+      return { _tag: "Refused", reason: failure.reason };
     case "SessionNotFound":
-      return { _tag: "Refused", detail: null };
+      return { _tag: "Refused", reason: "sessionNotFound" };
     default:
       return notCarriedOutOf(failure);
   }
@@ -69,18 +78,19 @@ const imageIdsOf = (images: UnsentDraft["images"]): string =>
 const waitsIn = (record: HeldRecord | undefined, id: QueuedMessageId): boolean =>
   record?.queue.messages.some((message) => message.id === id) ?? true;
 
+const itemItWasSentAs = (record: HeldRecord | undefined, id: QueuedMessageId) =>
+  record?.items.flatMap(({ content }) =>
+    content._tag === "UserMessage" && content.queuedAs === id ? [content] : [],
+  )[0];
+
 const wasSentAsEdited = (
   record: HeldRecord | undefined,
   id: QueuedMessageId,
   { images, text }: UnsentDraft,
-): boolean =>
-  record?.items.some(
-    ({ content }) =>
-      content._tag === "UserMessage" &&
-      content.queuedAs === id &&
-      content.text === text &&
-      content.images.map((image) => image.id).join() === imageIdsOf(images),
-  ) ?? false;
+): boolean => {
+  const sent = itemItWasSentAs(record, id);
+  return sent?.text === text && sent.images.map((image) => image.id).join() === imageIdsOf(images);
+};
 
 interface OfTheSession {
   readonly messageBox: WrittenMessage;
@@ -100,32 +110,47 @@ export const makeQueueAtoms = (
 ) => {
   const { sessionId } = messageBox.ref;
   const notice = Atom.keepAlive(Atom.make<QueueNotice | undefined>(undefined));
-  const busy = Atom.keepAlive(Atom.make<ReadonlySet<QueuedMessageId>>(new Set<QueuedMessageId>()));
-  const editing = Atom.keepAlive(Atom.make<QueuedMessageId | null>(null));
+  const busy = Atom.keepAlive(
+    Atom.make<ReadonlyMap<QueuedMessageId, symbol>>(new Map<QueuedMessageId, symbol>()),
+  );
+  const openEdit = Atom.keepAlive(Atom.make<OpenEdit | null>(null));
+  const editing = Atom.make((get) => get(openEdit)?.id ?? null);
   const editOf = Atom.family((id: QueuedMessageId) =>
     makeWrittenMessage(runtime, { ...messageBox.ref, draft: editDraftOf(id) }),
+  );
+  const settlingWith = Atom.family((id: QueuedMessageId) =>
+    Atom.make((get) => get(messageBox.settling) || get(editOf(id).settling)),
   );
 
   const heldRecord = (registry: AtomRegistry.AtomRegistry) =>
     AsyncResult.getOrElse(registry.get(record), () => undefined);
 
-  const free = (registry: AtomRegistry.AtomRegistry, id: QueuedMessageId) =>
-    Effect.sync(() =>
-      registry.set(busy, new Set([...registry.get(busy)].filter((one) => one !== id))),
-    );
+  const freeIfClaimedBy = (
+    registry: AtomRegistry.AtomRegistry,
+    id: QueuedMessageId,
+    action: symbol,
+  ) =>
+    Effect.sync(() => {
+      const claimed = registry.get(busy);
+      if (claimed.get(id) === action) {
+        registry.set(busy, new Map([...claimed].filter(([one]) => one !== id)));
+      }
+    });
 
   const onceAtATime = <A, E, R>(
     id: QueuedMessageId,
-    act: (registry: AtomRegistry.AtomRegistry) => Effect.Effect<A, E, R>,
+    act: (registry: AtomRegistry.AtomRegistry, free: Effect.Effect<void>) => Effect.Effect<A, E, R>,
   ) =>
     Effect.gen(function* () {
       const registry = yield* AtomRegistry.AtomRegistry;
       if (registry.get(busy).has(id)) {
         return undefined;
       }
-      registry.set(busy, new Set([...registry.get(busy), id]));
+      const action = Symbol(id);
+      const free = freeIfClaimedBy(registry, id, action);
+      registry.set(busy, new Map([...registry.get(busy), [id, action]]));
       registry.set(notice, undefined);
-      return yield* Effect.ensuring(act(registry), free(registry, id));
+      return yield* Effect.ensuring(act(registry, free), free);
     });
 
   const untilSentAndLost = (
@@ -134,7 +159,9 @@ export const makeQueueAtoms = (
     connectionOpen: SubscriptionRef.SubscriptionRef<boolean>,
   ) =>
     AtomRegistry.toStream(registry, record).pipe(
-      Stream.filter((held) => AsyncResult.isSuccess(held) && !waitsIn(held.value, id)),
+      Stream.filter(
+        (held) => AsyncResult.isSuccess(held) && itemItWasSentAs(held.value, id) !== undefined,
+      ),
       Stream.runHead,
       Effect.andThen(
         SubscriptionRef.changes(connectionOpen).pipe(
@@ -148,7 +175,7 @@ export const makeQueueAtoms = (
   const sendNow = Atom.keepAlive(
     runtime.fn(
       (id: QueuedMessageId) =>
-        onceAtATime(id, (registry) =>
+        onceAtATime(id, (registry, free) =>
           Effect.gen(function* () {
             registry.set(notSent, undefined);
             const { client, connectionOpen } = yield* connection;
@@ -159,7 +186,7 @@ export const makeQueueAtoms = (
             const answered = askAgainOnceBack({
               ask: client.SendQueuedNow({ requestId: newRequestId(), sessionId, messageId: id }),
               connectionOpen,
-              onWaitOver: free(registry, id),
+              onWaitOver: free,
             }).pipe(
               Effect.map((outcome) => (outcome === "sent" ? undefined : outcome)),
               Effect.catchTag("Unanswered", () => Effect.undefined),
@@ -232,7 +259,7 @@ export const makeQueueAtoms = (
     const { unsent } = yield* WindowClient;
     const edit = editOf(id);
     const images = registry.get(edit.attached);
-    registry.set(editing, null);
+    registry.set(openEdit, null);
     write(registry, edit, "", []);
     unsent.clear(edit.ref);
     yield* release === "releaseImages" ? edit.release(images) : Effect.void;
@@ -249,9 +276,9 @@ export const makeQueueAtoms = (
           }
           const edit = editOf(id);
           write(registry, edit, message.text, attachedAgain(message));
-          unsent.keep(edit.ref, message);
+          unsent.keep(edit.ref, { ...message, editedFrom: message });
           registry.set(notice, undefined);
-          registry.set(editing, id);
+          registry.set(openEdit, { id, editedFrom: message });
         }),
       { concurrent: true },
     ),
@@ -278,7 +305,12 @@ export const makeQueueAtoms = (
     const { unsent } = yield* WindowClient;
     const { attached, images, text } = written(registry, editOf(id));
     const own = written(registry, messageBox);
-    if (isEmpty(text, attached) || wasSentAsEdited(heldRecord(registry), id, { images, text })) {
+    const editedFrom = registry.get(openEdit)?.editedFrom;
+    const changedNothing =
+      attached.length === images.length &&
+      ((editedFrom !== undefined && sameDraft(editedFrom, { images, text })) ||
+        wasSentAsEdited(heldRecord(registry), id, { images, text }));
+    if (isEmpty(text, attached) || changedNothing) {
       registry.set(notice, "editedOneSent");
     } else if (isEmpty(own.text, own.attached)) {
       write(registry, messageBox, text, attached);
@@ -291,6 +323,23 @@ export const makeQueueAtoms = (
     return yield* closeEdit(registry, id, "releaseImages");
   });
 
+  const goOnEditing = Effect.fnUntraced(function* (
+    registry: AtomRegistry.AtomRegistry,
+    id: QueuedMessageId,
+    { images, text }: Written,
+  ) {
+    const { unsent } = yield* WindowClient;
+    const editedFrom = { images, text };
+    unsent.keep(editOf(id).ref, { editedFrom });
+    registry.set(openEdit, { id, editedFrom });
+  });
+
+  const untilSettled = (registry: AtomRegistry.AtomRegistry, id: QueuedMessageId) =>
+    AtomRegistry.toStream(registry, settlingWith(id)).pipe(
+      Stream.filter((settling) => !settling),
+      Stream.runHead,
+    );
+
   const saveEdit = Atom.keepAlive(
     runtime.fn(
       (_: void) =>
@@ -302,18 +351,20 @@ export const makeQueueAtoms = (
           }
           yield* onceAtATime(id, () =>
             Effect.gen(function* () {
-              const { images, text } = written(registry, editOf(id));
-              const ids = images.map(({ image }) => image.id);
+              const edit = editOf(id);
+              const saved = written(registry, edit);
+              const images = saved.images.map(({ image }) => image.id);
               const { client } = yield* connection;
               const outcome = yield* client
-                .EditQueuedMessage({ sessionId, messageId: id, text, images: ids })
+                .EditQueuedMessage({ sessionId, messageId: id, text: saved.text, images })
                 .pipe(Effect.mapError(notChangedOf));
               if (outcome === "alreadySent") {
+                yield* untilSettled(registry, id);
                 return yield* closeEditOfOneSent(registry, id);
               }
-              const now = written(registry, editOf(id));
-              const asSaved = now.text === text && imageIdsOf(now.images) === imageIdsOf(images);
-              return asSaved ? yield* closeEdit(registry, id, "releaseImages") : undefined;
+              return isStillAsWritten(registry, edit, saved)
+                ? yield* closeEdit(registry, id, "releaseImages")
+                : yield* goOnEditing(registry, id, saved);
             }),
           );
         }),
@@ -325,11 +376,7 @@ export const makeQueueAtoms = (
     const id = get(editing);
     const held = AsyncResult.getOrElse(get(record), () => undefined);
     const mayClose =
-      id !== null &&
-      !waitsIn(held, id) &&
-      !get(busy).has(id) &&
-      !get(messageBox.settling) &&
-      !get(editOf(id).settling);
+      id !== null && !waitsIn(held, id) && !get(busy).has(id) && !get(settlingWith(id));
     return mayClose ? id : null;
   });
 
@@ -354,8 +401,11 @@ export const makeQueueAtoms = (
       );
       const drafts = yield* unsent.draftsOf(messageBox.ref);
       const [left] = drafts.flatMap((draft) => editedIn(draft) ?? []);
-      if (left !== undefined && registry.get(editing) === null) {
-        registry.set(editing, left);
+      if (left !== undefined) {
+        const { editedFrom } = yield* unsent.kept(editOf(left).ref);
+        if (registry.get(openEdit) === null) {
+          registry.set(openEdit, { id: left, editedFrom });
+        }
       }
       get.subscribe(
         editedOneSent,

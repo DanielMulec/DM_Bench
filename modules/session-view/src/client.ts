@@ -19,7 +19,7 @@ export type {
   PanelOpening,
   SessionAtoms,
 } from "./client/session-atoms.ts";
-export type { QueueNotChanged } from "./client/queue-actions.ts";
+export type { QueueNotChanged, QueueNotice } from "./client/queue-actions.ts";
 export { sendingBy, sendNowDoesOf, shownQueue, whileTurnRunsOf } from "./client/shown-queue.ts";
 export type {
   SendKey,

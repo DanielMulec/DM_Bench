@@ -88,7 +88,7 @@ export const sendIntoRunningTurn = Effect.fnUntraced(function* (
   const { records, streams } = state;
   const stream = streams.get(message.sessionId);
   if (stream === undefined) {
-    return "turnEnded";
+    return { _tag: "turnEnded" } as const;
   }
   const last = stream.turn;
   const { settings: setTo, revision } = yield* settingsForTurn(state, message.sessionId);
@@ -123,7 +123,7 @@ export const sendIntoRunningTurn = Effect.fnUntraced(function* (
     });
     yield* handOverNext(state, message.sessionId, owed);
   }
-  return taking._tag;
+  return taking;
 });
 
 /**
@@ -147,7 +147,7 @@ export const takeSent = Effect.fnUntraced(function* (
     return undefined;
   }
   const taking = turnOpen
-    ? yield* sendIntoRunningTurn(state, message, named, keep(undefined))
+    ? (yield* sendIntoRunningTurn(state, message, named, keep(undefined)))._tag
     : "turnEnded";
   if (taking === "saved") {
     return undefined;

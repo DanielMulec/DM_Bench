@@ -1,12 +1,26 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Duration, Effect, Exit, Fiber, Queue } from "effect";
+import {
+  Cause,
+  Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Queue,
+  Scheduler,
+  Scope,
+  Stream,
+} from "effect";
+import { TestClock } from "effect/testing";
+import { randomUUID } from "node:crypto";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { HostClient } from "./client/connection.ts";
 import { hostImagesOf } from "./client/images.ts";
 import type { HarnessAnswer } from "./harness-contract.ts";
-import { Allow, QueuedMessageId, SlashCommand } from "./shapes.ts";
+import type { RunningHost } from "./host.ts";
+import { Allow, ImageId, QueuedMessageId, SlashCommand } from "./shapes.ts";
 import type { SessionId, SessionItemId, WholeSession } from "./shapes.ts";
 import { filesFolderName } from "./stored-images.ts";
 import {
@@ -19,6 +33,7 @@ import {
 import {
   adapterWith,
   declaring,
+  isAnswered,
   itemOpen,
   messagesIn,
   png,
@@ -33,6 +48,7 @@ import {
   working,
 } from "./test-support/queues.ts";
 import { untilDeclared } from "./test-support/settings.ts";
+import { slowingAFiber } from "./test-support/slowed-fiber.ts";
 import {
   access,
   asksInItsTurn,
@@ -63,8 +79,26 @@ import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 
 const queuedAs = (id: SessionItemId) => QueuedMessageId.make(id);
 
+/** What a Harness was handed, in the order it was: with its stream, into it or into a Turn. */
+const handedTo = ({ seen, starts }: WarmAdapterFixture) => [
+  ...starts.map(({ message }) => message.text),
+  ...seen.startTurns.map(({ message }) => message.text),
+  ...seen.sentInto,
+];
+
+const receiptsOf = (dataFolder: string, id: string) =>
+  inDatabase(dataFolder, (db) => db.prepare("SELECT 1 FROM receipts WHERE request_id = ?").all(id))
+    .length;
+
 const sendNow = (client: HostClient, sessionId: SessionId, id: SessionItemId) =>
   client.SendQueuedNow({ sessionId, messageId: queuedAs(id) });
+
+const refusedForOf = (exit: Exit.Exit<unknown, { readonly _tag: string }>) => {
+  const failure = Exit.isFailure(exit)
+    ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+    : undefined;
+  return failure !== undefined && "refusedFor" in failure ? failure.refusedFor : undefined;
+};
 
 /** What of a Session an action can change; a Snapshot of its Turn may be saved meanwhile. */
 const shownOf = (whole: WholeSession) => ({
@@ -190,7 +224,7 @@ describe("sending a Queued Message now, while no Turn runs", () => {
     {
       name: "one whose Model cannot run in the Permission Mode the Session has by then",
       text: "On the big one.",
-      reason: "notRunnable",
+      reason: "modeNotRunnable",
       goesWrong: (_: WarmAdapterFixture, client: HostClient, sessionId: SessionId) =>
         client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" }),
     },
@@ -473,15 +507,64 @@ describe("sending a Queued Message now, while a Harness Request is open", () => 
         const refused = yield* Effect.exit(client.SendQueuedNow(asked));
         const whole = yield* wholeOf(client, sessionId);
         yield* client.AnswerRequest({ sessionId, itemId: open, answer: new Allow({}) });
+        yield* untilWhole(client, sessionId, isAnswered(open));
         const again = yield* Effect.exit(client.SendQueuedNow(asked));
 
         assert.strictEqual(refusalOf(refused), "requestOpen");
+        assert.deepStrictEqual(refusedForOf(refused), { _tag: "OpenRequest", itemId: open });
         assert.deepStrictEqual(waitingIn(whole), { held: false, texts: ["Next."] });
         assert.isTrue(itemOpen(open)(whole));
         assert.isUndefined(refusalOf(again));
       }),
     );
   }
+
+  it.effect(
+    "is refused where the request opens once it was seen that none is, and before a Slash Command is moved",
+    () =>
+      Effect.gen(function* () {
+        let asking: Fiber.Fiber<unknown, unknown> | undefined;
+        const seen = { requestOnItsWay: false, noneOpen: false };
+        const { scheduler } = yield* slowingAFiber((sql, rows, fiber) => {
+          if (fiber === asking && !seen.requestOnItsWay) {
+            seen.requestOnItsWay = true;
+            scheduler.slowDown(fiber);
+          } else if (seen.requestOnItsWay && sql.includes("AND kind =") && rows === 0) {
+            seen.noneOpen = true;
+          }
+        });
+        const fixture = warmAdapterFixture();
+        const { runTurn } = fixture.module.harnessAdapter();
+        const notingWhoAsks: typeof runTurn = (start, inputs) => {
+          const { reports, takesTurn } = runTurn(start, inputs);
+          const noted = Stream.tap(reports, ({ _tag }) =>
+            Effect.sync(() => {
+              asking = _tag === "ItemReported" ? Fiber.getCurrent() : undefined;
+            }),
+          );
+          return { reports: noted, takesTurn };
+        };
+        yield* Effect.gen(function* () {
+          const { client } = yield* hostOfItsOwn(adapterWith(fixture, { runTurn: notingWhoAsks }));
+          const sessionId = yield* newSession(client);
+          yield* send(client, sessionId, worksOn);
+          yield* queue(client, sessionId, "One.");
+          const id = yield* queue(client, sessionId, "/compact");
+          yield* Queue.offer(fixture.control, "offersNoAllowForSession");
+          yield* scheduler.stepUntil(() => seen.requestOnItsWay);
+
+          const sending = yield* onItsWay(client, sendNow(client, sessionId, id));
+          yield* scheduler.stepUntil(() => seen.noneOpen);
+          scheduler.atFullSpeed();
+          const outcome = yield* Fiber.join(sending);
+          const whole = yield* wholeOf(client, sessionId);
+
+          assert.strictEqual(refusalOf(outcome), "requestOpen");
+          assert.isTrue(itemOpen(turnRequestId)(whole));
+          assert.deepStrictEqual(waitingIn(whole).texts, ["One.", "/compact"]);
+        }).pipe(Effect.provideService(Scheduler.Scheduler, scheduler));
+      }),
+  );
 });
 
 describe("sending a Queued Message now, while the open stream is asked to take the next one", () => {
@@ -538,6 +621,246 @@ describe("sending a Queued Message now, while the open stream is asked to take t
       assert.deepStrictEqual(textsIn(whole), [worksOn, worksOn]);
     }),
   );
+});
+
+describe("Send now asked again under its id after it was refused", () => {
+  it.effect(
+    "is carried out once the Session's Permission Mode can run what it was queued with",
+    () =>
+      Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostOfItsOwn(
+          adapterWith(fixture, { askDeclarations: () => Effect.succeed(declaring) }),
+        );
+        const sessionId = yield* newSession(client);
+        yield* untilDeclared(client, sessionId);
+        yield* send(client, sessionId, worksOn);
+        yield* client.ChangeSessionSettings({ sessionId, picks: { model: "big" } });
+        const id = yield* queue(client, sessionId, "On the big one.");
+        yield* client.ChangeSessionSettings({ sessionId, picks: { model: null } });
+        yield* Queue.offer(fixture.control, ended("failed", itsWords));
+        yield* untilEnded(client, sessionId, 1);
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "fullAccess" });
+        const asked = { requestId: newRequestId(), sessionId, messageId: queuedAs(id) };
+
+        const refused = yield* Effect.exit(client.SendQueuedNow(asked));
+        yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
+        const again = yield* client.SendQueuedNow(asked);
+
+        assert.strictEqual(refusalOf(refused), "modeNotRunnable");
+        assert.strictEqual(again, "sent");
+      }),
+  );
+
+  it.effect("is refused as before once the Turn that was being stopped has ended", () =>
+    Effect.gen(function* () {
+      const { client, fixture, sessionId } = yield* working();
+      const id = yield* queue(client, sessionId, "One.");
+      fixture.holdTheStop();
+      yield* client.StopTurn({ sessionId });
+      const asked = { requestId: newRequestId(), sessionId, messageId: queuedAs(id) };
+
+      const refused = yield* Effect.exit(client.SendQueuedNow(asked));
+      yield* Queue.offer(fixture.control, "stopEnds");
+      yield* untilEnded(client, sessionId, 1);
+      const again = yield* Effect.exit(client.SendQueuedNow(asked));
+      const waiting = yield* wholeOf(client, sessionId);
+      const anew = yield* sendNow(client, sessionId, id);
+
+      assert.strictEqual(refusalOf(refused), "turnStopping");
+      assert.deepStrictEqual(again, refused);
+      assert.deepStrictEqual(waitingIn(waiting), { held: true, texts: ["One."] });
+      assert.strictEqual(anew, "sent");
+    }),
+  );
+
+  const offeringNothing: HarnessAnswer = {
+    slashCommands: [],
+    declare: () => ({ options: [], unsupportedModes: [] }),
+  };
+  for (const { change, detail, lacks, what } of [
+    {
+      what: "a Model",
+      change: { picks: { model: "big" } },
+      lacks: { plan: true, askDeclarations: () => Effect.succeed(offeringNothing) },
+      detail: "The Harness Adapter does not declare the Harness Option model.",
+    },
+    {
+      what: "Plan",
+      change: { plan: true },
+      lacks: { plan: false, askDeclarations: () => Effect.succeed(declaring) },
+      detail: "The Harness Adapter does not declare Plan.",
+    },
+  ]) {
+    it.effect(`is refused as before where ${what} that was not offered is offered again`, () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const offers = { plan: true, askDeclarations: () => Effect.succeed(declaring) };
+        const hostThat = (has: typeof offers) =>
+          hostOfItsOwn(adapterWith(warmAdapterFixture(), has), dataFolder);
+        const first = yield* hostThat(offers);
+        const sessionId = yield* newSession(first.client);
+        yield* untilDeclared(first.client, sessionId);
+        yield* send(first.client, sessionId, worksOn);
+        yield* first.client.ChangeSessionSettings({ sessionId, ...change });
+        const id = yield* queue(first.client, sessionId, "As picked.");
+        yield* first.stopHost;
+        const asked = { requestId: newRequestId(), sessionId, messageId: queuedAs(id) };
+
+        const without = yield* hostThat(lacks);
+        const refused = yield* Effect.exit(without.client.SendQueuedNow(asked));
+        yield* without.stopHost;
+        const { client } = yield* hostThat(offers);
+        const again = yield* Effect.exit(client.SendQueuedNow(asked));
+        const waiting = yield* wholeOf(client, sessionId);
+        const anew = yield* sendNow(client, sessionId, id);
+
+        assert.strictEqual(refusalOf(refused), "notRunnable");
+        assert.include(String(refused), detail);
+        assert.deepStrictEqual(again, refused);
+        assert.deepStrictEqual(waitingIn(waiting), { held: true, texts: ["As picked."] });
+        assert.strictEqual(anew, "sent");
+      }),
+    );
+  }
+});
+
+/** Asks on a connection of its own, which `cut` closes while the Host still works on the request. */
+const askedOnItsOwnConnection = Effect.fnUntraced(function* (
+  host: Pick<RunningHost, "url">,
+  asked: { readonly sessionId: SessionId; readonly messageId: QueuedMessageId } & {
+    readonly requestId: ReturnType<typeof newRequestId>;
+  },
+) {
+  const connection = yield* Scope.make();
+  const client = yield* connect(host).pipe(Scope.provide(connection));
+  yield* Effect.forkIn(Effect.exit(client.SendQueuedNow(asked)), connection);
+  return { cut: Scope.close(connection, Exit.void) };
+});
+
+describe("Send now that is cut while the Host works on it", () => {
+  const cuts = [
+    { how: "by its Client, which goes away", hostStops: false },
+    { how: "by the Host's stop", hostStops: true },
+  ];
+
+  for (const { hostStops, how } of cuts) {
+    it.effect(
+      `${how}, while the open stream is asked, leaves the message queued, and is carried out once when asked again`,
+      () =>
+        Effect.gen(function* () {
+          const answers = yield* Queue.unbounded<boolean>();
+          const first = warmAdapterFixture(0, () => Queue.take(answers));
+          const { client, dataFolder, host, idOf, sessionId, stopHost } = yield* heldWith(
+            ["One."],
+            first,
+          );
+          const asked = {
+            requestId: newRequestId(),
+            sessionId,
+            messageId: queuedAs(idOf("One.")),
+          };
+          const { cut } = yield* askedOnItsOwnConnection(host, asked);
+          yield* untilSeen(client, () => first.seen.asked.length === 1);
+
+          yield* hostStops ? stopHost : cut;
+          const second = warmAdapterFixture();
+          const now = hostStops ? (yield* hostOfItsOwn(second, dataFolder)).client : client;
+          const waiting = yield* wholeOf(now, sessionId);
+          const receipts = receiptsOf(dataFolder, asked.requestId);
+          const again = yield* onItsWay(now, now.SendQueuedNow(asked));
+          yield* Queue.offerAll(answers, [true, true]);
+          const outcome = yield* Fiber.join(again);
+          const whole = yield* untilEnded(now, sessionId, 2);
+
+          assert.deepStrictEqual(waitingIn(waiting), { held: true, texts: ["One."] });
+          assert.strictEqual(receipts, 0);
+          assert.deepStrictEqual(outcome, Exit.succeed("sent"));
+          assert.deepStrictEqual(textsIn(whole), [worksOn, "One."]);
+          assert.deepStrictEqual([...handedTo(first), ...handedTo(second)], [worksOn, "One."]);
+        }),
+    );
+  }
+
+  const handOversThatWait = [
+    {
+      goes: "into the running Turn",
+      session: Effect.gen(function* () {
+        const fixture = warmAdapterFixture();
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, host, stopHost } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, worksOnThenReads);
+        const id = yield* queue(client, sessionId, "One.");
+        return { client, dataFolder, fixture, host, sessionId, stopHost, id };
+      }),
+      goesOn: ({ openTheGate }: WarmAdapterFixture) => Effect.asVoid(openTheGate),
+      first: worksOnThenReads,
+    },
+    {
+      goes: "as the start of a Turn",
+      session: Effect.gen(function* () {
+        const fixture = warmAdapterFixture("1 second", () => Effect.succeed(false));
+        const held = yield* heldWith(["One."], fixture);
+        return { ...held, id: held.idOf("One.") };
+      }),
+      goesOn: () => TestClock.adjust("2 seconds"),
+      first: worksOn,
+    },
+  ];
+
+  for (const { first, goes, goesOn, session } of handOversThatWait) {
+    it.effect(
+      `by its Client, which goes away once the message is saved ${goes}, hands it over once`,
+      () =>
+        Effect.gen(function* () {
+          const { client, dataFolder, fixture, host, id, sessionId } = yield* session;
+          const asked = { requestId: newRequestId(), sessionId, messageId: queuedAs(id) };
+          const { cut } = yield* askedOnItsOwnConnection(host, asked);
+          yield* untilSeen(client, () => receiptsOf(dataFolder, asked.requestId) === 1);
+
+          yield* cut;
+          const handedBefore = handedTo(fixture);
+          const again = yield* client.SendQueuedNow(asked);
+          yield* goesOn(fixture);
+          yield* untilSeen(client, () => handedTo(fixture).length > 1);
+          const whole = yield* wholeOf(client, sessionId);
+
+          assert.deepStrictEqual(handedBefore, [first]);
+          assert.strictEqual(again, "sent");
+          assert.deepStrictEqual(handedTo(fixture), [first, "One."]);
+          assert.deepStrictEqual(textsIn(whole), [first, "One."]);
+          assert.deepStrictEqual(waitingIn(whole).texts, []);
+        }),
+    );
+
+    it.effect(
+      `by the Host's stop once the message is saved ${goes}, hands it to nothing at its next start, which takes the next message`,
+      () =>
+        Effect.gen(function* () {
+          const { client, dataFolder, fixture, host, id, sessionId, stopHost } = yield* session;
+          const asked = { requestId: newRequestId(), sessionId, messageId: queuedAs(id) };
+          yield* askedOnItsOwnConnection(host, asked);
+          yield* untilSeen(client, () => receiptsOf(dataFolder, asked.requestId) === 1);
+
+          yield* stopHost;
+          const next = warmAdapterFixture();
+          const { client: now } = yield* hostOfItsOwn(next, dataFolder);
+          const again = yield* now.SendQueuedNow(asked);
+          const cutOff = yield* wholeOf(now, sessionId);
+          const owed = inDatabase(dataFolder, (db) => db.prepare("SELECT 1 FROM owed_work").all());
+          yield* send(now, sessionId, "Next.");
+          const whole = yield* untilEnded(now, sessionId, cutOff.turns.length + 1);
+
+          assert.strictEqual(again, "sent");
+          assert.strictEqual(endsOf(cutOff).at(-1), "hostStopped");
+          assert.deepStrictEqual(owed, []);
+          assert.deepStrictEqual([...handedTo(fixture), ...handedTo(next)], [first, "Next."]);
+          assert.deepStrictEqual(textsIn(whole), [first, "One.", "Next."]);
+          assert.deepStrictEqual(waitingIn(whole).texts, []);
+        }),
+    );
+  }
 });
 
 describe("an edit of a Queued Message", () => {
@@ -597,7 +920,13 @@ describe("an edit of a Queued Message", () => {
       const refused = yield* Effect.all([
         Effect.exit(client.EditQueuedMessage({ ...edit, text: " \n" })),
         Effect.exit(client.EditQueuedMessage({ ...edit, text: "/clear" })),
-        Effect.exit(client.EditQueuedMessage({ ...edit, text: "Look.", images: ["none"] })),
+        Effect.exit(
+          client.EditQueuedMessage({
+            ...edit,
+            text: "Look.",
+            images: [ImageId.make(randomUUID())],
+          }),
+        ),
       ]);
       const after = yield* wholeOf(client, sessionId);
 

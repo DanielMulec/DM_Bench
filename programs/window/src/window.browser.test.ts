@@ -113,7 +113,12 @@ const shell: {
    */
   held: "Chunk" | "OpenBenchSettings" | "Exit" | "Both" | undefined;
   /** What the Host sent the page while held, each to be handed on in its order. */
-  heldMessages: Array<{ readonly tag: string | undefined; readonly handOn: () => void }>;
+  heldMessages: Array<{
+    readonly tag: string | undefined;
+    /** The name of the request it is for. */
+    readonly name: string | undefined;
+    readonly handOn: () => void;
+  }>;
   /** A Session Item, as the Host sends one, that the page gets with a whole Session's own. */
   besideItsItems: object | undefined;
   /** The messages the page sends while they wait for the test, or undefined while none does. */
@@ -231,6 +236,17 @@ const letStreamsThrough = () => {
   }
 };
 
+/** Hands the page the answers to its requests of that name, and holds all else as before. */
+const letAnswersThrough = (name: string) => {
+  const isOne = (held: (typeof shell.heldMessages)[number]) =>
+    held.tag === "Exit" && held.name === name;
+  const answers = shell.heldMessages.filter(isOne);
+  shell.heldMessages = shell.heldMessages.filter((held) => !isOne(held));
+  for (const { handOn } of answers) {
+    handOn();
+  }
+};
+
 /** Lets the messages the page sent go to the Host, and holds none any more. */
 const letMessagesGo = () => {
   const waiting = shell.messagesOnTheirWay ?? [];
@@ -250,14 +266,13 @@ const tagOf = (message: unknown): string | undefined =>
     ? message._tag
     : undefined;
 
-/** The ids Effect RPC gave the page's requests for the stream of DM Bench's own settings. */
-const benchSettingsStreams = new Set<unknown>();
+/** The names of the page's requests by the ids Effect RPC gave them, on its newest connection. */
+const namesByRpcId = new Map<unknown, string>();
 
-const isOfBenchSettings = (message: unknown): boolean =>
-  typeof message === "object" &&
-  message !== null &&
-  "requestId" in message &&
-  benchSettingsStreams.has(message.requestId);
+const requestNameOf = (message: unknown): string | undefined =>
+  typeof message === "object" && message !== null && "requestId" in message
+    ? namesByRpcId.get(message.requestId)
+    : undefined;
 
 const isHeld = (message: unknown): boolean => {
   const tag = tagOf(message);
@@ -265,7 +280,7 @@ const isHeld = (message: unknown): boolean => {
     case "Both":
       return tag === "Chunk" || tag === "Exit";
     case "OpenBenchSettings":
-      return tag === "Chunk" && isOfBenchSettings(message);
+      return tag === "Chunk" && requestNameOf(message) === "OpenBenchSettings";
     default:
       return tag !== undefined && tag === shell.held;
   }
@@ -314,7 +329,7 @@ const holdBack = (socket: WebSocket, event: MessageEvent<unknown>) => {
       socket.dispatchEvent(again);
     };
     if (isHeld(message)) {
-      shell.heldMessages.push({ tag: tagOf(message), handOn });
+      shell.heldMessages.push({ tag: tagOf(message), name: requestNameOf(message), handOn });
     } else {
       handOn();
     }
@@ -378,8 +393,8 @@ const noteName = (name: string, message: object) => {
   if (typeof shell.closeHeard === "object" && name === shell.closeHeard.after) {
     queueMicrotask(hearClose);
   }
-  if (name === "OpenBenchSettings" && "id" in message) {
-    benchSettingsStreams.add(message.id);
+  if ("id" in message) {
+    namesByRpcId.set(message.id, name);
   }
 };
 
@@ -563,7 +578,7 @@ afterEach(async () => {
   shell.heldMessages = [];
   shell.besideItsItems = undefined;
   shell.messagesOnTheirWay = undefined;
-  benchSettingsStreams.clear();
+  namesByRpcId.clear();
   shell.requests = [];
   const requestIds = shell.requestIds.splice(0);
   shell.benchChanges = [];
@@ -9170,7 +9185,6 @@ const rowControlIn = (window: FrameLocator, message: string, control: RowControl
     exact: true,
   });
 
-/** The two ways to use a control of a row: a click with the row hovered, and a key with the focus on it. */
 const waysToUse = [
   {
     way: "by pointer",
@@ -9200,7 +9214,13 @@ const queueHeadIn = (window: FrameLocator, reads: "queued" | "paused") =>
 
 const noticeIn = (
   window: FrameLocator,
-  notice: "alreadySent" | "waitsInFront" | "editedOneSent" | "editKept" | "editDropped",
+  notice:
+    | "alreadySent"
+    | "waitsInFront"
+    | "waitsInPausedFront"
+    | "editedOneSent"
+    | "editKept"
+    | "editDropped",
 ) => window.getByText(text(`session.queue.notice.${notice}`), { exact: true });
 
 /**
@@ -9348,6 +9368,66 @@ describe("the controls on a row of the queue", () => {
     expect((await savedSession(host, sessionId()))?.turns.map(({ end }) => end)).toEqual([null]);
   });
 
+  it("Send now on a Slash Command while the queue is paused says that it waits there, and promises no Turn", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionAtWork(stoppedTurn);
+    await playUntil(answerArriving);
+    await queueByHost(host, sessionId(), ["One.", "/compact"]);
+    await stopButtonIn(window).click();
+    await expect.element(queueHeadIn(window, "paused")).toBeVisible();
+    await expect
+      .element(rowControlIn(window, "/compact", "sendNow"))
+      .toHaveAttribute("title", text("session.queue.sendNow.goesToThePausedFront"));
+
+    await byPointer.use(window, "/compact", "sendNow");
+
+    await expect.poll(() => linesIn(all)).toEqual(["/compact", "One."]);
+    await expect.element(noticeIn(window, "waitsInPausedFront")).toBeVisible();
+    await expect.element(noticeIn(window, "waitsInFront")).not.toBeInTheDocument();
+    const stopped = await playUntil(turnEnded);
+    expect(stopped.turns).toHaveLength(1);
+    expect(stopped.queue.held).toBe(true);
+    await expect.poll(() => linesIn(all)).toEqual(["/compact", "One."]);
+  });
+
+  it.each([
+    { order: "once a second Client answers the request", refusedFirst: true },
+    { order: "at once where the answer was heard of before the refusal", refusedFirst: false },
+  ])("the notice that a request waits goes $order", async ({ refusedFirst }) => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: permissionAllowed,
+    });
+    await sendIn(window, await commands.recordedMessage(permissionAllowed));
+    const asking = await playUntil(requestWaiting);
+    const request = asking.items.find(
+      ({ closing, content }) => content._tag === "HarnessRequest" && closing === null,
+    );
+    const itemId = request?.id ?? expect.fail("No request waits.");
+    await queueByHost(host, sessionId(), ["Next."]);
+    shell.held = refusedFirst ? undefined : "Exit";
+    await byPointer.use(window, "Next.", "sendNow");
+    if (refusedFirst) {
+      await expect
+        .element(window.getByRole("alert"))
+        .toHaveTextContent(text("session.refused.requestOpen"));
+    } else {
+      await expect
+        .poll(() => shell.heldMessages.some(({ name }) => name === "SendQueuedNow"))
+        .toBe(true);
+    }
+
+    await askHost(host, (client) =>
+      client.AnswerRequest({ sessionId: sessionId(), itemId, answer: new Allow({}) }),
+    );
+    await playUntil(({ items }) =>
+      items.some(({ closing, id }) => id === itemId && closing !== null),
+    );
+    await expect.element(requestCardIn(window)).not.toBeInTheDocument();
+    letThrough();
+
+    await expect.element(rowControlIn(window, "Next.", "sendNow")).toBeEnabled();
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("Send now while a request waits is refused above its card with the reason, the message stays queued, and the notice goes with the answer", async () => {
     const { all, host, playUntil, sessionId, window } = await sessionInWindow({
       recording: permissionAllowed,
@@ -9429,6 +9509,26 @@ describe("⌘⇧Enter", () => {
     await expect.poll(() => linesIn(all)).toEqual(["Last."]);
     expect(requestsNamed("SendQueuedNow")).toHaveLength(2);
     await expect.poll(() => draftsKeptOf(sessionId())).toHaveLength(1);
+  });
+
+  it("sends the first Queued Message now with the menu of Slash Commands open, which stays open, and puts no command into the message box", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionWithSlashCommands();
+    await sendIn(window, await commands.recordedMessage(slashCommands));
+    await playUntil((saved) => saved.turns.length === 1);
+    await queueByHost(host, sessionId(), ["One.", "/compact"]);
+    await userEvent.hover(messageBoxIn(window));
+    await expect.poll(() => linesIn(all)).toEqual(["One.", "/compact"]);
+    await messageBoxIn(window).fill("/con");
+    await expect.element(slashMenuIn(window)).toBeVisible();
+
+    await userEvent.keyboard(sendFirstKeys);
+
+    await expect.element(regionIn(window).getByText("One.", { exact: true })).toBeVisible();
+    await expect.poll(() => linesIn(all)).toEqual(["/compact"]);
+    await expect.element(messageBoxIn(window)).toHaveValue("/con");
+    await expect.element(slashMenuIn(window)).toBeVisible();
+    expect(requestsNamed("SendQueuedNow")).toHaveLength(1);
+    expect(messagesSent()).toHaveLength(1);
   });
 
   it("puts no command from the open menu of Slash Commands into the message box, and sends nothing where nothing is queued", async () => {
@@ -9628,7 +9728,7 @@ describe("the edit of a Queued Message", () => {
     const { all, second, window } = opened;
     shell.held = "Chunk";
     await takenMeanwhile(opened, second);
-    expect(linesIn(all)).toEqual([second]);
+    await expect.poll(() => linesIn(all)).toEqual([second]);
 
     await userEvent.keyboard("{Enter}");
 
@@ -9638,6 +9738,108 @@ describe("the edit of a Queued Message", () => {
     letThrough();
     await expect.poll(() => linesIn(all)).toEqual([]);
     await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+  });
+});
+
+describe("the save of an edit whose answer comes late", () => {
+  it("keeps an image that is attached meanwhile and still on its way, and takes it with the next save", async () => {
+    const { all, host, sessionId, view, window } = await sessionAtWork(imageIntoTurn);
+    await queueByHost(host, sessionId(), ["As sent."]);
+    await byPointer.use(window, "As sent.", "edit");
+    await messageBoxIn(window).fill("Edited.");
+    shell.held = "Exit";
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => linesIn(all)).toEqual(["Edited."]);
+    const letStored = holdStoring(view(), "wait");
+    pickFiles(view(), [await theCircle()]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Uploading"]);
+    await expect.element(rowControlIn(window, "Edited.", "cancelEdit")).toBeDisabled();
+
+    letThrough();
+
+    await expect.element(rowControlIn(window, "Edited.", "cancelEdit")).toBeEnabled();
+    expect(thumbnailsIn(view())).toEqual(["Uploading"]);
+    await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+    letStored();
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await window.getByRole("button", { name: text("session.messageBox.saveEdit") }).click();
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Edited." }]);
+    expect((await savedSession(host, sessionId()))?.queue.messages[0]?.images).toHaveLength(1);
+    await expect.poll(() => thumbnailsIn(view())).toEqual([]);
+    await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
+  });
+
+  it("keeps an image attached meanwhile also where the message was already sent", async () => {
+    const opened = await editingWhileATurnRuns("Edited.", "");
+    const { second, sessionId, view, window } = opened;
+    shell.held = "Both";
+    await takenMeanwhile(opened, second);
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => requestsNamed("EditQueuedMessage")).toHaveLength(1);
+    const letStored = holdStoring(view(), "wait");
+    pickFiles(view(), [await theCircle()]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Uploading"]);
+
+    letThrough();
+    await expect.element(regionIn(window).getByText(second, { exact: true })).toBeVisible();
+    letStored();
+
+    await expect.element(noticeIn(window, "editKept")).toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await expect.poll(() => imagesKeptOf(sessionId())).toHaveLength(1);
+  });
+
+  it.each([
+    { when: "on the page it began on", reloads: false },
+    { when: "after a reload", reloads: true },
+  ])(
+    "puts nothing into the empty message box where the edit changed nothing and the page has not heard yet that the message was sent, $when",
+    async ({ reloads }) => {
+      const opened = await editingWhileATurnRuns("", "");
+      const { all, reload, second, sessionId, window } = opened;
+      if (reloads) {
+        await expect.poll(() => draftsKeptOf(sessionId())).toHaveLength(1);
+        await reload();
+        await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "editing", line: second }]);
+        await expect.element(messageBoxIn(window)).toHaveValue(second);
+      }
+      shell.held = "Chunk";
+      await takenMeanwhile(opened, second);
+      await expect.poll(() => linesIn(all)).toEqual([second]);
+
+      await window.getByRole("button", { name: text("session.messageBox.saveEdit") }).click();
+
+      await expect.element(noticeIn(window, "editedOneSent")).toBeVisible();
+      await expect.element(messageBoxIn(window)).toHaveValue("");
+      letThrough();
+      await expect.poll(() => linesIn(all)).toEqual([]);
+      await expect.element(messageBoxIn(window)).toHaveValue("");
+      await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
+    },
+  );
+});
+
+describe("the save of an edit that the Host refuses", () => {
+  it("says in DM Bench's words that an image of the message is gone, and leaves the edit open", async () => {
+    const { all, host, sessionId, view, window } = await sessionAtWork(imageIntoTurn);
+    pickFiles(view(), [await theCircle()]);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
+    await messageBoxIn(window).fill("As sent.");
+    await userEvent.keyboard(commandEnter);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "As sent." }]);
+    await byPointer.use(window, "As sent.", "edit");
+    await messageBoxIn(window).fill("Edited.");
+    const image = (await savedSession(host, sessionId()))?.queue.messages[0]?.images[0]?.id ?? "";
+    await commands.removeStoredImage(host.dataFolder, image);
+
+    await userEvent.keyboard("{Enter}");
+
+    await expect
+      .poll(() => window.getByRole("alert").query()?.textContent)
+      .toBe(text("session.queue.notSaved.imageNotFound"));
+    await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "editing", line: "As sent." }]);
   });
 });
 
@@ -9680,7 +9882,6 @@ describe("Send now whose connection is lost", () => {
         (answered) => ["Behind it.", answered],
       );
       shell.trouble = { name: "SendQueuedNow", what, times: 1 };
-      // Nothing the Host did reaches the page before the connection is gone.
       shell.held = "Both";
       await cutOff(async () => {
         await byPointer.use(window, next, "sendNow");
@@ -9708,6 +9909,66 @@ describe("Send now whose connection is lost", () => {
       await expect.element(noticeIn(window, "alreadySent")).not.toBeInTheDocument();
     },
   );
+
+  it("goes out again where another Client removed the message meanwhile, and says that nothing was sent", async () => {
+    const { all, host, next, sessionId, window } = await sessionWithHeldQueue((answered) => [
+      answered,
+      "Behind it.",
+    ]);
+    const queued = (await savedSession(host, sessionId()))?.queue.messages[0];
+    const messageId = queued?.id ?? expect.fail("Nothing is queued.");
+    shell.trouble = { name: "SendQueuedNow", what: "lost", times: 1 };
+    await byPointer.use(window, next, "sendNow");
+    await expect.poll(() => requestsNamed("SendQueuedNow")).toHaveLength(1);
+    await askHost(host, (client) =>
+      client.RemoveQueuedMessage({ sessionId: sessionId(), messageId }),
+    );
+    await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
+
+    await loseConnection();
+
+    await expect.element(noticeIn(window, "alreadySent")).toBeVisible();
+    const [first, again, ...more] = requestsNamed("SendQueuedNow");
+    expect(again).toEqual(first);
+    expect(more).toEqual([]);
+    expect((await savedSession(host, sessionId()))?.turns).toHaveLength(1);
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("leaves the row to the action begun after 30 s without an answer, also as its own answer comes", async () => {
+    const { all, host, sessionId, window } = await sessionAtWork();
+    await queueByHost(host, sessionId(), ["One.", "/compact"]);
+    await expect.poll(() => linesIn(all)).toEqual(["One.", "/compact"]);
+    shell.trouble = { name: "SendQueuedNow", what: "lost", times: 1 };
+    await cutOff(async () => {
+      await byPointer.use(window, "/compact", "sendNow");
+      await expect.poll(() => requestsNamed("SendQueuedNow")).toHaveLength(1);
+      shell.socket?.close();
+    });
+    await passTheWait(() =>
+      expect(rowControlIn(window, "/compact", "sendNow").element()).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      ),
+    );
+    await expect.element(rowControlIn(window, "/compact", "sendNow")).toBeEnabled();
+    shell.held = "Exit";
+    shell.unreachable = false;
+    const answersHeld = () =>
+      shell.heldMessages.flatMap(({ name, tag }) => (tag === "Exit" ? [name] : []));
+    await expect.poll(answersHeld, { timeout: 10_000 }).toContain("SendQueuedNow");
+    await expect.poll(() => linesIn(all)).toEqual(["/compact", "One."]);
+
+    await byPointer.use(window, "/compact", "moveDown");
+    await expect.poll(answersHeld).toContain("MoveQueuedMessage");
+    await expect.poll(() => linesIn(all)).toEqual(["One.", "/compact"]);
+    letAnswersThrough("SendQueuedNow");
+
+    await expect.element(noticeIn(window, "waitsInFront")).toBeVisible();
+    await expect.element(rowControlIn(window, "/compact", "sendNow")).toBeDisabled();
+    letThrough();
+    await expect.element(rowControlIn(window, "/compact", "sendNow")).toBeEnabled();
+  });
 
   it("does not go out again where the Session Record showed the message sent before that", async () => {
     const { all, next, window } = await sessionWithHeldQueue((answered) => [answered]);

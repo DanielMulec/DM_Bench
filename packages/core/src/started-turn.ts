@@ -39,7 +39,7 @@ export interface TurnToRecord {
 export type MessageTaking =
   | { readonly _tag: "saved" }
   | { readonly _tag: "turnEnded" }
-  | { readonly _tag: "requestOpen" }
+  | { readonly _tag: "requestOpen"; readonly request: SessionItemId }
   | { readonly _tag: "permissionModeChanged" };
 
 /** The user's answer to a Harness Request, as `StartedTurn.saveAnswer` saves it. */

@@ -1,4 +1,10 @@
-import type { SessionItem, SessionItemId, SettingsOfSession, Turn } from "@dm-bench/core/shapes";
+import type {
+  SendRefusal,
+  SessionItem,
+  SessionItemId,
+  SettingsOfSession,
+  Turn,
+} from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
 import { useAtom } from "@effect/atom-react";
 import type { Exit } from "effect";
@@ -48,12 +54,32 @@ const notSentText = ({
   reason,
   turnModeUnknown,
 }: Extract<NotSent, { readonly _tag: "Refused" }>): string => {
-  if (reason === "itemIdTaken") {
-    return text("session.refused.itemIdTaken", { detail });
+  if (reason === "itemIdTaken" || reason === "modeNotRunnable" || reason === "notRunnable") {
+    return text(`session.refused.${reason}`, { detail });
   }
   return reason === "permissionModeChanged" && turnModeUnknown
     ? text("session.refused.permissionModeUnknown")
     : text(`session.refused.${reason}`);
+};
+
+const queueNotChangedText = (reason: SendRefusal): string => {
+  switch (reason) {
+    case "sessionNotFound":
+      return text("session.settingsRefused.sessionNotFound");
+    case "messageEmpty":
+      return text("session.refused.messageEmpty");
+    case "noHarness":
+    case "commandHeldBack":
+    case "imagesNotTaken":
+    case "imageNotFound":
+    case "imageTypeNotTaken":
+    case "imageTooLarge":
+    case "tooManyImages":
+    case "imagesTooLarge":
+      return text(`session.queue.notSaved.${reason}`);
+    default:
+      return text("session.queue.notSaved.otherReason");
+  }
 };
 
 const refusalText = (failed: FailedRequest): string | undefined => {
@@ -68,9 +94,7 @@ const refusalText = (failed: FailedRequest): string | undefined => {
     case "NotChanged":
       return text(`session.settingsRefused.${failed.why.reason}`);
     case "QueueNotChanged":
-      return failed.why.detail === null
-        ? text("session.settingsRefused.sessionNotFound")
-        : text("problem.hostRefused", { detail: failed.why.detail });
+      return queueNotChangedText(failed.why.reason);
     case "NotStopped":
     case "TaskNotStopped":
       return undefined;
@@ -89,14 +113,15 @@ export interface RefusalGrounds {
 }
 
 /**
- * Whether a refusal still holds: until the Window holds its Turn or tasks ended, and for the Turn's
- * mode also until it holds settings and the Session Record as late as the Host compared, or later,
+ * Whether a refusal still holds: until the Window holds its Turn, tasks or request ended, and for the
+ * Turn's mode also until it holds settings and the Session Record as late as the Host compared, or later,
  * on the Turn's mode.
  */
 export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean => {
   const refusedFor =
     failed._tag === "NotSent" && failed.why._tag === "Refused" ? failed.why.refusedFor : undefined;
   const itemOf = (id: SessionItemId) => now.record?.items.find((item) => item.id === id);
+  const mayBeOpen = (id: SessionItemId) => (itemOf(id)?.closing ?? null) === null;
   switch (refusedFor?._tag) {
     case undefined:
       return true;
@@ -111,10 +136,9 @@ export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean 
       return turn === undefined || (turn.end === null && !onTheTurnsMode);
     }
     case "BackgroundTasks":
-      return refusedFor.itemIds.some((id) => {
-        const task = itemOf(id);
-        return task === undefined || task.closing === null;
-      });
+      return refusedFor.itemIds.some(mayBeOpen);
+    case "OpenRequest":
+      return mayBeOpen(refusedFor.itemId);
   }
 };
 

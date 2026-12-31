@@ -56,13 +56,32 @@ export const makeWrittenMessage = (
   };
 };
 
-/** What is written now: its text and its stored images, and every image attached. */
+/** What is written at one moment: its text and its stored images, and every image attached. */
+export interface Written extends UnsentDraft {
+  readonly attached: ReadonlyArray<AttachedImage>;
+}
+
 export const written = (
   registry: AtomRegistry.AtomRegistry,
   { attached, draft }: Pick<WrittenMessage, "attached" | "draft">,
-): UnsentDraft & { readonly attached: ReadonlyArray<AttachedImage> } => {
+): Written => {
   const images = registry.get(attached);
   return { text: registry.get(draft), images: keptImagesOf(images), attached: images };
+};
+
+/** Whether nothing was written, attached or picked since `before`, also no image still on its way. */
+export const isStillAsWritten = (
+  registry: AtomRegistry.AtomRegistry,
+  message: Pick<WrittenMessage, "attached" | "draft" | "settling">,
+  before: Written,
+): boolean => {
+  const now = written(registry, message);
+  return (
+    !registry.get(message.settling) &&
+    now.text === before.text &&
+    now.attached.length === before.attached.length &&
+    now.attached.every(({ key }, place) => key === before.attached[place]?.key)
+  );
 };
 
 export const write = (

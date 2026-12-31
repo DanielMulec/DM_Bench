@@ -265,7 +265,10 @@ export class UnsentDrafts extends Context.Service<
           ),
         keep: (ref, fields) => {
           const before = drafts.get(draftKey(ref))?.draft ?? nothingUnsent;
-          const unchanged = phase === "hydrated" && sameDraft(before, { ...before, ...fields });
+          const unchanged =
+            phase === "hydrated" &&
+            fields.editedFrom === undefined &&
+            sameDraft(before, { ...before, ...fields });
           if (!unchanged && !sessions.isGone(ref)) {
             apply(ref, fields);
             Queue.offerUnsafe(writing, "soon");

@@ -101,9 +101,11 @@ const english = {
   "session.queue.waitsForBackgroundTasks":
     "Waits: its Turn needs a new Harness, and starting one would end the background tasks still running.",
   "session.queue.sendNow": "Send now",
-  "session.queue.sendNow.startsATurn": "Start a Turn with this message",
-  "session.queue.sendNow.goesIntoTheTurn": "Send into this Turn, which goes on",
+  "session.queue.sendNow.startsATurn": "Goes out at once, in a new Turn",
+  "session.queue.sendNow.goesIntoTheTurn": "The running Turn takes it and carries on",
   "session.queue.sendNow.goesToTheFront": "Put first: it starts a Turn once this one has ended",
+  "session.queue.sendNow.goesToThePausedFront":
+    "Put first: it waits there while the queue is paused",
   "session.queue.sendNow.waitsForTheStop": "This Turn is being stopped and takes no message",
   "session.queue.sendNow.byKey": "{does} (⌘⇧Enter)",
   "session.queue.edit": "Edit",
@@ -117,6 +119,8 @@ const english = {
   "session.queue.notice.alreadySent": "Nothing changed: that message had already been sent.",
   "session.queue.notice.waitsInFront":
     "That message goes first now. It starts its Turn once this one has ended.",
+  "session.queue.notice.waitsInPausedFront":
+    "That message goes first now. It waits there while the queue is paused.",
   "session.queue.notice.editedOneSent": "The message you were editing had already been sent.",
   "session.queue.notice.editKept":
     "The message you were editing had already been sent. Your edit stays in the message box as a new message.",
@@ -165,9 +169,25 @@ const english = {
     "Not sent: a request of the Harness waits for your answer. Answer it, then send the message.",
   "session.refused.turnStopping":
     "Not sent: this Turn is being stopped. Send the message once it has ended.",
+  "session.refused.modeNotRunnable":
+    "Not sent: what this message was queued with does not run in the Session's Permission Mode. Pick another mode, then send it. The Host's reason: {detail}",
   "session.refused.notRunnable":
-    "Not sent: the Harness does not report that it can run what this message was queued with, such as its Model, in the Session's Permission Mode. Pick another mode, or write the message again with other picks.",
+    "Not sent: something this message was queued with is not offered any more. Write the message again with other picks. The Host's reason: {detail}",
   "session.refused.messageEmpty": "Not saved: a queued message needs a text or an image.",
+  "session.queue.notSaved.noHarness": "Not saved: no Harness is there to check the message.",
+  "session.queue.notSaved.commandHeldBack":
+    "Not saved: this command is not available in DM Bench yet.",
+  "session.queue.notSaved.imagesNotTaken": "Not saved: the Harness takes no images.",
+  "session.queue.notSaved.imageNotFound":
+    "Not saved: the Host no longer has an image of the message. Remove the image, then save again.",
+  "session.queue.notSaved.imageTypeNotTaken":
+    "Not saved: an image of the message is no longer the PNG, JPEG, GIF or WebP image it was stored as.",
+  "session.queue.notSaved.imageTooLarge":
+    "Not saved: an image of the message has grown larger than 10 MiB since it was stored.",
+  "session.queue.notSaved.tooManyImages": "Not saved: a message has 20 images at most.",
+  "session.queue.notSaved.imagesTooLarge":
+    "Not saved: the images of a message are 80 MiB at most together.",
+  "session.queue.notSaved.otherReason": "Not saved: the Host did not take the edit.",
   "session.attach": "Attach images",
   "session.attached": "Attached images",
   "session.attached.remove": "Remove {name}",

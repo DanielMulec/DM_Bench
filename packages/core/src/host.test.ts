@@ -123,6 +123,29 @@ const clientSendingAccess = (
     RpcClient.make(HostRpcs).pipe(Effect.provideContext(services)),
   );
 
+const anyWords = Schema.optionalKey(Schema.String);
+
+const queueRequestIn = <const Name extends string>(name: Name) =>
+  Rpc.make(name, {
+    payload: {
+      requestId: Schema.String,
+      sessionId: Schema.String,
+      messageId: Schema.String,
+      text: anyWords,
+      images: Schema.optionalKey(Schema.Array(Schema.String)),
+      move: anyWords,
+    },
+    success: Schema.String,
+  });
+
+/** The requests on a Queued Message as a Client may send them that checks none of their ids. */
+const UncheckedQueueRpcs = RpcGroup.make(
+  queueRequestIn("SendQueuedNow"),
+  queueRequestIn("EditQueuedMessage"),
+  queueRequestIn("RemoveQueuedMessage"),
+  queueRequestIn("MoveQueuedMessage"),
+).middleware(Access);
+
 const closeOfBareSocket = (url: string, protocols: Array<string>) =>
   Effect.callback<{ readonly code: number; readonly reason: string }>((resume) => {
     const socket = new WebSocket(url, protocols);
@@ -317,6 +340,57 @@ describe("the Host", () => {
       assert.strictEqual(refused._tag, "AccessRefused");
       assert.deepStrictEqual(accepted, []);
     }),
+  );
+
+  it.effect(
+    "refuses a request on a Queued Message whose message or image has a malformed id, and keeps no Receipt",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const host = yield* hostOn(dataFolder);
+        const [, sessionId] = yield* projectAndTwoSessions(host);
+        const queueReceipts = () => {
+          const db = new DatabaseSync(join(dataFolder, databaseFileName), { readOnly: true });
+          const kept = db.prepare("SELECT 1 FROM receipts WHERE kind LIKE '%Queue%'").all();
+          db.close();
+          return kept.length;
+        };
+        const client = yield* Effect.flatMap(
+          clientLayers(host, Redacted.value(access)),
+          (services) => RpcClient.make(UncheckedQueueRpcs).pipe(Effect.provideContext(services)),
+        );
+        const of = (messageId: string) => ({
+          requestId: randomUUID(),
+          sessionId: sessionId ?? assert.fail("No Session began."),
+          messageId,
+        });
+        const each = (messageId: string) =>
+          Effect.all([
+            Effect.exit(client.SendQueuedNow(of(messageId))),
+            Effect.exit(client.EditQueuedMessage({ ...of(messageId), text: "Hi.", images: [] })),
+            Effect.exit(client.RemoveQueuedMessage(of(messageId))),
+            Effect.exit(client.MoveQueuedMessage({ ...of(messageId), move: "up" })),
+          ]);
+
+        const malformed = [
+          ...(yield* each("")),
+          ...(yield* each("message-1")),
+          yield* Effect.exit(
+            client.EditQueuedMessage({ ...of(randomUUID()), text: "Hi.", images: ["../image"] }),
+          ),
+        ];
+        const receiptsOfMalformed = queueReceipts();
+        const wellFormed = yield* each(randomUUID());
+
+        assert.strictEqual(malformed.length, 9);
+        assert.isTrue(malformed.every(Exit.isFailure));
+        assert.strictEqual(receiptsOfMalformed, 0);
+        assert.deepStrictEqual(
+          wellFormed.map((exit) => (Exit.isSuccess(exit) ? exit.value : exit._tag)),
+          Array.from({ length: 4 }, () => "alreadySent"),
+        );
+        assert.strictEqual(queueReceipts(), 4);
+      }),
   );
 
   it.effect("tells a Client of another connection version that it is refused, and why", () =>

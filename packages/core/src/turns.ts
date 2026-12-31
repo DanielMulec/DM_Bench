@@ -151,8 +151,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
           if (turn.end !== null) {
             return Effect.succeed<MessageTaking>({ _tag: "turnEnded" });
           }
-          if (items.some(isOpenRequest)) {
-            return Effect.succeed<MessageTaking>({ _tag: "requestOpen" });
+          const waiting = [...items.byId.values()].find(isOpenRequest);
+          if (waiting !== undefined) {
+            return Effect.succeed<MessageTaking>({ _tag: "requestOpen", request: waiting.id });
           }
           if (turn.permissionMode !== mode) {
             return Effect.succeed<MessageTaking>({ _tag: "permissionModeChanged" });

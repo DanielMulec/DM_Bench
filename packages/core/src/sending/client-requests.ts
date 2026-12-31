@@ -14,6 +14,7 @@ import {
 } from "../shapes.ts";
 import type {
   ClientRequestId,
+  ImageId,
   QueuedMessageId,
   QueueMove,
   SendRefusal,
@@ -35,7 +36,6 @@ export interface SessionItemRequest extends SessionRequest {
   readonly itemId: SessionItemId;
 }
 
-/** A Client Request about one Queued Message. */
 export interface QueuedMessageRequest extends SessionRequest {
   readonly messageId: QueuedMessageId;
 }
@@ -43,7 +43,7 @@ export interface QueuedMessageRequest extends SessionRequest {
 export interface QueuedEdit extends QueuedMessageRequest {
   readonly text: string;
   /** The ids of its images, in their order. */
-  readonly images: ReadonlyArray<string>;
+  readonly images: ReadonlyArray<ImageId>;
 }
 
 export interface QueuedMove extends QueuedMessageRequest {
@@ -83,16 +83,18 @@ const deletion = requestKind("DeleteSession", Schema.Never, Schema.Never);
 const encodeAnswer = Schema.encodeSync(Schema.toCodecJson(RequestAnswer));
 
 // A Session being deleted is refused as one the Host does not have, and it stays where its removal
-// is not reached; one it really does not have keeps no Receipt either (#100).
+// is not reached; one it really does not have keeps no Receipt either (#100). Nor
+// does a refusal for a mode or an open request, which the user can change, as in T3 Code (#104).
 const liftable: ReadonlySet<SendRefusal> = new Set<SendRefusal>([
   "sessionNotFound",
   "permissionModeChanged",
   "backgroundTasksRunning",
   "hostStopping",
   "requestOpen",
-  "turnStopping",
-  "notRunnable",
+  "modeNotRunnable",
 ]);
+
+const canSendRefusalBeLifted = ({ reason }: SendRefused) => liftable.has(reason);
 
 const withoutContent =
   <A, E>(kind: RequestKind<A, E>) =>
@@ -112,59 +114,33 @@ export const messageRequest = (
   kind: message,
   of: { sessionId },
   content: { text, images, ...(queue ? { queue } : null) },
-  liftable: ({ reason }) => liftable.has(reason),
+  liftable: canSendRefusalBeLifted,
 });
 
-export const sendNowRequest = ({
-  messageId,
-  requestId,
-  sessionId,
-}: QueuedMessageRequest): ClientRequest<SendNowOutcome, SendRefused> => ({
+const queueRequest = <A, E>(
+  kind: RequestKind<A, E>,
+  { messageId, requestId, sessionId }: QueuedMessageRequest,
+  asked: { readonly [field: string]: Schema.Json },
+  canBeLifted: (refusal: E) => boolean,
+): ClientRequest<A, E> => ({
   id: requestId,
-  kind: sendNow,
+  kind,
   of: { sessionId },
-  content: { messageId },
-  liftable: ({ reason }) => liftable.has(reason),
+  content: { messageId, ...asked },
+  liftable: canBeLifted,
 });
 
-export const queueEditRequest = ({
-  images,
-  messageId,
-  requestId,
-  sessionId,
-  text,
-}: QueuedEdit): ClientRequest<QueueChangeOutcome, SendRefused> => ({
-  id: requestId,
-  kind: queueEdit,
-  of: { sessionId },
-  content: { messageId, text, images },
-  liftable: ({ reason }) => liftable.has(reason),
-});
+export const sendNowRequest = (asked: QueuedMessageRequest) =>
+  queueRequest(sendNow, asked, {}, canSendRefusalBeLifted);
 
-export const queueRemovalRequest = ({
-  messageId,
-  requestId,
-  sessionId,
-}: QueuedMessageRequest): ClientRequest<QueueChangeOutcome, SessionNotFound> => ({
-  id: requestId,
-  kind: queueRemoval,
-  of: { sessionId },
-  content: { messageId },
-  liftable: () => true,
-});
+export const queueEditRequest = (edit: QueuedEdit) =>
+  queueRequest(queueEdit, edit, { text: edit.text, images: edit.images }, canSendRefusalBeLifted);
 
-export const queueMoveRequest = ({
-  messageId,
-  move,
-  requestId,
-  sessionId,
-}: QueuedMove): ClientRequest<QueueChangeOutcome, SessionNotFound> => ({
-  id: requestId,
-  kind: queueMove,
-  of: { sessionId },
-  content: { messageId, move },
-  liftable: () => true,
-});
+export const queueRemovalRequest = (asked: QueuedMessageRequest) =>
+  queueRequest(queueRemoval, asked, {}, () => true);
+
+export const queueMoveRequest = (asked: QueuedMove) =>
+  queueRequest(queueMove, asked, { move: asked.move }, () => true);
 
 export const stopRequest = withoutContent(stop);
 

@@ -24,6 +24,7 @@ import {
   SettingsRefused,
 } from "./shapes/refusals.ts";
 import { RequestAnswer } from "./shapes/answers.ts";
+import { ImageId } from "./shapes/images.ts";
 import { QueueChangeOutcome, QueueMove, SendNowOutcome } from "./shapes/queue.ts";
 import { Project, SessionUpdate } from "./shapes/sessions.ts";
 import { ChangesUnavailable, TurnChangeLines } from "./shapes/snapshots.ts";
@@ -315,7 +316,7 @@ export const HostRpcs = RpcGroup.make(
       sessionId: SessionId,
       messageId: QueuedMessageId,
       text: Schema.String,
-      images: Schema.Array(Schema.String),
+      images: Schema.Array(ImageId),
     },
     success: QueueChangeOutcome,
     error: Schema.Union([SendRefused, RequestIdUsed]),

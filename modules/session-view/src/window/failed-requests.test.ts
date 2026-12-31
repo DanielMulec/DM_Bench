@@ -79,6 +79,40 @@ describe("what the session view says of a message whose id the Host refused", ()
   });
 });
 
+describe("what the session view says of a Queued Message", () => {
+  it.each(["modeNotRunnable", "notRunnable"] as const)(
+    "adds what the Host names to its own words where one was not sent now as %s",
+    (reason) => {
+      expect(failedRequestText(refusedFor(reason, undefined))).toBe(
+        text(`session.refused.${reason}`, { detail: "The Host's words." }),
+      );
+      expect(text(`session.refused.${reason}`, { detail: "" })).toMatch(/^Not sent: /u);
+    },
+  );
+
+  it("says in its own words why one was not edited, removed or moved", () => {
+    const said = (
+      [
+        "sessionNotFound",
+        "messageEmpty",
+        "commandHeldBack",
+        "imageNotFound",
+        "hostStopping",
+      ] as const
+    ).map((reason) =>
+      failedRequestText({ _tag: "QueueNotChanged", why: { _tag: "Refused", reason } }),
+    );
+
+    expect(said).toEqual([
+      text("session.settingsRefused.sessionNotFound"),
+      text("session.refused.messageEmpty"),
+      text("session.queue.notSaved.commandHeldBack"),
+      text("session.queue.notSaved.imageNotFound"),
+      text("session.queue.notSaved.otherReason"),
+    ]);
+  });
+});
+
 describe("how long the session view says why a message was not sent", () => {
   it("says a Turn runs in another Permission Mode also while the Window does not hold that Turn yet or holds another, until it holds that the Turn ended", () => {
     const failed = refusedFor("permissionModeChanged", {
@@ -168,6 +202,16 @@ describe("how long the session view says why a message was not sent", () => {
           ],
         }),
       ),
+    ).toBe(false);
+  });
+
+  it("says that a request waits until the Window holds that request answered, whatever others wait", () => {
+    const failed = refusedFor("requestOpen", { _tag: "OpenRequest", itemId: task });
+
+    expect(stillHolds(failed, holding({}))).toBe(true);
+    expect(stillHolds(failed, holding({ items: [{ id: task }] }))).toBe(true);
+    expect(
+      stillHolds(failed, holding({ items: [{ id: task, closed: true }, { id: otherTask }] })),
     ).toBe(false);
   });
 

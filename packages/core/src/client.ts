@@ -19,6 +19,7 @@ export type { ShellChannel, SystemNotification } from "./client/shell.ts";
 export {
   editDraftOf,
   editedIn,
+  sameDraft,
   messageBoxDraft,
   nothingUnsent,
   withHandedBack,

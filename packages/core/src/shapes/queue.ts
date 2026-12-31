@@ -29,7 +29,6 @@ export class SessionQueue extends Schema.Class<SessionQueue, { readonly brand: u
   messages: Schema.Array(QueuedMessage),
 }) {}
 
-/** One place up or down in a Session's queue. */
 export const QueueMove = Schema.Literals(["up", "down"]);
 export type QueueMove = typeof QueueMove.Type;
 
