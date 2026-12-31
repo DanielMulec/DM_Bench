@@ -7,6 +7,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { HostClient } from "./client/connection.ts";
+import type { HostOptions } from "./host.ts";
 import { unsavedSnapshotPieces } from "./sending/continuation-pieces.ts";
 import { QueuedMessageId, TurnId } from "./shapes.ts";
 import type { SessionId } from "./shapes.ts";
@@ -29,6 +30,7 @@ import {
   waitingAtAGate,
   waitingForALaterTry,
 } from "./test-support/cut-turns.ts";
+import { heldDatabase } from "./test-support/held-database.ts";
 import { standInGit, untilTheGit, withSearchPath } from "./test-support/hanging-git.ts";
 import { killableHost } from "./test-support/host-process.ts";
 import { queue, textsIn, waitingIn } from "./test-support/queues.ts";
@@ -197,11 +199,11 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
     }),
   );
 
-  const handedInSilence = Effect.fnUntraced(function* () {
+  const handedInSilence = Effect.fnUntraced(function* (migrations?: HostOptions["migrations"]) {
     const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
     const fixture = warmAdapterFixture();
     const going = goingOn(fixture, takenInSilence);
-    const { client } = yield* hostNow(going, dataFolder);
+    const { client } = yield* hostNow(going, dataFolder, migrations);
     yield* untilTurns(client, sessionId, 3);
     yield* untilSeen(client, () => going.asked.length === 1);
     yield* changeSetting(client, false);
@@ -293,6 +295,51 @@ describe("going on with cut Turns, switched off", { timeout: 60_000 }, () => {
         }),
     );
   }
+
+  it.effect("leaves the user's Stop to such a one whose Harness goes on with its stream", () =>
+    Effect.gen(function* () {
+      const { client, dataFolder, fixture, going, message, sessionId } = yield* handedInSilence();
+      yield* Queue.offer(fixture.control, notRead(message.id, false));
+      yield* untilSeen(client, () => knownOf(dataFolder, message.id) === "never handed over");
+      const runsOn = endsWithContinuations(yield* wholeOf(client, sessionId));
+      const before = [...fixture.seen.inputs];
+      yield* client.StopTurn({ sessionId });
+      const whole = yield* untilEnded(client, sessionId, 3);
+      yield* TestClock.adjust("1 hour");
+      yield* wholeOf(client, sessionId);
+
+      assert.deepStrictEqual(runsOn, [...cutAlone, "goes on: null"]);
+      assert.deepStrictEqual([before, fixture.seen.inputs], [[], ["StopTurn"]]);
+      assert.deepStrictEqual(endsWithContinuations(whole), [...cutAlone, "goes on: interrupted"]);
+      assert.lengthOf(going.asked, 1);
+    }),
+  );
+
+  it.effect("takes such a one off the list in the save that its message was never read", () =>
+    Effect.gen(function* () {
+      const database = heldDatabase();
+      const { dataFolder, fixture, message, sessionId } = yield* handedInSilence(
+        database.migrations,
+      );
+      const saved = () => [knownOf(dataFolder, message.id), isOwed(dataFolder, sessionId)] as const;
+      const { letGo, letOneThrough } = yield* database.hold;
+      yield* Queue.offer(fixture.control, notRead(message.id, false));
+      const seen = [saved()];
+      yield* Effect.repeat(
+        Effect.andThen(
+          letOneThrough,
+          Effect.sync(() => seen.push(saved())),
+        ),
+        { until: () => !isOwed(dataFolder, sessionId), times: 100 },
+      );
+      yield* letGo;
+
+      assert.deepStrictEqual(seen.at(-1), ["never handed over", false]);
+      for (const step of seen.slice(0, -1)) {
+        assert.deepStrictEqual(step, ["possibly handed over", true]);
+      }
+    }),
+  );
 
   it.effect("makes no further try of such a one where it is on again before that is due", () =>
     Effect.gen(function* () {

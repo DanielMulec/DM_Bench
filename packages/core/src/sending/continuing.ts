@@ -1,4 +1,4 @@
-import { Clock, Data, DateTime, Deferred, Duration, Effect, Option } from "effect";
+import { Data, DateTime, Deferred, Duration, Effect, Option } from "effect";
 
 import type { OwedPiece, OwedWorkKind } from "../owed-work/kinds.ts";
 import type { SessionId, Turn, TurnId } from "../shapes.ts";
@@ -153,15 +153,14 @@ const outcomeOf = (
 const savedTurnOf = (state: SendingState, sessionId: SessionId, { turn }: Continuation) =>
   turn === null ? Effect.succeedNone : state.records.turn(sessionId, turn);
 
-const whenItsTurnFailedOrNow = (saved: Turn | undefined) =>
-  saved?.end && failedUnexplained(saved)
-    ? Effect.succeed(DateTime.toEpochMillis(saved.end.at))
-    : Clock.currentTimeMillis;
+const whenItsTurnFailed = (saved: Turn | undefined) =>
+  saved?.end && failedUnexplained(saved) ? DateTime.toEpochMillis(saved.end.at) : null;
 
 const laterTry = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
   piece: Continuation,
+  lastTryOver: number,
 ): Effect.fn.Return<OwedPiece | undefined> {
   const later = piece.later === null ? 0 : piece.later === 0 ? 1 : null;
   if (later === null) {
@@ -169,7 +168,7 @@ const laterTry = Effect.fnUntraced(function* (
     return yield* leftInGitBy(state, sessionId, piece.turn);
   }
   const saved = Option.getOrUndefined(yield* savedTurnOf(state, sessionId, piece));
-  const since = yield* whenItsTurnFailedOrNow(saved);
+  const since = whenItsTurnFailed(saved) ?? lastTryOver;
   const next = { ...piece, later, turn: saved === undefined ? piece.turn : null } as const;
   return continuationPieces.owes(next, since + laterWaits[later]);
 });
@@ -209,7 +208,7 @@ export const continuingTurns = (state: SendingState): OwedWorkKind =>
       }
       return yield* leftInGitBy(state, sessionId, begun.turn);
     }),
-    onGivenUp: (sessionId, piece) => laterTry(state, sessionId, piece),
+    onGivenUp: (sessionId, piece, lastTryOver) => laterTry(state, sessionId, piece, lastTryOver),
   });
 
 /**

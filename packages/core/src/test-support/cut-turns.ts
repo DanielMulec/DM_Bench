@@ -1,16 +1,17 @@
 import { assert } from "@effect/vitest";
-import { Clock, Deferred, Effect } from "effect";
+import { Clock, Deferred, Effect, Stream } from "effect";
 import { TestClock } from "effect/testing";
 
 import type { HostClient } from "../client/connection.ts";
 import type { HarnessReport, TurnStart } from "../harness-contract.ts";
 import type { HostOptions } from "../host.ts";
+import { NotSignedIn } from "../shapes.ts";
 import type { SessionId, SessionItemId, StopReason, Turn } from "../shapes.ts";
 import { continuationPieces } from "../sending/continuation-pieces.ts";
 import { inDatabase, knownOf } from "./client-requests.ts";
 import { continuationsOwed, endsWithContinuations, goingOn, isOwed } from "./continuations.ts";
 import { killableHost } from "./host-process.ts";
-import type { adapterWith } from "./queues.ts";
+import { adapterWith } from "./queues.ts";
 import {
   breaksUnread,
   hostOfItsOwn,
@@ -203,10 +204,11 @@ export const betweenTwoTries = Effect.fnUntraced(function* (
 /**
  * The stand-in, whose first streams, as many as told, do not start until the gate is open: DM Bench's
  * messages to them wait unhanded. `came` counts the streams that came to the gate, and `left` those that
- * left it before it was open.
+ * left it before it was open. `letOneThrough` lets the one that came first through, and nobody else.
  */
 export const waitingAtAGate = (streams = Infinity, as: Parameters<typeof goingOn>[1] = worksOn) => {
   const gate = Deferred.makeUnsafe<void>();
+  const alone = Deferred.makeUnsafe<void>();
   const fixture = warmAdapterFixture();
   let came = 0;
   let left = 0;
@@ -216,11 +218,57 @@ export const waitingAtAGate = (streams = Infinity, as: Parameters<typeof goingOn
   const recordTrust = () =>
     Effect.suspend(() => {
       came += 1;
-      return came > streams ? Effect.void : Effect.onInterrupt(Deferred.await(gate), () => leaves);
+      if (came > streams) {
+        return Effect.void;
+      }
+      const opens = Deferred.await(gate);
+      return Effect.onInterrupt(
+        came === 1 ? Effect.raceFirst(opens, Deferred.await(alone)) : opens,
+        () => leaves,
+      );
     });
   const going = goingOn(fixture, as, { recordTrust });
   const open = Deferred.succeed(gate, undefined);
-  return { came: () => came, fixture, going, left: () => left, open };
+  const letOneThrough = Deferred.succeed(alone, undefined);
+  return { came: () => came, fixture, going, left: () => left, letOneThrough, open };
+};
+
+/**
+ * The stand-in, whose streams say nothing of the message they were handed until the test has them `settle`
+ * it, by their place among those that started: `read`, after which it works on, or `failed` for a reason
+ * that every start meets again. `startedIn` names the Session of each stream, in that order.
+ */
+export const settledByTheTest = (dataFolder: string) => {
+  const outcomes = new Array<Deferred.Deferred<"read" | "failed">>();
+  const asked = new Array<SessionItemId>();
+  const fixture = warmAdapterFixture();
+  const { runTurn } = fixture.module.harnessAdapter();
+  const { module } = adapterWith(fixture, {
+    runTurn: (start, inputs) => {
+      const outcome = Deferred.makeUnsafe<"read" | "failed">();
+      outcomes.push(outcome);
+      asked.push(start.message.id);
+      const reports = Stream.unwrap(
+        Effect.map(Deferred.await(outcome), (how) =>
+          how === "read"
+            ? runTurn({ ...start, message: { ...start.message, text: worksOn } }, inputs).reports
+            : Stream.fromIterable(failedFor(new NotSignedIn())(start)),
+        ),
+      );
+      return { reports, takesTurn: () => Effect.succeed(false) };
+    },
+  });
+  const sessionOf = (message: SessionItemId) =>
+    inDatabase(dataFolder, (db) =>
+      db.prepare("SELECT session_id FROM session_items WHERE id = ?").get(message),
+    )?.["session_id"];
+  return {
+    module,
+    asked,
+    startedIn: () => asked.map(sessionOf),
+    settle: (at: number, how: "read" | "failed") =>
+      Deferred.succeed(outcomes[at] ?? assert.fail("It did not start."), how),
+  };
 };
 
 /** The continuation as it was owed for the cut Turn, before any try of it. */

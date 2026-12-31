@@ -21,6 +21,7 @@ import {
 } from "./handing.ts";
 import { takingItemReports } from "./item-reports.ts";
 import { takingMessageReports } from "./message-reports.ts";
+import type { SavingStartNeverRead } from "./message-reports.ts";
 import { stoppedBeforeTheHarness, takingTurnEnds } from "./turn-ends.ts";
 import { takeTheMode } from "./taken-mode.ts";
 import { closeOpenTasks, taskOfSubagent } from "./stream-tasks.ts";
@@ -109,10 +110,10 @@ export interface StreamRun {
    */
   readonly handOver: (turn: StreamTurn, first: FirstMessage) => Effect.Effect<boolean>;
   /**
-   * Run as the Harness told that it never read the message that started the stream's Turn, before that
-   * is saved, under the permit of `taking`.
+   * Runs `save`, which saves that the Harness never read the message that started the stream's Turn, with
+   * what it is to keep in the same step. Run under the permit of `taking`.
    */
-  readonly startNeverRead: Effect.Effect<void>;
+  readonly startNeverRead: SavingStartNeverRead;
   /**
    * Turns the Session's Plan off once the Harness reported a plan approval closed with the user's
    * Approve. Run under the permit of `taking`.
@@ -404,7 +405,7 @@ export const runStream = (
       if (handed || last.started.ended()) {
         return Effect.void;
       }
-      return unread && last.stopping
+      return unread && (last.stopping || last.retryWithdrawn)
         ? last.started.take(stoppedBeforeTheHarness)
         : last.started.afterTheHarness(reported);
     });

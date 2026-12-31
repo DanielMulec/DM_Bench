@@ -57,8 +57,13 @@ export interface OwedWorkKind {
   /**
    * Settles a piece none of whose tries went through, before it leaves the list. A crash in between has
    * the next start run it again. A piece it answers is carried out in its place, with tries of its own.
+   * `lastTryOver` is when the last try failed or, where the Host ended in it, when the next start took it up.
    */
-  readonly onGivenUp?: (sessionId: SessionId, saved: string) => Effect.Effect<OwedPiece | void>;
+  readonly onGivenUp?: (
+    sessionId: SessionId,
+    saved: string,
+    lastTryOver: number,
+  ) => Effect.Effect<OwedPiece | void>;
 }
 
 export interface OwedPiece {
@@ -95,7 +100,11 @@ type OwedWorkRule<Piece> = Omit<
     piece: Piece,
     isLastTry: boolean,
   ) => Effect.Effect<OwedPiece | void, unknown>;
-  readonly onGivenUp?: (sessionId: SessionId, piece: Piece) => Effect.Effect<OwedPiece | void>;
+  readonly onGivenUp?: (
+    sessionId: SessionId,
+    piece: Piece,
+    lastTryOver: number,
+  ) => Effect.Effect<OwedPiece | void>;
 };
 
 /** The pieces of one kind as the list keeps them, apart from how they are carried out. */
@@ -148,8 +157,8 @@ export const owedPieces = <Piece, Encoded>(name: string, piece: Schema.Codec<Pie
       ...(onGivenUp === undefined
         ? null
         : {
-            onGivenUp: (sessionId, text) =>
-              Effect.flatMap(decode(text), (owed) => onGivenUp(sessionId, owed)),
+            onGivenUp: (sessionId, text, lastTryOver) =>
+              Effect.flatMap(decode(text), (owed) => onGivenUp(sessionId, owed, lastTryOver)),
           }),
     }),
   };

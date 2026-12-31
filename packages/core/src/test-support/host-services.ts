@@ -24,6 +24,7 @@ export interface Around {
   readonly records?: (records: SessionRecords["Service"]) => SessionRecords["Service"];
   readonly database?: (file: string) => ReturnType<typeof Database.layer>;
   readonly owedWork?: ReadonlyArray<OwedWorkKind>;
+  readonly settings?: (settings: BenchSettingsStore["Service"]) => BenchSettingsStore["Service"];
   readonly list?: (list: OwedWork["Service"]) => OwedWork["Service"];
 }
 
@@ -39,9 +40,11 @@ export const servicesUnderSending = (
     owedWork = [],
     receipts = asItIs,
     records = asItIs,
+    settings = asItIs,
   }: Around = {},
 ) =>
-  BenchSettingsStore.layer.pipe(
+  Layer.effect(BenchSettingsStore, Effect.map(BenchSettingsStore, settings)).pipe(
+    Layer.provide(BenchSettingsStore.layer),
     Layer.provideMerge(Snapshots.layer(dataFolder)),
     Layer.provideMerge(StoredImages.layer(dataFolder)),
     Layer.provideMerge(Settings.layer),

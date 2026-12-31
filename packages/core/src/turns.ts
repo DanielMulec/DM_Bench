@@ -348,25 +348,24 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       ),
     );
 
-  const neverRead = Effect.fnUntraced(function* (message: SessionItemId, keepEndHeld: boolean) {
-    const at = yield* Clock.currentTimeMillis;
-    yield* saving.withPermit(
-      Effect.uninterruptible(
-        Effect.suspend(() => {
-          const before = items.neverRead(message);
-          if (before === null && !messages.is(message, "neverRead")) {
-            return Effect.void;
-          }
-          const held = keepEndHeld || takenSinceTheHeldEnd || messageUntaken() ? null : heldEnd;
-          const unmark =
-            before === "handed" ? records.markNeverRead(run.sessionId, message) : Effect.void;
-          return held === null
-            ? saveChangedWith(unmark)
-            : endAt(endOnceHeldUp(held, stopping), at, unmark);
-        }),
-      ),
-    );
-  });
+  const endUnlessHeld = (keepEndHeld: boolean, at: number, keep: Effect.Effect<void>) => {
+    const held = keepEndHeld || takenSinceTheHeldEnd || messageUntaken() ? null : heldEnd;
+    return held === null ? saveChangedWith(keep) : endAt(endOnceHeldUp(held, stopping), at, keep);
+  };
+
+  const neverRead: StartedTurn["neverRead"] = (message, keepEndHeld, keep = Effect.void) =>
+    Effect.flatMap(Clock.currentTimeMillis, (at) => {
+      const noted = Effect.suspend(() => {
+        const before = items.neverRead(message);
+        if (before === null && !messages.is(message, "neverRead")) {
+          return keep;
+        }
+        const unmark =
+          before === "handed" ? records.markNeverRead(run.sessionId, message) : Effect.void;
+        return endUnlessHeld(keepEndHeld, at, records.inOneStep(Effect.andThen(unmark, keep)));
+      });
+      return saving.withPermit(Effect.uninterruptible(noted));
+    });
 
   const movesOn = (keep: Effect.Effect<void>) =>
     saving.withPermit(

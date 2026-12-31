@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Clock, DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
+import { cpus } from "node:os";
 
 import { OwedWork } from "./owed-work.ts";
 import { SessionRecords } from "./session-records.ts";
@@ -24,6 +25,7 @@ import {
   leftAlone,
   owedFor,
   rightBefore,
+  severalKilled,
   untilItsNextTryWaits,
   waitingAtAGate,
   waitingForALaterTry,
@@ -56,6 +58,15 @@ const saveNoWait = (dataFolder: string) =>
                  WHEN NEW.available_at IS NOT NULL
                  BEGIN SELECT RAISE(ABORT, 'The test saves no wait.'); END`),
   );
+
+/** Has each try fail from now on before it has a Turn. */
+const beginNoTurn = (dataFolder: string) =>
+  inDatabase(dataFolder, (db) =>
+    db.exec(`CREATE TRIGGER no_turn_begins BEFORE INSERT ON owed_work WHEN NEW.kind = 'handOver'
+               BEGIN SELECT RAISE(ABORT, 'The test begins no Turn.'); END`),
+  );
+
+const atOnce = Math.min(6, cpus().length);
 
 const failuresAt = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
@@ -161,10 +172,7 @@ describe("a later try of a continuation", { timeout: 60_000 }, () => {
         yield* stopHost;
         const [due = assert.fail("None is owed.")] = continuationsOwed(dataFolder, sessionId);
         saveNoWait(dataFolder);
-        inDatabase(dataFolder, (db) =>
-          db.exec(`CREATE TRIGGER no_turn_begins BEFORE INSERT ON owed_work WHEN NEW.kind = 'handOver'
-                   BEGIN SELECT RAISE(ABORT, 'The test begins no Turn.'); END`),
-        );
+        beginNoTurn(dataFolder);
         const { client, kill } = yield* killableHost(dataFolder, "theContinuationNeverRead");
         yield* untilSeen(client, () => continuationsOwed(dataFolder, sessionId)[0]?.tries === 1);
         yield* kill;
@@ -181,6 +189,65 @@ describe("a later try of a continuation", { timeout: 60_000 }, () => {
         assert.deepStrictEqual(left, { ...due, tries: 1, availableAt: null });
         assert.strictEqual(last.at, startedAt + 180_000);
         assert.lengthOf(going.asked, 0);
+      }),
+  );
+
+  it.effect("waits its 180 s from the failure of one that came to no Turn as the Host ran", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedWhileATurnRuns();
+      const { asked, client, nextTry } = yield* waitingForALaterTry(dataFolder, sessionId);
+      beginNoTurn(dataFolder);
+      yield* TestClock.setTime(nextTry.at);
+      yield* untilSeen(client, () => continuationsOwed(dataFolder, sessionId)[0]?.later === 1);
+      const last = yield* untilItsNextTryWaits(client, dataFolder, sessionId);
+
+      assert.strictEqual(last.at, nextTry.at + 180_000);
+      assert.lengthOf(asked, 5);
+    }),
+  );
+
+  it.effect(
+    "waits its 180 s from the Host's start also where such a one first waits behind older ones for a place",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessions } = yield* severalKilled(atOnce + 1);
+        const youngest = sessions.at(-1) ?? assert.fail("None was cut.");
+        const atTheGate = waitingAtAGate();
+        const { client, stopHost } = yield* hostNow(atTheGate.going, dataFolder);
+        yield* untilSeen(client, () => atTheGate.came() === atOnce);
+        yield* stopHost;
+        inDatabase(dataFolder, (db) =>
+          db
+            .prepare(
+              `UPDATE owed_work SET tries = 1, piece = json_set(piece, '$.later', 0)
+               WHERE session_id = ? AND kind = 'continueTurn'`,
+            )
+            .run(youngest),
+        );
+        const left = continuationsOwed(dataFolder, youngest);
+
+        const going = goingOn(warmAdapterFixture(), takenInSilence);
+        const { client: back } = yield* hostNow(going, dataFolder);
+        const startedAt = yield* Clock.currentTimeMillis;
+        yield* untilSeen(back, () => going.asked.length === atOnce);
+        yield* TestClock.adjust("29 seconds");
+        yield* back.DescribeHost();
+        const whileItWaits = continuationsOwed(dataFolder, youngest);
+        yield* untilDoneOnTheClock(
+          back,
+          () => continuationsOwed(dataFolder, youngest)[0]?.later === 1,
+        );
+        const placeFrom = yield* Clock.currentTimeMillis;
+        const last = yield* untilItsNextTryWaits(back, dataFolder, youngest);
+
+        assert.deepStrictEqual(
+          left.map(({ availableAt, later, tries, turn }) => [later, tries, turn, availableAt]),
+          [[0, 1, null, null]],
+        );
+        assert.deepStrictEqual(whileItWaits, left);
+        assert.isAtLeast(placeFrom, startedAt + 30_000);
+        assert.strictEqual(last.at, startedAt + 180_000);
+        assert.lengthOf(going.asked, atOnce);
       }),
   );
 

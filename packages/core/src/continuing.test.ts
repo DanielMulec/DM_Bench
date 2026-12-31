@@ -3,14 +3,15 @@
  * clean stop or by a kill of its process, and what of DM Bench's own message is tried again.
  */
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Deferred, Effect, Option, Queue, Stream } from "effect";
+import { DateTime, Effect, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join } from "node:path";
 
-import type { HarnessAdapter, HarnessReport, TurnStart } from "./harness-contract.ts";
+import type { HostClient } from "./client/connection.ts";
+import type { HarnessReport, TurnStart } from "./harness-contract.ts";
 import { ConversationGone, HarnessMissing, NotSignedIn, UsageLimit } from "./shapes.ts";
 import type { SessionId, WholeSession } from "./shapes.ts";
 import {
@@ -35,6 +36,7 @@ import {
   leaveRunning,
   leftAlone,
   quitWhileATurnRuns,
+  settledByTheTest,
   severalKilled,
   waitingAtAGate,
 } from "./test-support/cut-turns.ts";
@@ -811,37 +813,12 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
             );
           }
         });
-        const outcomes = new Map<number, Deferred.Deferred<"read" | "failed">>();
-        const asked = new Array<string>();
-        const fixture = warmAdapterFixture();
-        const { runTurn } = fixture.module.harnessAdapter();
-        const module: Partial<HarnessAdapter> = {
-          runTurn: (start, inputs) => {
-            const outcome = Deferred.makeUnsafe<"read" | "failed">();
-            outcomes.set(asked.length, outcome);
-            asked.push(start.message.id);
-            const reports = Stream.unwrap(
-              Effect.map(Deferred.await(outcome), (how) =>
-                how === "read"
-                  ? runTurn({ ...start, message: { ...start.message, text: worksOn } }, inputs)
-                      .reports
-                  : Stream.fromIterable(failedFor(new NotSignedIn())(start)),
-              ),
-            );
-            return { reports, takesTurn: () => Effect.succeed(false) };
-          },
-        };
-        const { client: back } = yield* hostNow(adapterWith(fixture, module), dataFolder);
-        const sessionOf = (message: string | undefined) =>
-          inDatabase(dataFolder, (db) =>
-            db.prepare("SELECT session_id FROM session_items WHERE id = ?").get(message ?? ""),
-          )?.["session_id"];
-        const settle = (at: number, how: "read" | "failed") =>
-          Deferred.succeed(outcomes.get(at) ?? assert.fail("It did not start."), how);
+        const { asked, module, settle, startedIn } = settledByTheTest(dataFolder);
+        const { client: back } = yield* hostNow({ module }, dataFolder);
         yield* untilSeen(back, () => asked.length === atOnce);
         yield* TestClock.adjust("10 seconds");
         yield* back.DescribeHost();
-        const first = asked.map(sessionOf);
+        const first = startedIn();
         yield* settle(0, "read");
         yield* untilSeen(back, () => asked.length === atOnce + 1);
         yield* TestClock.adjust("10 seconds");
@@ -852,10 +829,71 @@ describe("the continuations of several Sessions", { timeout: 60_000 }, () => {
 
         assert.sameMembers(first, cutInOrder.slice(0, atOnce));
         assert.strictEqual(afterOne, atOnce + 1);
-        assert.deepStrictEqual(
-          asked.slice(atOnce).map(sessionOf),
-          cutInOrder.slice(atOnce, atOnce + 2),
-        );
+        assert.deepStrictEqual(startedIn().slice(atOnce), cutInOrder.slice(atOnce, atOnce + 2));
+      }),
+  );
+
+  const waitingBehindAFullPool = Effect.fnUntraced(function* () {
+    const { dataFolder, sessions } = yield* severalKilled(atOnce + 2);
+    const [waiting = assert.fail("None waits."), last = assert.fail("None is last.")] =
+      sessions.slice(atOnce);
+    const { asked, module, settle, startedIn } = settledByTheTest(dataFolder);
+    const { client } = yield* hostNow({ module }, dataFolder);
+    yield* untilSeen(client, () => asked.length === atOnce);
+    assert.deepStrictEqual(
+      [waiting, last].map((id) => triesOf(dataFolder, id)),
+      [0, 0],
+    );
+    const [first = assert.fail("None started.")] = asked;
+    const freeOnePlace = Effect.andThen(
+      settle(0, "read"),
+      untilSeen(client, isConfirmed(dataFolder, first)),
+    );
+    return { asked, client, dataFolder, freeOnePlace, last, sessions, startedIn, waiting };
+  });
+
+  for (const [how, withdraw] of [
+    ["the user's Stop", (client, sessionId) => client.StopTurn({ sessionId })],
+    ["a delete of its Session", (client, sessionId) => client.DeleteSession({ sessionId })],
+  ] satisfies ReadonlyArray<
+    readonly [string, (client: HostClient, sessionId: SessionId) => Effect.Effect<void, unknown>]
+  >) {
+    it.effect(`leave the one place that is free next to the one behind one ended by ${how}`, () =>
+      Effect.gen(function* () {
+        const { asked, client, dataFolder, freeOnePlace, last, sessions, startedIn, waiting } =
+          yield* waitingBehindAFullPool();
+        yield* withdraw(client, waiting);
+        yield* untilSeen(client, () => !isOwed(dataFolder, waiting));
+        const before = asked.length;
+        yield* freeOnePlace;
+        yield* untilSeen(client, () => asked.length === atOnce + 1);
+        const started = startedIn();
+        yield* TestClock.adjust("10 minutes");
+        yield* client.DescribeHost();
+
+        assert.strictEqual(before, atOnce);
+        assert.sameMembers(started.slice(0, atOnce), sessions.slice(0, atOnce));
+        assert.strictEqual(started[atOnce], last);
+        assert.lengthOf(asked, atOnce + 1);
+      }),
+    );
+  }
+
+  it.effect(
+    "start in no place that is free once the setting was switched off while they waited, also where it is on again",
+    () =>
+      Effect.gen(function* () {
+        const { asked, client, dataFolder, freeOnePlace, last, waiting } =
+          yield* waitingBehindAFullPool();
+        yield* changeSetting(client, false);
+        const owed = [waiting, last].map((id) => isOwed(dataFolder, id));
+        yield* changeSetting(client, true);
+        yield* freeOnePlace;
+        yield* TestClock.adjust("10 minutes");
+        yield* client.DescribeHost();
+
+        assert.deepStrictEqual(owed, [false, false]);
+        assert.lengthOf(asked, atOnce);
       }),
   );
 

@@ -24,6 +24,11 @@ export interface StreamTurn {
   /** Done once `stopping` is. */
   readonly stopAsked: Deferred.Deferred<void>;
   /**
+   * Whether no other stream takes the Turn any more, as going on was switched off by when the Harness told
+   * that it never read its message. No stop: its own stream goes on with it, and takes the user's.
+   */
+  retryWithdrawn: boolean;
+  /**
    * The message the Turn started with, the user's or DM Bench's own, until the Harness reports it
    * taken; null for a Turn the Harness started, and once it is taken.
    */

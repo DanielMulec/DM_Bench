@@ -24,7 +24,7 @@ import type { SendingState } from "./state.ts";
 import { giveTurn, messagesOf, newStream, tellOutcome } from "./stream-state.ts";
 import type { OpenStream, StreamState, StreamTurn } from "./stream-state.ts";
 import { endStream } from "./stream-stops.ts";
-import { endUnhandedContinuation, noNextTryWhileOff } from "./withdrawing.ts";
+import { endUnhandedContinuation, savedAsNeverRead } from "./withdrawing.ts";
 
 export interface TurnPlace {
   readonly sessionId: SessionId;
@@ -101,6 +101,7 @@ const recordTurn = (
       stopping: false,
       stopHanded: false,
       stopAsked: Deferred.makeUnsafe(),
+      retryWithdrawn: false,
       untakenStart: message?.id ?? null,
       overtook: false,
       pendingModeRequest: null,
@@ -185,7 +186,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     ),
     hostStops: () => state.hostStops,
     handOver: (turn, first) => handOverOnce(state, stream, turn, first, place),
-    startNeverRead: noNextTryWhileOff(state, stream, sessionId),
+    startNeverRead: (save) => savedAsNeverRead(state, stream, sessionId, save),
     planApproved: Effect.uninterruptible(planOffOnceApproved(state, sessionId)),
   });
   const holdsNoMore = () => {
@@ -244,6 +245,7 @@ const handOverOnce = Effect.fnUntraced(function* (
 ) {
   if (
     turn.stopping ||
+    turn.retryWithdrawn ||
     state.hostStops ||
     Option.isNone(yield* sessionHere(state, place.sessionId))
   ) {

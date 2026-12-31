@@ -1,18 +1,25 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, Effect, Layer, Scope } from "effect";
+import { Clock, Deferred, Effect, Fiber, Layer, Queue, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { cpus } from "node:os";
 
+import type { BenchSettingsStore } from "../bench-settings.ts";
 import { OwedWork } from "../owed-work.ts";
 import type { OwedWorkKind } from "../owed-work/kinds.ts";
 import { Sending } from "../sending.ts";
 import { SessionRecords } from "../session-records.ts";
 import type { SessionId } from "../shapes.ts";
-import { newRequestId } from "../test-support/client-requests.ts";
-import { continuationsOwed, isOwed } from "../test-support/continuations.ts";
+import { inDatabase, knownOf, newRequestId } from "../test-support/client-requests.ts";
+import { continuationsOwed, goingOn, isOwed } from "../test-support/continuations.ts";
 import { severalKilled, waitingAtAGate } from "../test-support/cut-turns.ts";
 import { servicesOn } from "../test-support/host-services.ts";
-import { stopHostMovingClock } from "../test-support/warm-streams.ts";
+import type { Around } from "../test-support/host-services.ts";
+import {
+  notRead,
+  stopHostMovingClock,
+  takenInSilence,
+  warmAdapterFixture,
+} from "../test-support/warm-streams.ts";
 import { continuationPieces, oweContinuationOf } from "./continuation-pieces.ts";
 
 const atOnce = Math.min(6, cpus().length);
@@ -26,26 +33,75 @@ const until = Effect.fnUntraced(function* (done: () => boolean) {
   }
 });
 
-/** Notes which Sessions' continuations come for a place, and which are ended before they are through. */
+/**
+ * Notes which Sessions' continuations are parked in the line for a place, and which are ended before they
+ * are through. Those `heldBefore` never come to the line.
+ */
 const watchedLine = (heldBefore: ReadonlySet<SessionId>) => {
-  const came = new Set<SessionId>();
+  const parked = new Set<SessionId>();
+  const gotAPlace = new Set<SessionId>();
   const ended = new Set<SessionId>();
   const watched = (kind: OwedWorkKind): OwedWorkKind => ({
     ...kind,
-    onceThereIsRoom: (sessionId, saved, aTry) =>
-      Effect.suspend(() => {
-        came.add(sessionId);
-        return heldBefore.has(sessionId)
-          ? Effect.never
-          : (kind.onceThereIsRoom?.(sessionId, saved, aTry) ?? aTry);
-      }).pipe(Effect.onInterrupt(() => Effect.sync(() => ended.add(sessionId)))),
+    onceThereIsRoom: (sessionId, saved, aTry) => {
+      const inItsPlace = Effect.suspend(() => {
+        gotAPlace.add(sessionId);
+        parked.delete(sessionId);
+        return aTry;
+      });
+      const inLine = heldBefore.has(sessionId)
+        ? Effect.never
+        : (kind.onceThereIsRoom?.(sessionId, saved, inItsPlace) ?? inItsPlace);
+      // The race runs `inLine` until that waits, and only then what notes for what it waits.
+      const noted = Effect.suspend(() => {
+        if (!heldBefore.has(sessionId) && !gotAPlace.has(sessionId)) {
+          parked.add(sessionId);
+        }
+        return Effect.never;
+      });
+      return Effect.raceFirst(
+        Effect.onInterrupt(inLine, () => Effect.sync(() => ended.add(sessionId))),
+        noted,
+      );
+    },
   });
   const list = (owedWork: OwedWork["Service"]): OwedWork["Service"] => ({
     ...owedWork,
     add: (kind) => owedWork.add(kind.name === continuationPieces.name ? watched(kind) : kind),
   });
-  return { came, ended, list };
+  return { ended, list, parked };
 };
+
+/** Sending as the Host's start has it, on a Data Folder that a killed Host left. */
+const sendingAfterAKill = Effect.fnUntraced(function* (
+  { module }: ReturnType<typeof goingOn>,
+  dataFolder: string,
+  around: Around,
+) {
+  const adapter = module.harnessAdapter?.({
+    environmentMark: () => ({ capturesBegun: 0 }),
+    refreshEnvironment: () => Effect.void,
+  });
+  const run = yield* Scope.make();
+  yield* Effect.addFinalizer(() => stopHostMovingClock(run));
+  yield* Effect.flatMap(TestClock.withLive(Clock.currentTimeMillis), TestClock.setTime);
+  const services = yield* Layer.build(
+    servicesOn(adapter ?? assert.fail("The Slot is empty."), dataFolder, around),
+  ).pipe(Scope.provide(run));
+  return yield* Effect.gen(function* () {
+    const [records, owedWork] = yield* Effect.all([SessionRecords, OwedWork]);
+    yield* records.closeLeftOpen({
+      secondSnapshots: () => Effect.void,
+      sessionsToGoOn: owedWork.sessionsOwed(continuationPieces.name),
+      continuation: oweContinuationOf(owedWork),
+    });
+    yield* owedWork.takeUp;
+    return yield* Sending;
+  }).pipe(Effect.provideContext(services));
+});
+
+const triesOf = (dataFolder: string, sessionId: SessionId) =>
+  continuationsOwed(dataFolder, sessionId)[0]?.tries;
 
 /**
  * Sending after a start of the Host that found more cut Sessions than it starts at once: as many wait
@@ -57,29 +113,12 @@ const withALine = Effect.fnUntraced(function* (which: "parked" | "notYetInLine")
     sessions.slice(atOnce);
   const line = watchedLine(new Set(which === "parked" ? [] : [waiting]));
   const gate = waitingAtAGate();
-  const adapter = gate.going.module.harnessAdapter?.({
-    environmentMark: () => ({ capturesBegun: 0 }),
-    refreshEnvironment: () => Effect.void,
-  });
-  const run = yield* Scope.make();
-  yield* Effect.addFinalizer(() => stopHostMovingClock(run));
-  yield* Effect.flatMap(TestClock.withLive(Clock.currentTimeMillis), TestClock.setTime);
-  const services = yield* Layer.build(
-    servicesOn(adapter ?? assert.fail("The Slot is empty."), dataFolder, { list: line.list }),
-  ).pipe(Scope.provide(run));
-  const sending = yield* Effect.gen(function* () {
-    const [records, owedWork] = yield* Effect.all([SessionRecords, OwedWork]);
-    yield* records.closeLeftOpen({
-      secondSnapshots: () => Effect.void,
-      sessionsToGoOn: owedWork.sessionsOwed(continuationPieces.name),
-      continuation: oweContinuationOf(owedWork),
-    });
-    yield* owedWork.takeUp;
-    return yield* Sending;
-  }).pipe(Effect.provideContext(services));
-  yield* until(() => gate.came() === atOnce && line.came.size === atOnce + 2);
+  const sending = yield* sendingAfterAKill(gate.going, dataFolder, { list: line.list });
+  const parked = which === "parked" ? [waiting, last] : [last];
+  yield* until(() => gate.came() === atOnce && line.parked.size === parked.length);
+  assert.sameMembers([...line.parked], parked);
   assert.deepStrictEqual(
-    sessions.map((id) => continuationsOwed(dataFolder, id)[0]?.tries),
+    sessions.map((id) => triesOf(dataFolder, id)),
     [...sessions.slice(2).map(() => 1), 0, 0],
   );
   return { ...gate, dataFolder, last, line, sending, waiting };
@@ -90,43 +129,55 @@ const stopped = (sending: Sending["Service"], sessionId: SessionId) =>
 const deleted = (sending: Sending["Service"], sessionId: SessionId) =>
   sending.delete({ sessionId, requestId: newRequestId() });
 
+const assertTheLastGetsTheOnePlaceFreed = Effect.fnUntraced(function* ({
+  came,
+  dataFolder,
+  fixture,
+  going,
+  last,
+  letOneThrough,
+  open,
+  waiting,
+}: Effect.Success<ReturnType<typeof withALine>>) {
+  const triesBefore = triesOf(dataFolder, last);
+  yield* letOneThrough;
+  yield* until(() => came() === atOnce + 1);
+  assert.deepStrictEqual([triesBefore, triesOf(dataFolder, last)], [0, 1]);
+  assert.lengthOf(going.asked, 1);
+  assert.isFalse(isOwed(dataFolder, waiting));
+
+  yield* open;
+  yield* until(() => going.asked.length === atOnce + 1);
+  yield* TestClock.adjust("10 minutes");
+  assert.lengthOf(going.asked, atOnce + 1);
+  assert.lengthOf(fixture.starts, atOnce + 1);
+  assert.isFalse(isOwed(dataFolder, last));
+});
+
 describe("a continuation withdrawn before its start has a place", { timeout: 60_000 }, () => {
   for (const [how, withdraw] of [
     ["the user's Stop", stopped],
     ["a delete of its Session", deleted],
   ] as const) {
-    it.effect(`by ${how} waits no longer, and the next in line starts in its place`, () =>
+    it.effect(`by ${how} waits no longer, and the next in line gets the one place freed`, () =>
       Effect.gen(function* () {
-        const { dataFolder, fixture, going, last, left, line, open, sending, waiting } =
-          yield* withALine("parked");
-        yield* withdraw(sending, waiting);
-        yield* until(() => line.ended.has(waiting));
-        const endedAtOnce = [...line.ended];
-        const leftTheGate = left();
-        yield* open;
-        yield* until(() => going.asked.length === atOnce + 1);
-        yield* TestClock.adjust("10 minutes");
+        const start = yield* withALine("parked");
+        yield* withdraw(start.sending, start.waiting);
+        yield* until(() => start.line.ended.has(start.waiting));
+        const endedAtOnce = [...start.line.ended];
+        const leftTheGate = start.left();
+        yield* assertTheLastGetsTheOnePlaceFreed(start);
 
-        assert.deepStrictEqual([endedAtOnce, leftTheGate], [[waiting], 0]);
-        assert.lengthOf(going.asked, atOnce + 1);
-        assert.lengthOf(fixture.starts, atOnce + 1);
-        assert.isFalse(isOwed(dataFolder, waiting));
-        assert.isFalse(isOwed(dataFolder, last));
+        assert.deepStrictEqual([endedAtOnce, leftTheGate], [[start.waiting], 0]);
       }),
     );
 
     it.effect(`by ${how} holds nobody up where it was still to come to the line`, () =>
       Effect.gen(function* () {
-        const { dataFolder, going, last, line, open, sending, waiting } =
-          yield* withALine("notYetInLine");
-        yield* withdraw(sending, waiting);
-        yield* until(() => line.ended.has(waiting));
-        yield* open;
-        yield* until(() => going.asked.length === atOnce + 1);
-        yield* until(() => !isOwed(dataFolder, last));
-
-        assert.lengthOf(going.asked, atOnce + 1);
-        assert.isFalse(isOwed(dataFolder, waiting));
+        const start = yield* withALine("notYetInLine");
+        yield* withdraw(start.sending, start.waiting);
+        yield* until(() => start.line.ended.has(start.waiting));
+        yield* assertTheLastGetsTheOnePlaceFreed(start);
       }),
     );
   }
@@ -144,5 +195,84 @@ describe("a continuation withdrawn before its start has a place", { timeout: 60_
 
       assert.deepStrictEqual([going.asked, fixture.starts], [[], []]);
     }),
+  );
+});
+
+/** DM Bench's own settings, whose next reading by Sending waits, once it has read them, for the gate. */
+const heldAtItsNextReading = () => {
+  const gate = Deferred.makeUnsafe<void>();
+  const read = { holds: false, waits: false };
+  const settings = (store: BenchSettingsStore["Service"]): BenchSettingsStore["Service"] => ({
+    ...store,
+    current: Effect.tap(store.current, () => {
+      if (!read.holds) {
+        return Effect.void;
+      }
+      read.holds = false;
+      read.waits = true;
+      return Deferred.await(gate);
+    }),
+  });
+  return { goesOn: Deferred.succeed(gate, undefined), read, settings };
+};
+
+describe("a report that the Harness never read a continuation", { timeout: 60_000 }, () => {
+  it.effect(
+    "while going on is switched off is saved whole before it is on again, and only then ends the try",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessions } = yield* severalKilled(1);
+        const [sessionId = assert.fail("None was cut.")] = sessions;
+        const fixture = warmAdapterFixture();
+        const going = goingOn(fixture, takenInSilence);
+        const { goesOn, read, settings } = heldAtItsNextReading();
+        const savedAsItsTryEnds = new Array<unknown>();
+        const sending = yield* sendingAfterAKill(going, dataFolder, {
+          settings,
+          list: (owedWork) => ({
+            ...owedWork,
+            endRemoved: (id) =>
+              Effect.suspend(() => {
+                savedAsItsTryEnds.push(saved());
+                return owedWork.endRemoved(id);
+              }),
+          }),
+        });
+        yield* until(() => going.asked.length === 1);
+        const [{ message } = assert.fail("None went on.")] = going.asked;
+        const saved = () => ({
+          on: inDatabase(dataFolder, (db) =>
+            db.prepare("SELECT continue_cut_turns FROM bench_settings").get(),
+          )?.["continue_cut_turns"],
+          known: knownOf(dataFolder, message.id),
+          owed: isOwed(dataFolder, sessionId),
+        });
+        yield* sending.changeBenchSettings({ continueCutTurns: false });
+        read.holds = true;
+        yield* Queue.offer(fixture.control, notRead(message.id, true));
+        yield* until(() => read.waits);
+        const switching = yield* Effect.forkChild(
+          sending.changeBenchSettings({ continueCutTurns: true }),
+          { startImmediately: true },
+        );
+        yield* Effect.repeat(Effect.yieldNow, { times: 1000 });
+        const whileItIsTaken = saved();
+        yield* goesOn;
+        yield* Fiber.join(switching);
+        const after = saved();
+        yield* Queue.offer(fixture.control, "ends");
+        yield* TestClock.adjust("1 hour");
+
+        assert.deepStrictEqual(whileItIsTaken, {
+          on: 0,
+          known: "possibly handed over",
+          owed: true,
+        });
+        assert.deepStrictEqual(savedAsItsTryEnds, [
+          { on: 0, known: "never handed over", owed: false },
+        ]);
+        assert.deepStrictEqual(after, { on: 1, known: "never handed over", owed: false });
+        assert.lengthOf(going.asked, 1);
+      }),
   );
 });

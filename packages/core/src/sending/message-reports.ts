@@ -9,6 +9,10 @@ export type MessageReport = Extract<
   { readonly _tag: "MessageNeverRead" | "MessageTaken" }
 >;
 
+export type SavingStartNeverRead = (
+  save: (keep: Effect.Effect<void>) => Effect.Effect<void>,
+) => Effect.Effect<void>;
+
 /** The steps of a stream's run that saving what the Harness Adapter told needs. */
 export interface StreamSteps {
   readonly whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>;
@@ -32,7 +36,7 @@ export const takingMessageReports =
       stamp,
       startNeverRead,
       whileTaking,
-    }: StreamSteps & { readonly startNeverRead: Effect.Effect<void> },
+    }: StreamSteps & { readonly startNeverRead: SavingStartNeverRead },
   ) =>
   (report: MessageReport): Effect.Effect<void> =>
     Effect.suspend(() => {
@@ -58,12 +62,13 @@ export const takingMessageReports =
         );
       }
       stream.endsUnread ||= report.streamEnds;
-      const noted = Effect.suspend(() =>
-        turn.started.neverRead(report.id, report.streamEnds || stream.draining),
-      );
+      const noted = (keep: Effect.Effect<void>) =>
+        Effect.suspend(() =>
+          turn.started.neverRead(report.id, report.streamEnds || stream.draining, keep),
+        );
       if (turn !== stream.turn) {
-        return whileTaking(noted);
+        return whileTaking(noted(Effect.void));
       }
       const isItsStart = report.id === turn.first?.owed.message.id;
-      return savedWithItsEnd(turn, isItsStart ? Effect.andThen(startNeverRead, noted) : noted);
+      return savedWithItsEnd(turn, isItsStart ? startNeverRead(noted) : noted(Effect.void));
     });

@@ -41,58 +41,65 @@ export const endUnhandedContinuation = ({ streams }: SendingState, sessionId: Se
   });
 
 /**
- * Takes a continuation off the list whose message its Harness, by what it tells now, never read, where
- * going on is switched off by then. Its Turn goes to no other stream and ends as its own one says.
+ * Runs `save`, which saves that the Harness never read the message that started the stream's Turn. Where
+ * that is a continuation's and going on is switched off by then, the same save takes the continuation off
+ * the list: its Turn goes to no other stream, and runs on its own until that or a stop ends it.
  */
-export const noNextTryWhileOff = Effect.fnUntraced(function* (
+export const savedAsNeverRead = Effect.fnUntraced(function* (
   state: SendingState,
   stream: StreamState,
   sessionId: SessionId,
+  save: (keep: Effect.Effect<void>) => Effect.Effect<void>,
 ) {
   if (!isHandedContinuation(stream) || (yield* state.benchSettings.current).continueCutTurns) {
-    return;
+    return yield* save(Effect.void);
   }
-  yield* state.records.inOneStep(
-    dropContinuation(state.owedWork, sessionId, stream.turn.started.id),
-  );
-  yield* askStop(stream, "deleteOrHost");
-  yield* onceContinuationDropped(state, sessionId);
-});
+  const { turn } = stream;
+  yield* save(dropContinuation(state.owedWork, sessionId, turn.started.id));
+  turn.retryWithdrawn = true;
+  return yield* onceContinuationDropped(state, sessionId);
+}, Effect.uninterruptible);
 
 const isHanded = ({ streams }: SendingState, sessionId: SessionId): boolean => {
   const stream = streams.get(sessionId);
   return stream !== undefined && isHandedContinuation(stream);
 };
 
-const switchGoingOnOff = (state: SendingState, change: BenchSettingsChange) =>
-  state.taking.withPermit(
-    Effect.uninterruptible(
-      Effect.gen(function* () {
-        const owed = yield* state.owedWork.sessionsOwed(continuationPieces.name);
-        const withdrawn = owed.filter((sessionId) => !isHanded(state, sessionId));
-        const begunLast = withdrawn.toSorted(
-          (one, other) => Number(state.streams.has(one)) - Number(state.streams.has(other)),
-        );
-        const drops = Effect.forEach(
-          withdrawn,
-          (sessionId) => dropContinuation(state.owedWork, sessionId),
-          { discard: true },
-        );
-        yield* state.benchSettings.change(change, drops);
-        // One that has begun leaves its place to the next that still waits for one (#108).
-        for (const sessionId of begunLast) {
-          yield* endUnhandedContinuation(state, sessionId);
-          yield* onceContinuationDropped(state, sessionId);
-        }
-      }),
-    ),
+const switchGoingOnOff = Effect.fnUntraced(function* (
+  state: SendingState,
+  change: BenchSettingsChange,
+) {
+  const owed = yield* state.owedWork.sessionsOwed(continuationPieces.name);
+  const withdrawn = owed.filter((sessionId) => !isHanded(state, sessionId));
+  const begunLast = withdrawn.toSorted(
+    (one, other) => Number(state.streams.has(one)) - Number(state.streams.has(other)),
   );
+  const drops = Effect.forEach(
+    withdrawn,
+    (sessionId) => dropContinuation(state.owedWork, sessionId),
+    { discard: true },
+  );
+  yield* state.benchSettings.change(change, drops);
+  for (const sessionId of begunLast) {
+    yield* endUnhandedContinuation(state, sessionId);
+    yield* onceContinuationDropped(state, sessionId);
+  }
+});
 
 /**
- * Changes DM Bench's own settings as `Sending.changeBenchSettings` promises: the switch is one step with
- * every hand-over, under the permit of `taking`, so that a continuation is handed over before it or never.
+ * Changes DM Bench's own settings as `Sending.changeBenchSettings` promises. The switch, on or off, is one
+ * step with every hand-over and every report of a message never read, under the permit of `taking`, so
+ * that each of them comes wholly before it or wholly after it.
  */
-export const changeBenchSettings = (state: SendingState, change: BenchSettingsChange) =>
-  change.continueCutTurns === false
-    ? switchGoingOnOff(state, change)
-    : state.benchSettings.change(change);
+export const changeBenchSettings = (state: SendingState, change: BenchSettingsChange) => {
+  if (change.continueCutTurns === undefined) {
+    return state.benchSettings.change(change);
+  }
+  return state.taking.withPermit(
+    Effect.uninterruptible(
+      change.continueCutTurns
+        ? state.benchSettings.change(change)
+        : switchGoingOnOff(state, change),
+    ),
+  );
+};

@@ -19,13 +19,14 @@ export const stoppedBeforeTheHarness: TurnEnded = {
 // would meet a stop reason again, such as a Harness that is missing (#101). Each try of a continuation
 // takes a new stream (#108).
 const newStreamTakesTheTurn = (stream: StreamState, end: TurnEnded): boolean => {
-  const { first, started, stopping } = stream.turn;
+  const { first, retryWithdrawn, started, stopping } = stream.turn;
   return (
     end.stopReason === null &&
     first !== null &&
     (stream.endsUnread || first.origin._tag === "Continuation") &&
     first.mayPrepareAnotherStream &&
     !stopping &&
+    !retryWithdrawn &&
     started.reportedNeverRead(first.owed.message.id)
   );
 };
