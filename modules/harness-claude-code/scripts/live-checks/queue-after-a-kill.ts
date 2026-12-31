@@ -1,34 +1,28 @@
-import type { SessionItemId, WholeSession } from "@dm-bench/core/shapes";
-
 import { cheapestModel } from "../journey.ts";
-import { queuedMessage } from "../queue-after-a-kill-journey.ts";
+import { queuedMessage, waitsAlone } from "../queue-after-a-kill-journey.ts";
 import type { QueueAfterAKill } from "../queue-after-a-kill-journey.ts";
 import { ranOnTheCheapestModel } from "./check.ts";
 import type { Check } from "./check.ts";
 
 export const queueAfterAKillHeading = "A Host killed while a Queued Message waits:";
 
-const waitsAlone = (whole: WholeSession | undefined, id: SessionItemId): boolean =>
-  whole?.queue.messages.length === 1 &&
-  whole.queue.messages.every((message) => `${message.id}` === id && message.text === queuedMessage);
-
 export const queueAfterAKillChecks = (result: QueueAfterAKill): ReadonlyArray<Check> => {
   const { after, before, entries, queuedAs } = result;
   return [
     [
-      `a Claude Code process ran and the message waited, not held, as the Host's process ${result.pid} was killed`,
+      `the second Turn and a Claude Code process ran and the message waited, not held, as the Host's process ${result.pid} was killed`,
       result.pid !== undefined &&
         result.runningAtTheKill.length > 0 &&
-        waitsAlone(before, queuedAs) &&
-        before?.queue.held === false,
+        before.turns.length === 2 &&
+        waitsAlone(before, queuedAs, false),
     ],
     [
-      "no Claude Code process of the killed Host is left a while after",
+      "nothing the killed Host had started, Claude Code among it, is left a while after",
       result.leftAfterTheKill.length === 0,
     ],
     [
-      "after the next start the Queued Message is there and held",
-      waitsAlone(after, queuedAs) && after?.queue.held === true,
+      "after the next start the Queued Message is there and held, and still is a while later",
+      result.foundHeld && after !== undefined && waitsAlone(after, queuedAs, true),
     ],
     [
       "the Turn that ran is cut off, and no other was started",

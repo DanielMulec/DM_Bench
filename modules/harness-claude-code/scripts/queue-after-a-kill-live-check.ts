@@ -14,9 +14,12 @@ import { liveQueueAfterAKill } from "./queue-after-a-kill-journey.ts";
 const program = Effect.gen(function* () {
   yield* Console.log(`Live check of a queue whose Host is killed, on ${cheapestModel}…`);
   const plansWritten = watchPlans();
-  const result = yield* Effect.scoped(liveQueueAfterAKill(agentSdk));
+  const result = yield* Effect.scoped(liveQueueAfterAKill(agentSdk)).pipe(
+    Effect.ensuring(
+      Effect.suspend(() => tellWhatToRemove({ plans: plansWritten(), taskLists: [] })),
+    ),
+  );
   const checks = yield* report(queueAfterAKillHeading, queueAfterAKillChecks(result));
-  yield* tellWhatToRemove({ plans: plansWritten(), taskLists: [] });
   for (const left of result.leftAtTheEnd) {
     yield* Console.log(`Left after the Host stopped: ${left}`);
   }

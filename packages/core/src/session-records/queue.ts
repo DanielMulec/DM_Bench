@@ -9,6 +9,7 @@ import {
   QueuedMessageId,
   SessionQueue,
   StoredImage,
+  UserMessage,
 } from "../shapes.ts";
 import type { QueueMove, SessionId } from "../shapes.ts";
 import type { QueueChange, SentWith } from "./changes.ts";
@@ -247,25 +248,55 @@ export const queueStatements = (sql: Database["Service"]) => {
     return messagesChanged || now.messages.length > 0 ? now : null;
   });
 
-  // As in Orca, a message a crash left provably never handed over (ADR 0025) goes back ahead of those
-  // that wait, in the order they were sent, into a queue that is held (#106).
+  // Provably never handed over (ADR 0025) and in no queue. The message that started a Turn stays with
+  // that Turn's end, unless that was the Host's own stop; so does any message of a Turn the user stopped.
+  const keptFromItsQueue = sql`h.handing_at IS NULL AND h.confirmed_at IS NULL AND (
+    i.closing IS NULL OR (
+      i.closing = 'cancelled' AND (i.content ->> '$.backInQueue') IS NOT 1 AND EXISTS (
+        SELECT 1 FROM turns t WHERE t.id = i.turn_id AND t.stopping = 0 AND (
+          t.end_reason = 'hostStopped' OR t.harness_started IS NOT NULL OR EXISTS (
+            SELECT 1 FROM session_items earlier
+            WHERE earlier.session_id = i.session_id AND earlier.turn_id = i.turn_id
+              AND earlier.kind = ${UserMessage.identifier} AND earlier.position < i.position)))))`;
+
+  const sessionsToSortOut = sql`
+    SELECT h.session_id FROM message_hand_overs h
+      JOIN session_items i ON i.session_id = h.session_id AND i.id = h.item_id
+    WHERE ${keptFromItsQueue}
+    UNION SELECT q.session_id FROM queued_messages q JOIN sessions s ON s.id = q.session_id
+    WHERE s.queue_held = 0`;
+
+  // As Orca places what it recovers (#106).
   const takeBackNeverHanded = Effect.fnUntraced(function* (sessionId: SessionId) {
     const back = yield* queueFromTheirItems(
       sessionId,
       sql`${placeOfTheFirst(sql, sessionId)} - ROW_NUMBER() OVER (ORDER BY i.position DESC)`,
-      sql`h.handing_at IS NULL AND i.closing IS NULL`,
+      keptFromItsQueue,
     );
-    if (back.length === 0) {
-      return null;
+    const ids = back.map(({ id }) => id);
+    if (ids.length > 0) {
+      yield* sql`UPDATE session_items SET content = json_set(content, '$.backInQueue', json('true'))
+                 WHERE session_id = ${sessionId} AND id IN ${sql.in(ids)}`;
     }
-    yield* sql`UPDATE session_items SET content = json_set(content, '$.backInQueue', json('true'))
-               WHERE session_id = ${sessionId} AND id IN ${sql.in(back.map(({ id }) => id))}`;
-    yield* setHeld(sessionId, 1);
-    return yield* queueOf(sessionId);
+    return ids;
   });
 
-  const holdEach = sql`UPDATE sessions SET queue_held = 1
-                       WHERE id IN (SELECT session_id FROM queued_messages)`;
+  const holdIfAnyWaits = (sessionId: SessionId) =>
+    Effect.map(
+      sql`UPDATE sessions SET queue_held = 1
+          WHERE id = ${sessionId} AND queue_held = 0
+            AND EXISTS (SELECT 1 FROM queued_messages WHERE session_id = ${sessionId})
+          RETURNING id`,
+      (rows) => rows.length > 0,
+    );
 
-  return { queueOf, nextOf, messageOf, writeAndReadIfChanged, takeBackNeverHanded, holdEach };
+  return {
+    queueOf,
+    nextOf,
+    messageOf,
+    writeAndReadIfChanged,
+    sessionsToSortOut,
+    takeBackNeverHanded,
+    holdIfAnyWaits,
+  };
 };

@@ -1,16 +1,16 @@
 import { connectToHost } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
-import { SessionItemId } from "@dm-bench/core/shapes";
+import { QueuedMessageId, SessionItemId } from "@dm-bench/core/shapes";
 import type { WholeSession } from "@dm-bench/core/shapes";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, FileSystem, Redacted } from "effect";
+import { Effect, Exit, FileSystem, Redacted } from "effect";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { claudeCodeAdapter } from "../src/host.ts";
 import type { AgentSdk } from "../src/host.ts";
 import { conversationsFolderOf, throwawayWorkingFolder } from "./claude-folder.ts";
 import { heldOf } from "./held.ts";
-import { followUntil, hostProgram, turnEnded, wholeOf } from "./host-program.ts";
+import { followUntil, hostProgram, turnEnded, untilWhole, wholeOf } from "./host-program.ts";
 import { awaitStartUp } from "./journey-steps.ts";
 import { cheapPicks } from "./journey.ts";
 import { awaitGone, claudeProcesses, turnProcesses } from "./processes.ts";
@@ -27,12 +27,15 @@ type UserEntries = Effect.Success<ReturnType<typeof userEntriesOf>>;
 export interface QueueAfterAKill {
   /** The id the Host's process had from its start, by which it was killed. */
   readonly pid: number | undefined;
-  readonly queuedAs: SessionItemId;
-  /** The Session just before the Host was killed. */
-  readonly before: WholeSession | undefined;
-  /** The Session a while after the next Host started. */
+  readonly queuedAs: QueuedMessageId;
+  /** The Session just before the Host was killed: its second Turn runs and the message waits, not held. */
+  readonly before: WholeSession;
+  /** Whether the next Host was seen to hold the queue with the message. */
+  readonly foundHeld: boolean;
+  /** The Session a while after that. */
   readonly after: WholeSession | undefined;
   readonly runningAtTheKill: ReadonlyArray<string>;
+  /** What the killed Host had started and did not end by itself. */
   readonly leftAfterTheKill: ReadonlyArray<string>;
   /** The user's messages in Claude Code's conversations, after the kill and once the next Host ran. */
   readonly entries: { readonly before: UserEntries; readonly after: UserEntries };
@@ -42,6 +45,21 @@ export interface QueueAfterAKill {
   readonly turnProcesses: ReadonlyArray<string>;
   readonly leftAtTheEnd: ReadonlyArray<string>;
 }
+
+/** Whether the message alone waits in the Session's queue, held or not. */
+export const waitsAlone = (
+  { queue: { held, messages } }: WholeSession,
+  id: QueuedMessageId,
+  heldOrNot: boolean,
+): boolean =>
+  held === heldOrNot &&
+  messages.length === 1 &&
+  messages.every((message) => message.id === id && message.text === queuedMessage);
+
+const turnRuns = ({ items, turns }: WholeSession, startedBy: SessionItemId): boolean => {
+  const turnId = items.find(({ id }) => id === startedBy)?.turnId;
+  return turns.some(({ end, id }) => id === turnId && end === null);
+};
 
 const countingQueries = (sdk: AgentSdk) => {
   const started = { queries: 0 };
@@ -66,11 +84,12 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
   const workingFolder = yield* throwawayWorkingFolder();
   const conversations = conversationsFolderOf(workingFolder);
   const access = Redacted.make(randomBytes(24).toString("base64url"));
-  const queuedAs = SessionItemId.make(randomUUID());
+  const itemId = SessionItemId.make(randomUUID());
+  const queuedAs = QueuedMessageId.make(itemId);
 
   const killed = yield* Effect.scoped(
     Effect.gen(function* () {
-      const { pid, url } = yield* hostProgram(dataFolder, access);
+      const { outlivedIt, pid, url } = yield* hostProgram(dataFolder, access);
       const client = yield* connectToHost({ url, access });
       yield* client.ChangeBenchSettings({ projectTrust: false });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
@@ -87,12 +106,16 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
           ({ closing, content }) => content._tag === "AnswerText" && closing === null,
         ),
       );
-      yield* client.SendMessage({ sessionId, itemId: queuedAs, text: queuedMessage, queue: true });
-      const before = yield* wholeOf(client, sessionId);
-      return { pid, sessionId, before, runningAtTheKill: claudeProcesses() };
+      yield* client.SendMessage({ sessionId, itemId, text: queuedMessage, queue: true });
+      const before = yield* untilWhole(
+        client,
+        sessionId,
+        (whole) => turnRuns(whole, task) && waitsAlone(whole, queuedAs, false),
+      );
+      return { pid, sessionId, before, outlivedIt, runningAtTheKill: claudeProcesses() };
     }),
   );
-  const leftAfterTheKill = yield* awaitGone(killed.runningAtTheKill);
+  const leftAfterTheKill = killed.outlivedIt();
   const entriesBefore = yield* userEntriesOf(conversations);
 
   const counting = countingQueries(sdk);
@@ -105,12 +128,22 @@ export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (s
         modules: [claudeCodeAdapter({ sdk: counting.sdk })],
       });
       const client = yield* connectToHost({ url: host.url, access });
+      const found = yield* untilWhole(client, killed.sessionId, (whole) =>
+        waitsAlone(whole, queuedAs, true),
+      ).pipe(Effect.exit);
       yield* Effect.sleep(lookedAtFor);
-      return { after: yield* wholeOf(client, killed.sessionId), turnProcesses: turnProcesses() };
+      return {
+        foundHeld: Exit.isSuccess(found),
+        after: yield* wholeOf(client, killed.sessionId),
+        turnProcesses: turnProcesses(),
+      };
     }),
   );
+  const { before, pid, runningAtTheKill } = killed;
   return {
-    ...killed,
+    before,
+    pid,
+    runningAtTheKill,
     ...seen,
     queuedAs,
     leftAfterTheKill,

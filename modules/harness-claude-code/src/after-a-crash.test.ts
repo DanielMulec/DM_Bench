@@ -29,13 +29,17 @@ import {
 
 const plainAnswer = "plain-text-answer";
 
-const marksOf = (dataFolder: string, message: SessionItemId) => {
+type HandOver = "no row" | { readonly firstMark: boolean; readonly secondMark: boolean };
+
+const handOverOf = (dataFolder: string, message: SessionItemId): HandOver => {
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
   try {
     const marks = db
       .prepare("SELECT handing_at, confirmed_at FROM message_hand_overs WHERE item_id = ?")
       .get(message);
-    return [marks?.["handing_at"], marks?.["confirmed_at"]].map((mark) => typeof mark === "number");
+    return marks === undefined
+      ? "no row"
+      : { firstMark: marks["handing_at"] !== null, secondMark: marks["confirmed_at"] !== null };
   } finally {
     db.close();
   }
@@ -58,11 +62,17 @@ describe("a Host killed between a message's first mark and Claude Code reading i
         const { client: before, kill } = yield* killableHost(dataFolder, undefined, { program });
         const sessionId = yield* startSession(before, plainAnswer);
         const inDoubt = yield* send(before, sessionId, "In doubt.");
-        yield* untilStill(before, sessionId, () => marksOf(dataFolder, inDoubt)[0] === true);
+        yield* untilStill(before, sessionId, () => {
+          const handOver = handOverOf(dataFolder, inDoubt);
+          return handOver !== "no row" && handOver.firstMark;
+        });
         const queued = { sessionId, itemId: SessionItemId.make(randomUUID()), text: "Queued." };
         yield* before.SendMessage({ ...queued, queue: true });
+        const handOvers = () => [inDoubt, queued.itemId].map((id) => handOverOf(dataFolder, id));
+        const asSetUp = [{ firstMark: true, secondMark: false }, "no row"];
+        assert.deepStrictEqual(handOvers(), asSetUp);
         const signal = yield* kill;
-        const marks = marksOf(dataFolder, inDoubt);
+        assert.deepStrictEqual(handOvers(), asSetUp);
 
         const claude = completingEach(replayRecording(plainAnswer));
         const client = yield* connect(yield* hostOn(dataFolder, claude.sdk));
@@ -73,7 +83,6 @@ describe("a Host killed between a message's first mark and Claude Code reading i
         const released = yield* playUntil(client, sessionId, turnsEnded(3));
 
         assert.strictEqual(signal, "SIGKILL");
-        assert.deepStrictEqual(marks, [true, false]);
         assert.deepStrictEqual(messagesIn(atTheStart), [
           { text: "In doubt.", closing: "cancelled", hidden: false },
         ]);
@@ -92,7 +101,10 @@ describe("a Host killed between a message's first mark and Claude Code reading i
         );
         assert.strictEqual(claude.read.length, 2);
         assert.notInclude(JSON.stringify(claude.read), "In doubt.");
-        assert.deepStrictEqual(marksOf(dataFolder, inDoubt), [true, false]);
+        assert.deepStrictEqual(handOverOf(dataFolder, inDoubt), {
+          firstMark: true,
+          secondMark: false,
+        });
       }),
     { timeout: 60_000 },
   );

@@ -22,14 +22,15 @@ const isEndpointOfAHost = (url: string) => {
   return Number(port) <= 65_535 && path === connectionPath;
 };
 
+/** The address of a Host on the loopback address, with a port that can be and the path of its connection. */
+export const HostEndpoint = Schema.String.check(
+  Schema.makeFilter(isEndpointOfAHost, { expected: "the endpoint of a Host on loopback" }),
+);
+
 /** What the Host's process tells the test, a line of JSON each. */
 export const HostTold = Schema.fromJsonString(
   Schema.Union([
-    Schema.TaggedStruct("Ready", {
-      url: Schema.String.check(
-        Schema.makeFilter(isEndpointOfAHost, { expected: "the endpoint of a Host on loopback" }),
-      ),
-    }),
+    Schema.TaggedStruct("Ready", { url: HostEndpoint }),
     Schema.TaggedStruct("StreamAsked", {}),
     Schema.TaggedStruct("ReplacementWaits", {}),
     Schema.TaggedStruct("OwedWorkWaits", {}),

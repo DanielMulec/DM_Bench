@@ -85,7 +85,11 @@ export class OwedWork extends Context.Service<
      * removes its Session's: what the Session owes after it waits for none of them.
      */
     readonly endRemoved: (sessionId: SessionId) => Effect.Effect<void>;
-    /** Treats what the last run of the Host left on the list as each kind says. */
+    /** The Sessions whose list holds work of a kind that is cancelled at the Host's next start. */
+    readonly sessionsWithLost: Effect.Effect<ReadonlyArray<SessionId>>;
+    /** Cancels that work of the Session, inside the transaction that sorts out its last run. */
+    readonly cancelLost: (sessionId: SessionId) => Effect.Effect<void>;
+    /** Carries out what the last run of the Host left on the list, once what is lost of it is cancelled. */
     readonly takeUp: Effect.Effect<void>;
   }
 >()("dm-bench/core/OwedWork") {
@@ -388,14 +392,33 @@ export class OwedWork extends Context.Service<
             Effect.orDie,
           );
 
-        const cancel = Effect.fnUntraced(function* ({ name, onceCancelled }: OwedWorkKind) {
-          const cancelled = yield* sql<{ readonly session_id: SessionId }>`
-            DELETE FROM owed_work WHERE kind = ${name} RETURNING session_id`;
-          if (onceCancelled !== undefined) {
-            const sessions = new Set(cancelled.map(({ session_id }) => session_id));
-            yield* Effect.forEach(sessions, onceCancelled, { discard: true });
+        const lostKinds = () =>
+          [...kinds.values()].filter(({ atHostStart }) => atHostStart === "cancelled");
+
+        const sessionsWithLost = Effect.suspend(
+          () => sql<{ readonly session_id: SessionId }>`
+            SELECT DISTINCT session_id FROM owed_work
+            WHERE kind IN ${sql.in(lostKinds().map(({ name }) => name))}`,
+        ).pipe(
+          Effect.map((rows) => rows.map(({ session_id }) => session_id)),
+          Effect.orDie,
+        );
+
+        const cancel = Effect.fnUntraced(function* (
+          sessionId: SessionId,
+          { name, onceCancelled }: OwedWorkKind,
+        ) {
+          const cancelled = yield* sql`DELETE FROM owed_work
+            WHERE session_id = ${sessionId} AND kind = ${name} RETURNING id`;
+          if (cancelled.length > 0 && onceCancelled !== undefined) {
+            yield* onceCancelled(sessionId);
           }
         });
+
+        const cancelLost = (sessionId: SessionId) =>
+          Effect.orDie(
+            Effect.forEach(lostKinds(), (kind) => cancel(sessionId, kind), { discard: true }),
+          );
 
         const takeUp = Effect.gen(function* () {
           const listed = yield* sql`SELECT name FROM sqlite_schema
@@ -403,8 +426,6 @@ export class OwedWork extends Context.Service<
           if (listed.length === 0) {
             return;
           }
-          const lost = [...kinds.values()].filter(({ atHostStart }) => atHostStart === "cancelled");
-          yield* sql.withTransaction(Effect.forEach(lost, cancel, { discard: true }));
           const left = yield* sql<{ readonly session_id: SessionId }>`
             SELECT DISTINCT session_id FROM owed_work`;
           yield* Effect.forEach(left, ({ session_id }) => wake(session_id), { discard: true });
@@ -420,6 +441,8 @@ export class OwedWork extends Context.Service<
           isNext,
           wake,
           endRemoved,
+          sessionsWithLost,
+          cancelLost,
           takeUp,
         });
       }),

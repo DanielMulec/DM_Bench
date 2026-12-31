@@ -1,4 +1,4 @@
-import { Clock, Duration, Effect } from "effect";
+import { Clock, Console, Duration, Effect } from "effect";
 import { execFileSync } from "node:child_process";
 
 interface ProcessRow {
@@ -44,6 +44,14 @@ export const claudeProcesses = (): ReadonlyArray<string> => {
   return withDescendants(rows, new Set(claude.map((row) => row.pid))).map(described);
 };
 
+/** The processes that descend from the one with that id, as `claudeProcesses` describes them. */
+export const processesBelow = (pid: number): ReadonlyArray<string> => {
+  const root = String(pid);
+  return withDescendants(processes(), new Set([root]))
+    .filter((row) => row.pid !== root)
+    .map(described);
+};
+
 /** Whether a process, as `claudeProcesses` describes it, is Claude Code itself. */
 export const isClaudeCodeItself = (entry: string): boolean =>
   runsClaudeCodeItself(entry.replace(/^\d+ /u, ""));
@@ -86,10 +94,45 @@ const processesEndWithin = Duration.seconds(15);
 export const goneLookedForEvery = Duration.millis(200);
 
 /** Waits until none of the processes is left, or the time is up; those still left. */
-export const awaitGone = Effect.fnUntraced(function* (seen: ReadonlyArray<string>) {
-  const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(processesEndWithin);
+export const awaitGone = Effect.fnUntraced(function* (
+  seen: ReadonlyArray<string>,
+  within: Duration.Duration = processesEndWithin,
+) {
+  const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
   while (stillRunning(seen).length > 0 && (yield* Clock.currentTimeMillis) < until) {
     yield* Effect.sleep(goneLookedForEvery);
   }
   return stillRunning(seen);
+});
+
+const killIfThere = (pid: number) => {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) {
+      throw error;
+    }
+  }
+};
+
+/**
+ * Waits as `awaitGone` does, then kills those of the processes still left, each by the id it was seen
+ * with and only while that id is still the process seen; those that had to be killed.
+ */
+export const endThoseLeft = Effect.fnUntraced(function* (
+  seen: ReadonlyArray<string>,
+  within: Duration.Duration = processesEndWithin,
+) {
+  const left = yield* awaitGone(seen, within);
+  for (const entry of stillRunning(left)) {
+    const pid = pidOf(entry);
+    if (pid !== undefined) {
+      yield* Console.log(`Outlived what started it, and is killed: ${entry}`);
+      killIfThere(pid);
+    }
+  }
+  for (const entry of yield* awaitGone(left)) {
+    yield* Console.log(`Could not be killed: ${entry}`);
+  }
+  return left;
 });

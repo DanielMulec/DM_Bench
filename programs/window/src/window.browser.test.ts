@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 import type { FrameLocator, Locator } from "vite-plus/test/browser";
 
-import type { HostOptions, RunningHost } from "../test-support/hosts.ts";
+import type { HostOptions, LeftAtTheHandOver, RunningHost } from "../test-support/hosts.ts";
 import type { FileChanges } from "../test-support/repositories.ts";
 import { settingsTold, untilDeclared } from "../test-support/declarations.ts";
 import { dataCarrying, pngOfSize } from "../test-support/files.ts";
@@ -42,12 +42,15 @@ declare module "vite-plus/test/browser" {
       recording: string,
     ) => Promise<ReadonlyArray<{ readonly type: string; readonly base64: string }>>;
     saveItemOfUnknownKind: (dataFolder: string, sessionId: string) => Promise<void>;
-    /** `marked` says whether the Host had saved the message's first mark. */
+    /**
+     * Rewrites what a stopped Host saved into what a crash leaves, `marked` says whether after the
+     * message's first mark; what then stands there.
+     */
     leaveAsKilledAtTheHandOver: (
       dataFolder: string,
       message: string,
       marked: boolean,
-    ) => Promise<void>;
+    ) => Promise<LeftAtTheHandOver>;
     readByTheHarness: (url: string, message: string) => Promise<boolean>;
     copyDataFolder: (
       dataFolder: string,
@@ -2789,6 +2792,12 @@ const bubbleOf = (id: string | undefined) =>
     ?.contentDocument?.querySelector<HTMLElement>(`[data-align=end][data-item-id="${id ?? ""}"]`) ??
   undefined;
 
+/** How a message's bubble is drawn, but for its id and its text. */
+const drawnBubble = ({ id }: SessionItem) =>
+  bubbleOf(id)
+    ?.outerHTML.replace(id, "its id")
+    .replace(bubbleOf(id)?.textContent ?? "", "its text");
+
 const turnStateAround = (id: string | undefined) =>
   bubbleOf(id)?.closest("[data-turn]")?.getAttribute("data-state");
 
@@ -3204,18 +3213,35 @@ const sessionAtWork = async (recording = "second-turn") => {
 };
 
 /**
- * A Session with an ended Turn, opened again after its Host was killed as it handed over the message
- * that starts the next: before that message's first mark was saved, or once it was `marked`.
+ * A Session with an ended Turn, opened again on a simulated crash: its Host stopped, and what it saved
+ * was rewritten as a crash leaves it at the hand-over of the message that starts the next Turn, before
+ * its first mark was saved or once it was `marked`.
  */
-const openedAfterAKill = async (marked: boolean) => {
+const openedAfterSimulatedCrash = async (marked: boolean) => {
   const { host, playUntil, second, sessionId, window } = await sessionAtWork();
   await playUntil(allTurnsEnded);
   await sendIn(window, second);
-  const working = await playUntil((saved) => saved.turns.length === 2);
+  await playUntil((saved) => saved.turns.length === 2);
   await queueByHost(host, sessionId(), ["Later."]);
+  const working = await savedSession(host, sessionId());
+  const [first, last, ...others] = userMessagesIn(working);
+  if (first === undefined || last === undefined) {
+    throw new Error("The Session does not hold both messages.");
+  }
+  expect(others).toEqual([]);
+  expect(last.content).toMatchObject({ text: second });
+  expect(working?.turns.map(({ end, id }) => ({ id, ended: end !== null }))).toEqual([
+    { id: first.turnId, ended: true },
+    { id: last.turnId, ended: false },
+  ]);
+  expect(working?.queue).toMatchObject({ held: false, messages: [{ text: "Later." }] });
   await commands.stopHost(host.url);
-  const [first, last] = userMessagesIn(working);
-  await commands.leaveAsKilledAtTheHandOver(host.dataFolder, last?.id ?? "", marked);
+  expect(await commands.leaveAsKilledAtTheHandOver(host.dataFolder, last.id, marked)).toEqual({
+    openTurns: [last.turnId],
+    messageClosing: null,
+    firstMark: marked,
+    secondMark: false,
+  });
   const next = await startHost({ dataFolder: host.dataFolder });
   const again = openWindow();
   await expect
@@ -3573,35 +3599,52 @@ describe("the queue above the message box", () => {
   });
 
   it("reads Paused after a crash and lists a message never handed over first, which the conversation shows no more, nor the Turn it was to start", async () => {
-    const { address, all, first, last, next, second, window } = await openedAfterAKill(false);
+    const { address, all, first, last, next, second, window } =
+      await openedAfterSimulatedCrash(false);
 
     await expect
-      .poll(() => queuedRowsIn(all))
-      .toEqual([
-        { state: "waiting", line: second },
-        { state: "waiting", line: "Later." },
-      ]);
-    await expect.poll(() => bubbleOf(first?.id)?.dataset["state"]).toBe("saved");
-    expect(regionIn(window).getByText(second, { exact: true }).query()).toBeNull();
-    expect(bubbleOf(last?.id)).toBeUndefined();
-    expect(all("[data-turn]")).toHaveLength(1);
-    expect(regionIn(window).getByText(text("session.turn.cut")).query()).toBeNull();
+      .poll(() => ({
+        queued: queuedRowsIn(all),
+        firstBubble: bubbleOf(first.id)?.dataset["state"],
+        turns: all("[data-turn]").length,
+        lastBubble: bubbleOf(last.id),
+        lastText: regionIn(window).getByText(second, { exact: true }).query(),
+        cutLine: regionIn(window).getByText(text("session.turn.cut")).query(),
+      }))
+      .toEqual({
+        queued: [
+          { state: "waiting", line: second },
+          { state: "waiting", line: "Later." },
+        ],
+        firstBubble: "saved",
+        turns: 1,
+        lastBubble: undefined,
+        lastText: null,
+        cutLine: null,
+      });
     const saved = await savedSession(next, sessionIdIn(address()));
-    expect(userMessagesIn(saved).map(({ id }) => id)).toContain(last?.id);
+    expect(userMessagesIn(saved).map(({ id }) => id)).toContain(last.id);
   });
 
   it("shows a message possibly handed over before a crash as any other, with no mark and no control, above the Turn that was cut off", async () => {
-    const { all, first, last, second, window } = await openedAfterAKill(true);
+    const { all, first, last, second, window } = await openedAfterSimulatedCrash(true);
 
-    await expect.poll(() => bubbleOf(last?.id)?.textContent).toBe(second);
     await expect.element(regionIn(window).getByText(text("session.turn.cut"))).toBeVisible();
-    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Later." }]);
-    const drawn = (message: SessionItem | undefined) =>
-      bubbleOf(message?.id)
-        ?.outerHTML.replace(message?.id ?? "", "its id")
-        .replace(bubbleOf(message?.id)?.textContent ?? "", "its text");
-    expect(drawn(last)).toBe(drawn(first));
-    expect(bubbleOf(last?.id)?.querySelector("button")).toBeNull();
+    await expect
+      .poll(() => ({
+        queued: queuedRowsIn(all),
+        lastText: bubbleOf(last.id)?.textContent,
+        turns: all("[data-turn]").length,
+        drawnAlike: drawnBubble(first) !== undefined && drawnBubble(last) === drawnBubble(first),
+        control: bubbleOf(last.id)?.querySelector("button"),
+      }))
+      .toEqual({
+        queued: [{ state: "waiting", line: "Later." }],
+        lastText: second,
+        turns: 2,
+        drawnAlike: true,
+        control: null,
+      });
   });
 
   it("says on the row of a message that waits for the background tasks why it does, while the head reads Paused and gives no reason", async () => {

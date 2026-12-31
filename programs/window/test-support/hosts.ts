@@ -13,13 +13,14 @@ import {
   stoppingHostModules,
 } from "@dm-bench/host-program/test-modules";
 import type { UsersOwnCommand } from "@dm-bench/host-program/test-modules";
-import { Exit, ManagedRuntime, Redacted, Scope } from "effect";
+import { Exit, ManagedRuntime, Redacted, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { randomBytes, randomUUID } from "node:crypto";
 import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { SQLInputValue } from "node:sqlite";
 
 import { endRepositories, repositoryCommands } from "./repositories.ts";
 
@@ -183,22 +184,73 @@ const saveItemOfUnknownKind = (dataFolder: string, sessionId: string): void => {
   }
 };
 
-const leaveAsKilledAtTheHandOver = (dataFolder: string, message: string, marked: boolean): void => {
+/** What stands in the database once it was rewritten as a crash at a message's hand-over leaves it. */
+export interface LeftAtTheHandOver {
+  readonly openTurns: ReadonlyArray<string>;
+  readonly messageClosing: string | null;
+  readonly firstMark: boolean;
+  readonly secondMark: boolean;
+}
+
+const LeftRow = Schema.Struct({
+  closing: Schema.NullOr(Schema.String),
+  handing_at: Schema.NullOr(Schema.Int),
+  confirmed_at: Schema.NullOr(Schema.Int),
+});
+
+const leaveAsKilledAtTheHandOver = (
+  dataFolder: string,
+  message: string,
+  marked: boolean,
+): LeftAtTheHandOver => {
   refuseOtherOrRunningFolder(dataFolder);
   const db = new DatabaseSync(join(dataFolder, databaseFileName));
+  const changeOne = (what: string, statement: string, ...values: ReadonlyArray<SQLInputValue>) => {
+    const { changes } = db.prepare(statement).run(...values);
+    if (changes !== 1) {
+      throw new Error(`${changes} rows of ${what} were changed for the message "${message}".`);
+    }
+  };
   try {
-    db.prepare(
+    changeOne(
+      "the Turn",
       `UPDATE turns SET ended_at = NULL, end_reason = NULL, end_message = NULL
        WHERE id = (SELECT turn_id FROM session_items WHERE id = ?)`,
-    ).run(message);
+      message,
+    );
     db.prepare(
       `DELETE FROM session_items WHERE kind <> 'UserMessage'
          AND turn_id = (SELECT turn_id FROM session_items WHERE id = ?)`,
     ).run(message);
-    db.prepare("UPDATE session_items SET closing = NULL, raw_id = NULL WHERE id = ?").run(message);
-    db.prepare(
+    changeOne(
+      "the message",
+      "UPDATE session_items SET closing = NULL, raw_id = NULL WHERE id = ?",
+      message,
+    );
+    changeOne(
+      "the marks",
       "UPDATE message_hand_overs SET handing_at = ?, confirmed_at = NULL WHERE item_id = ?",
-    ).run(marked ? 0 : null, message);
+      marked ? 0 : null,
+      message,
+    );
+    const left = Schema.decodeUnknownSync(LeftRow)(
+      db
+        .prepare(
+          `SELECT i.closing, h.handing_at, h.confirmed_at FROM session_items i
+             JOIN message_hand_overs h ON h.session_id = i.session_id AND h.item_id = i.id
+           WHERE i.id = ?`,
+        )
+        .get(message),
+    );
+    return {
+      openTurns: db
+        .prepare("SELECT id FROM turns WHERE end_reason IS NULL")
+        .all()
+        .map(({ id }) => String(id)),
+      messageClosing: left.closing,
+      firstMark: left.handing_at !== null,
+      secondMark: left.confirmed_at !== null,
+    };
   } finally {
     db.close();
   }

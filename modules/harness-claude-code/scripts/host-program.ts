@@ -1,11 +1,14 @@
 import type { HostClient } from "@dm-bench/core/client";
-import type { SessionId, SessionItemId, SessionUpdate } from "@dm-bench/core/shapes";
-import { Data, Effect, Option, Queue, Redacted, Stream } from "effect";
+import type { SessionId, SessionItemId, SessionUpdate, WholeSession } from "@dm-bench/core/shapes";
+import { HostEndpoint } from "@dm-bench/core/test-killable-host";
+import { Data, Effect, Option, Queue, Redacted, Schema, Stream } from "effect";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 
 import { heldOf } from "./held.ts";
+import { endThoseLeft, processesBelow } from "./processes.ts";
 
 class HostProgramFailed extends Data.TaggedError("HostProgramFailed")<{
   readonly message: string;
@@ -46,6 +49,22 @@ export const wholeOf = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
+/** Asks for the whole Session until it stands as `holds` says; fails after a minute. */
+export const untilWhole = (
+  client: HostClient,
+  sessionId: SessionId,
+  holds: (whole: WholeSession) => boolean,
+) =>
+  Effect.gen(function* () {
+    for (;;) {
+      const whole = yield* wholeOf(client, sessionId);
+      if (whole !== undefined && holds(whole)) {
+        return whole;
+      }
+      yield* Effect.sleep("100 millis");
+    }
+  }).pipe(Effect.timeout("1 minute"));
+
 const killed = (child: ChildProcess) =>
   Effect.callback<void>((resume) => {
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -66,36 +85,46 @@ const killed = (child: ChildProcess) =>
     ),
   );
 
-const addressOf = (child: ChildProcess) =>
+const decodeEndpoint = Schema.decodeUnknownEffect(HostEndpoint);
+
+const addressOf = (child: ChildProcess, dataFolder: string) =>
   Effect.callback<string, HostProgramFailed>((resume) => {
-    let told = "";
-    const onData = (chunk: Buffer) => {
-      told += chunk.toString();
-      const url = /listening on (ws:\/\/\S+)\r?\n/u.exec(told)?.[1];
-      if (url !== undefined) {
-        resume(Effect.succeed(url));
+    const readiness = `DM Bench Host on ${dataFolder}, listening on `;
+    const lines = child.stdout === null ? undefined : createInterface({ input: child.stdout });
+    const onLine = (line: string) => {
+      if (line.startsWith(readiness)) {
+        resume(
+          Effect.mapError(
+            decodeEndpoint(line.slice(readiness.length)),
+            ({ message }) => new HostProgramFailed({ message: `${line}: ${message}` }),
+          ),
+        );
       }
     };
     const onEnd = (code: number | null) =>
       resume(Effect.fail(new HostProgramFailed({ message: `The Host ended with ${code}.` })));
     const onError = (error: Error) =>
       resume(Effect.fail(new HostProgramFailed({ message: error.message })));
-    child.stdout?.on("data", onData);
+    lines?.on("line", onLine);
     child.once("exit", onEnd);
     child.once("error", onError);
     return Effect.sync(() => {
-      child.stdout?.off("data", onData);
+      lines?.off("line", onLine);
       child.off("exit", onEnd);
       child.off("error", onError);
     });
   });
 
-/** The Host program in a process of its own, killed as the scope closes, by the id it had from its start. */
+/**
+ * The Host program in a process of its own, killed alone as the scope closes, by the id it had from its
+ * start. What it had started is then to end by itself; `outlivedIt` tells what did not and was killed.
+ */
 export const hostProgram = Effect.fnUntraced(function* (
   dataFolder: string,
   access: Redacted.Redacted<string>,
 ) {
   const program = join(import.meta.dirname, "../../../programs/host/src/main.ts");
+  const outlived: Array<string> = [];
   const child = yield* Effect.acquireRelease(
     Effect.sync(() =>
       spawn(
@@ -107,9 +136,16 @@ export const hostProgram = Effect.fnUntraced(function* (
         },
       ),
     ),
-    killed,
+    Effect.fnUntraced(function* (host) {
+      const { pid } = host;
+      const below = yield* Effect.exit(
+        Effect.sync(() => (pid === undefined ? [] : processesBelow(pid))),
+      );
+      yield* killed(host);
+      outlived.push(...(yield* endThoseLeft(yield* below)));
+    }),
   );
-  const url = yield* addressOf(child).pipe(
+  const url = yield* addressOf(child, dataFolder).pipe(
     Effect.timeoutOption("1 minute"),
     Effect.flatMap(
       Option.match({
@@ -119,5 +155,5 @@ export const hostProgram = Effect.fnUntraced(function* (
       }),
     ),
   );
-  return { url, pid: child.pid };
+  return { url, pid: child.pid, outlivedIt: (): ReadonlyArray<string> => outlived };
 });

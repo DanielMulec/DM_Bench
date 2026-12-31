@@ -108,21 +108,21 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     endToSave = true;
   };
 
-  const endAt = (reported: TurnEnding, at: number) => {
+  const endAt = (reported: TurnEnding, at: number, keep: Effect.Effect<void> = Effect.void) => {
     if (turn.end !== null) {
-      return Effect.void;
+      return keep;
     }
     const usage = usageOfBothEnds(heldEnd?.usage ?? null, reported.usage);
     if (!hostStopping || reported.reason !== "interrupted") {
       closeTurn({ ...reported, usage }, at);
-      return saveChanged;
+      return saveChangedWith(keep);
     }
     cutByHost = true;
     if (usage !== null) {
       turn = { ...turn, usage };
       turnChanged = true;
     }
-    return saveChanged;
+    return saveChangedWith(keep);
   };
 
   const heldEndUnlessStopped = (held: TurnEnding): TurnEnding =>
@@ -349,10 +349,11 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
             return Effect.void;
           }
           const held = keepEndHeld || takenSinceTheHeldEnd || messageUntaken() ? null : heldEnd;
-          return Effect.andThen(
-            before === "handed" ? records.markNeverRead(run.sessionId, message) : Effect.void,
-            held === null ? saveChanged : endAt(heldEndUnlessStopped(held), at),
-          );
+          const unmark =
+            before === "handed" ? records.markNeverRead(run.sessionId, message) : Effect.void;
+          return held === null
+            ? saveChangedWith(unmark)
+            : endAt(heldEndUnlessStopped(held), at, unmark);
         }),
       ),
     );

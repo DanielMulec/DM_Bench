@@ -16,6 +16,7 @@ import {
   UserMessage,
 } from "../shapes.ts";
 import type { BackgroundTaskKind, SessionId, SnapshotOutcome } from "../shapes.ts";
+import { isShownTurn } from "./shown-turns.ts";
 import type { RecordStatements } from "./statements.ts";
 
 const ChangedTurnRow = Schema.Struct({
@@ -37,6 +38,8 @@ const notARepository = (outcome: SnapshotOutcome | null | undefined): boolean =>
 
 /** Reads the light list of a Session's Turns that changed files from the Session Record. */
 export const changedTurnsStatements = (sql: Database["Service"], statements: RecordStatements) => {
+  const shown = sql.literal(isShownTurn("turns"));
+
   const changedTurns = SqlSchema.findAll({
     Request: Schema.String,
     Result: ChangedTurnRow,
@@ -47,7 +50,7 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
               json_extract(changes, '$.fileCount') AS file_count,
               json_extract(changes, '$.added') AS added,
               json_extract(changes, '$.removed') AS removed
-            FROM turns WHERE session_id = ${sessionId} AND never_began = 0)
+            FROM turns WHERE session_id = ${sessionId} AND ${shown})
           WHERE file_count > 0 ORDER BY number`,
   });
 
@@ -78,7 +81,7 @@ export const changedTurnsStatements = (sql: Database["Service"], statements: Rec
     Request: Schema.String,
     Result: Schema.Struct({ snapshots: Schema.NullOr(Schema.fromJsonString(TurnSnapshots)) }),
     execute: (sessionId) =>
-      sql`SELECT snapshots FROM turns WHERE session_id = ${sessionId} AND never_began = 0
+      sql`SELECT snapshots FROM turns WHERE session_id = ${sessionId} AND ${shown}
           ORDER BY started_at DESC, rowid DESC LIMIT 1`,
   });
 

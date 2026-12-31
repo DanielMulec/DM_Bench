@@ -86,10 +86,10 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
 
   const cutting = yield* Effect.scoped(
     Effect.gen(function* () {
-      const url =
+      const { outlivedIt, url } =
         options.how === "stop"
-          ? (yield* hostHere).url
-          : (yield* hostProgram(dataFolder, access)).url;
+          ? { url: (yield* hostHere).url, outlivedIt: () => [] }
+          : yield* hostProgram(dataFolder, access);
       const client = yield* connectToHost({ url, access });
       const project = yield* client.ProjectForFolder({ folder: workingFolder });
       const session = yield* client.StartSession({ projectId: project.id });
@@ -102,13 +102,16 @@ export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
       yield* followUntil(client, session.id, cutDue(task, options.when));
       return {
         sessionId: session.id,
+        outlivedIt,
         runningAtCut: claudeProcesses(),
         cutAt: yield* Clock.currentTimeMillis,
       };
     }),
   );
   const { cutAt } = cutting;
-  const leftAfterCut = yield* awaitGone(cutting.runningAtCut);
+  const leftAfterCut = [
+    ...new Set([...cutting.outlivedIt(), ...(yield* awaitGone(cutting.runningAtCut))]),
+  ];
 
   const { after, cut } = yield* Effect.scoped(
     Effect.gen(function* () {

@@ -419,8 +419,8 @@ export const coreMigrations: ReadonlyArray<Migration> = [
   owedWorkOfEveryKind,
   /**
    * `turns.never_began`: 1 for a Turn whose messages were provably never handed over, which the
-   * Session Record keeps and no Client is told of. A message from before `picks` and `plan` were
-   * kept gets what its Session is set to, with which it can wait as a Queued Message.
+   * Session Record keeps and no Client is told of. What a message without `picks` and `plan` was sent
+   * with is not known: one that can still wait as a Queued Message needs both, so it gets its Session's.
    */
   {
     id: 25,
@@ -440,7 +440,7 @@ export const coreMigrations: ReadonlyArray<Migration> = [
             WHERE i.session_id = message_hand_overs.session_id
               AND i.id = message_hand_overs.item_id),
           plan = (SELECT s.plan FROM sessions s WHERE s.id = message_hand_overs.session_id)
-        WHERE picks IS NULL
+        WHERE picks IS NULL AND handing_at IS NULL AND confirmed_at IS NULL
       `;
     }),
   },

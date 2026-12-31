@@ -4,7 +4,7 @@
  * its process had from its start.
  */
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Duration, Effect, Exit, Fiber, Schema, Stream } from "effect";
+import { Deferred, Duration, Effect, Exit, Fiber, Option, Queue, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { existsSync } from "node:fs";
 import { createServer } from "node:net";
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { whileConnectionLost } from "./client/connection.ts";
 import type { HostClient } from "./client/connection.ts";
 import { hostImagesOf } from "./client/images.ts";
-import { connectionPath, SessionId, SnapshotTaken, TurnSnapshots } from "./shapes.ts";
+import { connectionPath, SessionId, SnapshotTaken, TurnChanges, TurnSnapshots } from "./shapes.ts";
 import type { SessionItemId, WholeSession } from "./shapes.ts";
 import { coreMigrations } from "./host.ts";
 import { OwedWork } from "./owed-work.ts";
@@ -27,16 +27,21 @@ import { servicesOn } from "./test-support/host-services.ts";
 import { untilDeclared } from "./test-support/settings.ts";
 import {
   access,
+  breaksUnread,
   connect,
   endsOf,
+  failsInSilence,
   hostAt,
   hostOfItsOwn,
+  itsWords,
   newSession,
+  notRead,
   send,
   throwawayDataFolder,
   toMillis,
   untilEnded,
   untilSeen,
+  untilWhole,
   warmAdapterFixture,
   wholeOf,
   worksOn,
@@ -88,18 +93,44 @@ const killedBeforeTheFirstMark = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const { client, kill } = yield* killableHost(dataFolder, "theNextMessage");
   const sessionId = yield* newSession(client);
-  yield* send(client, sessionId, "Hello.");
+  const answered = yield* send(client, sessionId, "Hello.");
   yield* untilEnded(client, sessionId, 1);
   yield* untilDeclared(client, sessionId);
   yield* client.ChangeSessionSettings({ sessionId, picks: { model: "big" } });
   const starting = yield* send(client, sessionId, "Start.");
   yield* client.ChangeSessionSettings({ sessionId, picks: { model: null } });
-  yield* queue(client, sessionId, "Queued before.");
+  const queuedBefore = yield* queue(client, sessionId, "Queued before.");
   const sentInto = yield* send(client, sessionId, "And this.");
-  yield* queue(client, sessionId, "Queued after.");
+  const queuedAfter = yield* queue(client, sessionId, "Queued after.");
+  const known = () =>
+    [answered, starting, sentInto, queuedBefore, queuedAfter].map((id) => knownOf(dataFolder, id));
+  const asSetUp = [
+    "confirmed",
+    "never handed over",
+    "never handed over",
+    "no message",
+    "no message",
+  ];
+  assert.deepStrictEqual(known(), asSetUp);
   yield* kill;
+  assert.deepStrictEqual(known(), asSetUp);
   return { dataFolder, sessionId, starting, sentInto };
 });
+
+/** What the Host's next start changes of the queue and the owed work, over all Sessions. */
+const recoveredOf = (dataFolder: string) =>
+  inDatabase(dataFolder, (db) => {
+    const column = (query: string) =>
+      db
+        .prepare(query)
+        .all()
+        .map(({ found }) => found);
+    return {
+      held: column("SELECT queue_held AS found FROM sessions ORDER BY rowid"),
+      waiting: column("SELECT text AS found FROM queued_messages ORDER BY place"),
+      owed: column("SELECT kind AS found FROM owed_work ORDER BY id"),
+    };
+  });
 
 describe("a message with no first mark as the Host was killed", { timeout: 60_000 }, () => {
   it.effect(
@@ -181,17 +212,13 @@ describe("a message with no first mark as the Host was killed", { timeout: 60_00
   it.effect("waits once however often the Host starts, also where a start broke off", () =>
     Effect.gen(function* () {
       const { dataFolder, sessionId } = yield* killedBeforeTheFirstMark();
+      const leftByTheKill = recoveredOf(dataFolder);
       inDatabase(dataFolder, (db) =>
         db.exec(`CREATE TRIGGER break_off BEFORE UPDATE OF end_reason ON turns
                  BEGIN SELECT RAISE(ABORT, 'The start breaks off.'); END`),
       );
       const brokenOff = yield* Effect.exit(Effect.scoped(hostAt(warmAdapterFixture(), dataFolder)));
-      const leftWaiting = inDatabase(dataFolder, (db) =>
-        db
-          .prepare("SELECT text FROM queued_messages ORDER BY place")
-          .all()
-          .map(({ text }) => text),
-      );
+      const leftByTheStart = recoveredOf(dataFolder);
       inDatabase(dataFolder, (db) => db.exec("DROP TRIGGER break_off"));
 
       const seen = yield* Effect.forEach([1, 2], () =>
@@ -204,12 +231,43 @@ describe("a message with no first mark as the Host was killed", { timeout: 60_00
       );
 
       assert.isTrue(Exit.isFailure(brokenOff));
-      assert.deepStrictEqual(leftWaiting, ["Queued before.", "Queued after."]);
+      assert.deepStrictEqual(leftByTheKill, {
+        held: [0],
+        waiting: ["Queued before.", "Queued after."],
+        owed: ["handOver", "handOver"],
+      });
+      assert.deepStrictEqual(leftByTheStart, leftByTheKill);
+      assert.deepStrictEqual(recoveredOf(dataFolder), {
+        held: [1],
+        waiting: ["Start.", "And this.", "Queued before.", "Queued after."],
+        owed: [],
+      });
       assert.deepStrictEqual(seen[1], seen[0]);
       assert.deepStrictEqual(seen.map(waitingIn), [
         { held: true, texts: ["Start.", "And this.", "Queued before.", "Queued after."] },
         { held: true, texts: ["Start.", "And this.", "Queued before.", "Queued after."] },
       ]);
+    }),
+  );
+
+  it.effect("waits in the queue also where an earlier start closed it with its Turn", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* killedBeforeTheFirstMark();
+      inDatabase(dataFolder, (db) =>
+        db.exec(`UPDATE session_items SET closing = 'cancelled' WHERE closing IS NULL;
+                 UPDATE turns SET end_reason = 'hostStopped', ended_at = started_at
+                 WHERE end_reason IS NULL`),
+      );
+
+      const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+      const whole = yield* wholeOf(client, sessionId);
+
+      assert.deepStrictEqual(waitingIn(whole), {
+        held: true,
+        texts: ["Start.", "And this.", "Queued before.", "Queued after."],
+      });
+      assert.deepStrictEqual(textsIn(whole), ["Hello."]);
+      assert.deepStrictEqual(endsOf(whole), ["completed"]);
     }),
   );
 
@@ -223,13 +281,11 @@ describe("a message with no first mark as the Host was killed", { timeout: 60_00
       const sessionId = yield* newSession(client);
       yield* send(client, sessionId, "Hello.");
       yield* untilEnded(client, sessionId, 1);
-      yield* client.SendMessage({
-        sessionId,
-        itemId: newMessageId(),
-        text: "Look.",
-        images: [named.id],
-      });
+      const itemId = newMessageId();
+      yield* client.SendMessage({ sessionId, itemId, text: "Look.", images: [named.id] });
+      assert.strictEqual(knownOf(dataFolder, itemId), "never handed over");
       yield* kill;
+      assert.strictEqual(knownOf(dataFolder, itemId), "never handed over");
       // The killed Host ran on the real clock, the next one runs on the test's.
       inDatabase(dataFolder, (db) => db.exec("UPDATE stored_files SET stored_at = 0"));
       const isStored = (id: string) => existsSync(join(dataFolder, filesFolderName, id));
@@ -297,9 +353,11 @@ const killedInATurn = Effect.fnUntraced(function* () {
   yield* untilSeen(client, () => knownOf(dataFolder, inDoubt) === "possibly handed over");
   yield* queue(client, sessionId, "Queued.");
   const neverHanded = yield* send(client, sessionId, "Never handed over.");
+  const known = () => [starting, inDoubt, neverHanded].map((id) => knownOf(dataFolder, id));
+  const asSetUp = ["confirmed", "possibly handed over", "never handed over"];
+  assert.deepStrictEqual(known(), asSetUp);
   yield* kill;
-  const known = [starting, inDoubt, neverHanded].map((id) => knownOf(dataFolder, id));
-  assert.deepStrictEqual(known, ["confirmed", "possibly handed over", "never handed over"]);
+  assert.deepStrictEqual(known(), asSetUp);
   return { dataFolder, sessionId, starting, inDoubt, neverHanded };
 });
 
@@ -366,6 +424,271 @@ describe("the messages of a Turn that ran as the Host was killed", { timeout: 60
   );
 });
 
+/** Leaves the message as one whose first mark was taken back, and that alone was saved of it. */
+const takeTheFirstMarkBack = (dataFolder: string, id: SessionItemId) => {
+  const { changes } = inDatabase(dataFolder, (db) =>
+    db.prepare("UPDATE message_hand_overs SET handing_at = NULL WHERE item_id = ?").run(id),
+  );
+  assert.strictEqual(changes, 1);
+  assert.strictEqual(knownOf(dataFolder, id), "never handed over");
+};
+
+/**
+ * A Session killed with its Host once its Turn had failed: a message sent into that Turn was given to
+ * the Harness Adapter, which said nothing of it, and another waits in the queue.
+ */
+const killedAfterAFailedTurn = Effect.fnUntraced(function* () {
+  const dataFolder = yield* throwawayDataFolder;
+  const { client, kill } = yield* killableHost(dataFolder);
+  const sessionId = yield* newSession(client);
+  const starting = yield* send(client, sessionId, worksOn);
+  yield* untilSeen(client, () => knownOf(dataFolder, starting) === "confirmed");
+  yield* queue(client, sessionId, "Queued.");
+  const followUp = yield* send(client, sessionId, failsInSilence);
+  const failed = yield* untilEnded(client, sessionId, 1);
+  assert.deepStrictEqual(endsOf(failed), ["failed"]);
+  assert.deepStrictEqual(waitingIn(failed), { held: true, texts: ["Queued."] });
+  const known = () => [starting, followUp].map((id) => knownOf(dataFolder, id));
+  assert.deepStrictEqual(known(), ["confirmed", "possibly handed over"]);
+  yield* kill;
+  assert.deepStrictEqual(known(), ["confirmed", "possibly handed over"]);
+  return { dataFolder, sessionId, followUp };
+});
+
+describe("a message sent into a Turn that had ended as the Host was killed", () => {
+  it.effect(
+    "waits first in the held queue where its first mark was taken back and its return not saved, once however often the Host starts",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, followUp, sessionId } = yield* killedAfterAFailedTurn();
+        takeTheFirstMarkBack(dataFolder, followUp);
+
+        const seen = yield* Effect.forEach([1, 2], () =>
+          Effect.gen(function* () {
+            const { client, stopHost } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+            const whole = yield* wholeOf(client, sessionId);
+            yield* stopHost;
+            return whole;
+          }),
+        );
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        yield* send(client, sessionId, "Now.");
+        const released = yield* untilEnded(client, sessionId, 4);
+
+        assert.deepStrictEqual(seen[1], seen[0]);
+        assert.deepStrictEqual(seen.map(waitingIn), [
+          { held: true, texts: [failsInSilence, "Queued."] },
+          { held: true, texts: [failsInSilence, "Queued."] },
+        ]);
+        assert.deepStrictEqual(seen.map(textsIn), [[worksOn], [worksOn]]);
+        assert.deepStrictEqual(seen.map(endsOf), [["failed"], ["failed"]]);
+        assert.deepStrictEqual(handedTo(fixture), ["Now.", failsInSilence, "Queued."]);
+        assert.deepStrictEqual(textsIn(released), [worksOn, "Now.", failsInSilence, "Queued."]);
+      }),
+    { timeout: 60_000 },
+  );
+
+  it.effect(
+    "stays in the conversation where it was possibly handed over, or its Turn was stopped by the user",
+    () =>
+      Effect.gen(function* () {
+        const inDoubt = yield* killedAfterAFailedTurn();
+        const stopped = yield* killedAfterAFailedTurn();
+        takeTheFirstMarkBack(stopped.dataFolder, stopped.followUp);
+        inDatabase(stopped.dataFolder, (db) => db.exec("UPDATE turns SET stopping = 1"));
+
+        for (const { dataFolder, sessionId } of [inDoubt, stopped]) {
+          const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+          const whole = yield* wholeOf(client, sessionId);
+
+          assert.deepStrictEqual(waitingIn(whole), { held: true, texts: ["Queued."] });
+          assert.deepStrictEqual(textsIn(whole), [worksOn, failsInSilence]);
+        }
+      }),
+    { timeout: 60_000 },
+  );
+
+  it.effect("stays with its Turn where it started that Turn, which failed and says why", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { client: before, kill } = yield* killableHost(dataFolder);
+      const sessionId = yield* newSession(before);
+      const unread = yield* send(before, sessionId, breaksUnread);
+      const failed = yield* untilEnded(before, sessionId, 1);
+      assert.strictEqual(knownOf(dataFolder, unread), "never handed over");
+      yield* kill;
+      assert.strictEqual(knownOf(dataFolder, unread), "never handed over");
+
+      const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+      const whole = yield* wholeOf(client, sessionId);
+
+      assert.deepStrictEqual(whole, failed);
+      assert.strictEqual(whole.turns[0]?.end?.message, itsWords);
+      assert.deepStrictEqual(textsIn(whole), [breaksUnread]);
+      assert.deepStrictEqual(whole.queue.messages, []);
+    }),
+  );
+
+  it.effect(
+    "keeps its first mark where its return to the queue could not be saved with the report that it was never read",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const fixture = warmAdapterFixture();
+        const { client, stopHost } = yield* hostOfItsOwn(fixture, dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, worksOn);
+        const followUp = yield* send(client, sessionId, failsInSilence);
+        yield* untilEnded(client, sessionId, 1);
+        assert.strictEqual(knownOf(dataFolder, followUp), "possibly handed over");
+        inDatabase(dataFolder, (db) =>
+          db.exec(`CREATE TRIGGER break_off BEFORE INSERT ON queued_messages
+                   BEGIN SELECT RAISE(ABORT, 'The save breaks off.'); END`),
+        );
+
+        yield* Queue.offer(fixture.control, notRead(followUp, false));
+        yield* untilSeen(client, () => fixture.seen.open === 0);
+        const known = knownOf(dataFolder, followUp);
+        yield* stopHost;
+        inDatabase(dataFolder, (db) => db.exec("DROP TRIGGER break_off"));
+        const { client: again } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+        const whole = yield* wholeOf(again, sessionId);
+
+        assert.strictEqual(known, "possibly handed over");
+        assert.deepStrictEqual(textsIn(whole), [worksOn, failsInSilence]);
+        assert.deepStrictEqual(whole.queue.messages, []);
+      }),
+  );
+});
+
+const twoFilesChanged = Schema.encodeSync(Schema.fromJsonString(TurnChanges))(
+  new TurnChanges({ files: [], fileCount: 2, added: 3, removed: 1 }),
+);
+
+describe("a Turn that never began, before one that changed files", () => {
+  it.effect("takes no number in the list of the Turns that changed files", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const {
+        client: before,
+        kill,
+        untilReplacementWaits,
+      } = yield* killableHost(dataFolder, "theProcessAtAReplacement");
+      const sessionId = yield* newSession(before);
+      const unread = yield* send(before, sessionId, breaksUnread);
+      yield* untilReplacementWaits;
+      assert.strictEqual(knownOf(dataFolder, unread), "never handed over");
+      yield* kill;
+      assert.strictEqual(knownOf(dataFolder, unread), "never handed over");
+      const neverBegan = openTurnIn(dataFolder);
+
+      const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+      yield* send(client, sessionId, worksOn);
+      const [visible] = (yield* untilWhole(client, sessionId, ({ turns }) => turns.length === 1))
+        .turns;
+      const { changes } = inDatabase(dataFolder, (db) =>
+        db.prepare("UPDATE turns SET changes = ?").run(twoFilesChanged),
+      );
+      const listed = yield* client.OpenChangedTurns({ sessionId }).pipe(Stream.runHead);
+
+      assert.strictEqual(changes, 2);
+      assert.notStrictEqual<string | undefined>(visible?.id, neverBegan);
+      assert.deepStrictEqual(
+        Option.getOrThrow(listed).turns.map(({ id, number }) => ({ id, number })),
+        [{ id: visible?.id, number: 1 }],
+      );
+    }),
+  );
+});
+
+describe("a Session with nothing open as the Host was killed", () => {
+  it.effect("has its queue held and its lost owed work cancelled all the same", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const { client: before, kill } = yield* killableHost(dataFolder);
+      const queueing = yield* newSession(before);
+      const owing = yield* newSession(before);
+      for (const sessionId of [queueing, owing]) {
+        yield* send(before, sessionId, "Hello.");
+        yield* untilEnded(before, sessionId, 1);
+      }
+      yield* kill;
+      inDatabase(dataFolder, (db) => {
+        db.prepare(
+          `INSERT INTO queued_messages (session_id, id, place, text, images, sent_by, picks, plan)
+           VALUES (?, ?, 9, 'Queued.', '[]', 'window', '{}', 0)`,
+        ).run(queueing, newMessageId());
+        db.exec("DELETE FROM owed_work");
+        db.prepare("INSERT INTO owed_work (session_id, kind, piece) VALUES (?, 'handOver', ?)").run(
+          owing,
+          JSON.stringify({ message: newMessageId() }),
+        );
+      });
+      const left = recoveredOf(dataFolder);
+
+      const fixture = warmAdapterFixture();
+      yield* hostOfItsOwn(fixture, dataFolder);
+
+      assert.deepStrictEqual(left, { held: [0, 0], waiting: ["Queued."], owed: ["handOver"] });
+      assert.deepStrictEqual(recoveredOf(dataFolder), {
+        held: [1, 0],
+        waiting: ["Queued."],
+        owed: [],
+      });
+      assert.deepStrictEqual(handedTo(fixture), []);
+    }),
+  );
+});
+
+describe("a title owed to the stream that a killed Host had open", () => {
+  it.effect(
+    "is owed to the conversation's file in the step that sorts its Session out, whole or not at all, and is written there once",
+    () =>
+      Effect.gen(function* () {
+        const { dataFolder, sessionId } = yield* killedBeforeTheFirstMark();
+        inDatabase(dataFolder, (db) => {
+          db.prepare(
+            "INSERT INTO owed_work (session_id, kind, piece) VALUES (?, 'nameOnStream', ?)",
+          ).run(sessionId, JSON.stringify({ stream: "of-the-killed-host" }));
+          db.exec(`UPDATE sessions SET title = 'Renamed.', title_revision = title_revision + 1;
+                   CREATE TRIGGER break_off BEFORE INSERT ON owed_work WHEN new.kind = 'nameIntoFile'
+                   BEGIN SELECT RAISE(ABORT, 'The start breaks off.'); END`);
+        });
+        const names = new Array<string>();
+        const fixture = warmAdapterFixture(undefined, undefined, {
+          namesOnStream: true,
+          nameConversation: ({ name }) => Effect.sync(() => void names.push(name)),
+        });
+        const leftByTheKill = recoveredOf(dataFolder);
+
+        const brokenOff = yield* Effect.exit(Effect.scoped(hostAt(fixture, dataFolder)));
+        const leftByTheStart = recoveredOf(dataFolder);
+        const namedByThen = [...names];
+        inDatabase(dataFolder, (db) => db.exec("DROP TRIGGER break_off"));
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const waiting = waitingIn(yield* wholeOf(client, sessionId));
+        yield* untilSeen(client, () => recoveredOf(dataFolder).owed.length === 0);
+
+        assert.isTrue(Exit.isFailure(brokenOff));
+        assert.deepStrictEqual(leftByTheKill, {
+          held: [0],
+          waiting: ["Queued before.", "Queued after."],
+          owed: ["handOver", "handOver", "nameOnStream"],
+        });
+        assert.deepStrictEqual(leftByTheStart, leftByTheKill);
+        assert.deepStrictEqual(namedByThen, []);
+        assert.deepStrictEqual(waiting, {
+          held: true,
+          texts: ["Start.", "And this.", "Queued before.", "Queued after."],
+        });
+        assert.deepStrictEqual(names, ["Renamed."]);
+        assert.deepStrictEqual(handedTo(fixture), []);
+      }),
+    { timeout: 60_000 },
+  );
+});
+
 /** A port of the loopback address that was free a moment ago. */
 const freePort = Effect.callback<number>((resume) => {
   const server = createServer();
@@ -392,14 +715,19 @@ describe("a Client Request that arrives while the Host sorts out its last run", 
         const dataFolder = yield* throwawayDataFolder;
         const { client: before, kill } = yield* killableHost(dataFolder);
         const sessions: Array<SessionId> = [];
+        const working: Array<SessionItemId> = [];
         for (const text of ["One.", "Two."]) {
           const sessionId = yield* newSession(before);
           const started = yield* send(before, sessionId, worksOn);
           yield* untilSeen(before, () => knownOf(dataFolder, started) === "confirmed");
           yield* queue(before, sessionId, text);
           sessions.push(sessionId);
+          working.push(started);
         }
+        const known = () => working.map((id) => knownOf(dataFolder, id));
+        assert.deepStrictEqual(known(), ["confirmed", "confirmed"]);
         yield* kill;
+        assert.deepStrictEqual(known(), ["confirmed", "confirmed"]);
         const left = newestChanges(dataFolder);
 
         const [port, database, fixture] = [yield* freePort, heldDatabase(), warmAdapterFixture()];
@@ -456,22 +784,23 @@ describe("a Client Request that arrives while the Host sorts out its last run", 
   );
 });
 
+const contentOf = (text: string) =>
+  JSON.stringify({ _tag: "UserMessage", text, sentBy: "window", images: [] });
+
 describe("a message left by a DM Bench that did not keep what it was sent with", () => {
-  it.effect("waits with what its Session is set to", () =>
-    Effect.gen(function* () {
-      const dataFolder = yield* throwawayDataFolder;
-      const beforeTheQueue = coreMigrations.slice(0, 22);
-      yield* Effect.scoped(hostAt(warmAdapterFixture(), dataFolder, beforeTheQueue));
-      const sessionId = SessionId.make("a1000000-0000-4000-8000-000000000000");
-      const itemId: SessionItemId = newMessageId();
-      const content = JSON.stringify({
-        _tag: "UserMessage",
-        text: "Hello.",
-        sentBy: "window",
-        images: [],
-      });
-      inDatabase(dataFolder, (db) =>
-        db.exec(`
+  it.effect.each([22, 23, 24])(
+    "waits with what its Session is set to, and one handed over is left as it was, on data of version %i",
+    (version) =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        yield* Effect.scoped(
+          hostAt(warmAdapterFixture(), dataFolder, coreMigrations.slice(0, version)),
+        );
+        const sessionId = SessionId.make("a1000000-0000-4000-8000-000000000000");
+        const itemId = newMessageId();
+        const [confirmed, inDoubt] = [newMessageId(), newMessageId()];
+        inDatabase(dataFolder, (db) =>
+          db.exec(`
           INSERT INTO projects (id, folder) VALUES ('a-project', '/Users/someone/code/app');
           INSERT INTO sessions (id, project_id, changed_at) VALUES ('${sessionId}', 'a-project', 1);
           INSERT INTO harness_option_picks (session_id, harness, option, value)
@@ -480,23 +809,49 @@ describe("a message left by a DM Bench that did not keep what it was sent with",
             VALUES ('a-conversation', '${sessionId}', 'warm');
           INSERT INTO turns (id, session_id, harness_conversation_id, started_at)
             VALUES ('a-turn', '${sessionId}', 'a-conversation', 1000);
-          INSERT INTO session_items (session_id, id, kind, turn_id, position, content)
-            VALUES ('${sessionId}', '${itemId}', 'UserMessage', 'a-turn', 0, '${content}');
-          INSERT INTO message_hand_overs (session_id, item_id) VALUES ('${sessionId}', '${itemId}')`),
-      );
+          INSERT INTO turns
+              (id, session_id, harness_conversation_id, started_at, ended_at, end_reason)
+            VALUES ('before-it', '${sessionId}', 'a-conversation', 500, 600, 'completed');
+          INSERT INTO session_items (session_id, id, kind, turn_id, position, closing, content)
+            VALUES
+              ('${sessionId}', '${confirmed}', 'UserMessage', 'before-it', 0, 'completed',
+                '${contentOf("Confirmed.")}'),
+              ('${sessionId}', '${inDoubt}', 'UserMessage', 'before-it', 1, 'cancelled',
+                '${contentOf("In doubt.")}'),
+              ('${sessionId}', '${itemId}', 'UserMessage', 'a-turn', 2, NULL,
+                '${contentOf("Hello.")}');
+          INSERT INTO message_hand_overs (session_id, item_id, handing_at, confirmed_at)
+            VALUES ('${sessionId}', '${confirmed}', 500, 501),
+              ('${sessionId}', '${inDoubt}', 502, NULL),
+              ('${sessionId}', '${itemId}', NULL, NULL)`),
+        );
 
-      const fixture = warmAdapterFixture();
-      const { client } = yield* hostOfItsOwn(fixture, dataFolder);
-      const waiting = yield* wholeOf(client, sessionId);
-      yield* send(client, sessionId, "Now.");
-      const whole = yield* untilEnded(client, sessionId, 2);
+        const fixture = warmAdapterFixture();
+        const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+        const waiting = yield* wholeOf(client, sessionId);
+        yield* send(client, sessionId, "Now.");
+        const whole = yield* untilEnded(client, sessionId, 3);
+        const sentWith = inDatabase(dataFolder, (db) =>
+          [confirmed, inDoubt, itemId].map((id) => ({
+            ...db
+              .prepare(
+                "SELECT handing_at, confirmed_at, picks, plan FROM message_hand_overs WHERE item_id = ?",
+              )
+              .get(id),
+          })),
+        );
 
-      assert.deepStrictEqual(waitingIn(waiting), { held: true, texts: ["Hello."] });
-      assert.deepStrictEqual(textsIn(whole), ["Now.", "Hello."]);
-      assert.deepStrictEqual(
-        fixture.seen.startTurns.map(({ picks }) => picks),
-        [{ model: "big" }],
-      );
-    }),
+        assert.deepStrictEqual(sentWith, [
+          { handing_at: 500, confirmed_at: 501, picks: null, plan: null },
+          { handing_at: 502, confirmed_at: null, picks: null, plan: null },
+          { handing_at: null, confirmed_at: null, picks: '{"model":"big"}', plan: 0 },
+        ]);
+        assert.deepStrictEqual(waitingIn(waiting), { held: true, texts: ["Hello."] });
+        assert.deepStrictEqual(textsIn(whole), ["Confirmed.", "In doubt.", "Now.", "Hello."]);
+        assert.deepStrictEqual(
+          fixture.seen.startTurns.map(({ picks }) => picks),
+          [{ model: "big" }],
+        );
+      }),
   );
 });

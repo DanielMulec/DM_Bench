@@ -2,12 +2,14 @@ import { Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effec
 import type { Scope } from "effect";
 
 import { Database } from "./database/database.ts";
+import { OwedWork } from "./owed-work.ts";
 import { Projects } from "./projects.ts";
-import { SessionId, SessionItemId, SessionNotFound, TurnId, WholeSession } from "./shapes.ts";
+import { SessionItemId, SessionNotFound, TurnId, WholeSession } from "./shapes.ts";
 import type {
   ChangedTurns,
   QueuedMessageId,
   SessionChange,
+  SessionId,
   SessionItem,
   SessionUpdate,
   Todo,
@@ -125,7 +127,10 @@ export class SessionRecords extends Context.Service<
      * (ADR 0025). Like the second, it is no change of the Session Record, and no Client is told.
      */
     readonly markHanding: (sessionId: SessionId, message: SessionItemId) => Effect.Effect<void>;
-    /** Takes the first mark back from a message that the Harness never read. */
+    /**
+     * Takes the first mark back from a message that the Harness never read, inside the save of what
+     * that changes, so that no crash leaves the one without the other.
+     */
     readonly markNeverRead: (sessionId: SessionId, message: SessionItemId) => Effect.Effect<void>;
     /** The Turn of the Session that has not ended, if one has not. */
     readonly openTurnOf: (sessionId: SessionId) => Effect.Effect<Option.Option<TurnId>>;
@@ -158,9 +163,9 @@ export class SessionRecords extends Context.Service<
     /** The Turn with that id, as saved, if the Session holds one. */
     readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
-     * Holds each queue and closes what is open, each Session in one step, which runs `keep` with the Turns
-     * ended. A message never handed over waits first in its queue; it is shown no more, nor a Turn of it
-     * alone. Another Turn ends as DM Bench stopped, by its Session's last change or just after it was seen.
+     * Holds the queue, runs `keep` with the Turns it ends, and cancels lost owed work, each Session in one
+     * transaction. A message never handed over waits first in its queue; it is shown no more, nor a Turn of
+     * it alone. Another Turn ends as DM Bench stopped, by its Session's last change or after it was seen.
      */
     readonly closeLeftOpen: (
       keep: (sessionId: SessionId, ended: ReadonlyArray<Turn>) => Effect.Effect<void>,
@@ -183,6 +188,7 @@ export class SessionRecords extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* Database;
       const projects = yield* Projects;
+      const owedWork = yield* OwedWork;
       const published = yield* PubSub.unbounded<Published>();
       const savesInOrder = yield* Semaphore.make(1);
       const statements = recordStatements(sql);
@@ -394,27 +400,38 @@ export class SessionRecords extends Context.Service<
           }),
         );
 
+      const sortOut = Effect.fnUntraced(function* (
+        sessionId: SessionId,
+        keep: Parameters<SessionRecords["Service"]["closeLeftOpen"]>[0],
+      ) {
+        const change = yield* leftOpen.closeSession(sessionId);
+        if (Option.isSome(change)) {
+          yield* keep(sessionId, change.value.turns);
+        }
+        yield* owedWork.cancelLost(sessionId);
+        return change;
+      });
+
       const closeLeftOpen: SessionRecords["Service"]["closeLeftOpen"] = Effect.fnUntraced(
         function* (keep) {
-          const tables = yield* leftOpen.sessionRecordTables();
-          if (tables.has("queued_messages")) {
-            yield* queue.holdEach;
-          }
-          if (!tables.has("turns") || !tables.has("session_items")) {
+          if (!(yield* leftOpen.keepsQueues)) {
             return;
           }
-          for (const { session_id } of yield* leftOpen.sessionsLeftOpen()) {
-            const sessionId = SessionId.make(session_id);
+          const sessions = new Set([
+            ...(yield* leftOpen.sessionsLeftOpen()).map((left) => left.session_id),
+            ...(yield* owedWork.sessionsWithLost),
+          ]);
+          for (const sessionId of sessions) {
             yield* savesInOrder.withPermit(
               projects.savingSession(
                 sessionId,
-                sql
-                  .withTransaction(
-                    Effect.tap(leftOpen.closeSession(sessionId), ({ turns }) =>
-                      keep(sessionId, turns),
-                    ),
-                  )
-                  .pipe(Effect.tap((change) => publishChange(sessionId, change))),
+                Effect.tap(
+                  sql.withTransaction(sortOut(sessionId, keep)),
+                  Option.match({
+                    onNone: () => Effect.void,
+                    onSome: (change) => publishChange(sessionId, change),
+                  }),
+                ),
               ),
             );
           }

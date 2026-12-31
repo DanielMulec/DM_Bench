@@ -95,6 +95,8 @@ export const neverReadAtFirst = "Never read at first.";
  * failed end; sent into a Turn, never read once the Turn's completed end is reported.
  */
 export const dropped = "Drop it.";
+/** Sent into a Turn, it is taken and the Turn fails, and nothing is reported of the message. */
+export const failsInSilence = "Fail and say nothing of it.";
 /**
  * Handed by `StartTurn`, it is reported never read with a failed end, and the stream then goes on until
  * the test ends it; a stream it opens answers it.
@@ -396,6 +398,8 @@ const sentIntoStep = ({ id, text }: TurnStart["message"]): Step => {
       return { reports: [], ends: false };
     case dropped:
       return { reports: [ended("completed"), notRead(id, false)], ends: false };
+    case failsInSilence:
+      return { reports: [ended("failed", itsWords)], ends: false };
     default:
       return { reports: [taken(id), ended("completed")], ends: false };
   }

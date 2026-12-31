@@ -45,7 +45,7 @@ export const knownOf = (dataFolder: string, id: SessionItemId) => {
     return "no message";
   }
   if (marks["handing_at"] === null) {
-    return "never handed over";
+    return marks["confirmed_at"] === null ? "never handed over" : "confirmed, never handed over";
   }
   return marks["confirmed_at"] === null ? "possibly handed over" : "confirmed";
 };

@@ -207,7 +207,7 @@ export const readingOneMessage = (
   };
 };
 
-/** Claude Code that completes each message of its prompt. `read` holds the texts it read, of every query. */
+/** `read` gathers the contents of the messages read, over the prompts of every query. */
 export const completingEach = (sdk: AgentSdk) => {
   const read = new Array<unknown>();
   const completing: AgentSdk = {

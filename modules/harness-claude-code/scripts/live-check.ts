@@ -131,8 +131,10 @@ const program = Effect.gen(function* () {
   const twoMessages = yield* liveTwoMessages(agentSdk);
   const warm = yield* Effect.scoped(liveWarmJourney(agentSdk, Duration.minutes(3)));
   const sentAgain = yield* Effect.scoped(liveSentAgain(agentSdk));
-  const queued = yield* Effect.scoped(liveQueueAfterAKill(agentSdk));
   const plansWritten = watchPlans();
+  const queued = yield* Effect.scoped(liveQueueAfterAKill(agentSdk)).pipe(
+    Effect.onError(() => tellWhatToRemove({ plans: plansWritten(), taskLists: [] })),
+  );
   const wentOnOutside = yield* Effect.scoped(liveOutsideTurn(agentSdk, "idle"));
   const wentOnOutsideOnceEnded = yield* Effect.scoped(liveOutsideTurn(agentSdk, "ended"));
   const titleEntries: Array<Entry> = [];

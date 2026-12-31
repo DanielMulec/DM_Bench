@@ -2,10 +2,11 @@ import { Effect, Option, Schema } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import type { Database } from "../database/database.ts";
-import { SnapshotOutcome } from "../shapes.ts";
-import type { SessionId, TurnChanges, TurnId } from "../shapes.ts";
+import { SessionId, SnapshotOutcome } from "../shapes.ts";
+import type { TurnChanges, TurnId } from "../shapes.ts";
 import { encodeChanges } from "./rows.ts";
 import type { queueStatements } from "./queue.ts";
+import { isShownTurn } from "./shown-turns.ts";
 import type { RecordStatements } from "./statements.ts";
 
 const encodeOutcome = Schema.encodeSync(Schema.fromJsonString(SnapshotOutcome));
@@ -15,58 +16,60 @@ export const leftOpenStatements = (
   statements: RecordStatements,
   queue: ReturnType<typeof queueStatements>,
 ) => {
+  const shown = sql.literal(isShownTurn("turns"));
+
   const sessionsLeftOpen = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: Schema.Struct({ session_id: Schema.String }),
+    Result: Schema.Struct({ session_id: SessionId }),
     execute: () =>
       sql`SELECT session_id FROM turns WHERE end_reason IS NULL
-          UNION SELECT session_id FROM session_items WHERE closing IS NULL`,
+          UNION SELECT session_id FROM session_items WHERE closing IS NULL
+          UNION ${queue.sessionsToSortOut}`,
   });
 
-  const tables = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: Schema.Struct({ name: Schema.String }),
-    execute: () =>
-      sql`SELECT name FROM sqlite_schema
-          WHERE type = 'table' AND name IN ('turns', 'session_items', 'queued_messages')`,
-  });
-
-  const sessionRecordTables = () =>
-    Effect.map(tables(), (rows): ReadonlySet<string> => new Set(rows.map(({ name }) => name)));
+  const keepsQueues = Effect.map(
+    sql`SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'queued_messages'`,
+    (tables) => tables.length > 0,
+  );
 
   const holdsOnlyMessagesBackInQueue = sql`harness_started IS NULL AND NOT EXISTS (
     SELECT 1 FROM session_items i WHERE i.session_id = turns.session_id AND i.turn_id = turns.id
       AND (i.content ->> '$.backInQueue') IS NOT 1)`;
 
   const closeSession = Effect.fnUntraced(function* (sessionId: SessionId) {
-    const queueNow = yield* queue.takeBackNeverHanded(sessionId);
+    const back = yield* queue.takeBackNeverHanded(sessionId);
+    const held = yield* queue.holdIfAnyWaits(sessionId);
     const items = yield* sql<{ readonly id: string }>`
       UPDATE session_items SET closing = 'cancelled'
       WHERE session_id = ${sessionId} AND closing IS NULL RETURNING id`;
-    const closed = yield* sql<{
-      readonly id: string;
-      readonly ended_at: number;
-      readonly never_began: 0 | 1;
-    }>`
+    const ended = yield* sql<{ readonly id: string; readonly ended_at: number }>`
       UPDATE turns SET
         ended_at = MAX(started_at,
           (SELECT MAX(changed_at, COALESCE(last_seen + 1, 0)) FROM sessions
            WHERE id = ${sessionId})),
-        end_reason = 'hostStopped', end_message = NULL, stop_reason = NULL,
-        never_began = ${holdsOnlyMessagesBackInQueue}
-      WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id, ended_at, never_began`;
-    const turns = closed.filter(({ never_began }) => never_began === 0);
+        end_reason = 'hostStopped', end_message = NULL, stop_reason = NULL
+      WHERE session_id = ${sessionId} AND end_reason IS NULL RETURNING id, ended_at`;
+    const neverBegan = yield* sql<{ readonly id: string }>`
+      UPDATE turns SET never_began = 1
+      WHERE session_id = ${sessionId} AND end_reason = 'hostStopped'
+        AND ${shown} AND ${holdsOnlyMessagesBackInQueue} RETURNING id`;
+    if (back.length + items.length + ended.length === 0 && !held) {
+      return Option.none();
+    }
+    const hidden = new Set(neverBegan.map(({ id }) => id));
+    const turns = ended.filter(({ id }) => !hidden.has(id));
     const endedAt = turns.reduce<number | null>(
       (latest, turn) => Math.max(latest ?? turn.ended_at, turn.ended_at),
       null,
     );
     yield* statements.writeRow(sessionId, { activityAt: endedAt, title: null });
-    return yield* statements.nextChange(
+    const change = yield* statements.nextChange(
       sessionId,
-      items.map((item) => item.id),
+      [...new Set([...back, ...items.map((item) => item.id)])],
       turns.map((turn) => turn.id),
-      queueNow,
+      held || back.length > 0 ? yield* queue.queueOf(sessionId) : null,
     );
+    return Option.some(change);
   });
 
   // SQLite's `json_extract` gives SQL NULL for a JSON null and for a missing key, and
@@ -80,13 +83,13 @@ export const leftOpenStatements = (
     const written = yield* sql<{ readonly id: string }>`
       UPDATE turns SET snapshots = json_set(snapshots, '$.after', json(${encodeOutcome(after)})),
         changes = ${encodeChanges(changes)}
-      WHERE session_id = ${sessionId} AND id = ${turnId} AND snapshots IS NOT NULL
-        AND json_extract(snapshots, '$.after') IS NULL
+      WHERE session_id = ${sessionId} AND id = ${turnId} AND ${shown}
+        AND snapshots IS NOT NULL AND json_extract(snapshots, '$.after') IS NULL
       RETURNING id`;
     return written.length === 0
       ? Option.none()
       : Option.some(yield* statements.nextChange(sessionId, [], [turnId]));
   });
 
-  return { sessionsLeftOpen, sessionRecordTables, closeSession, writeSecond };
+  return { sessionsLeftOpen, keepsQueues, closeSession, writeSecond };
 };
