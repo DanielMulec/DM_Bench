@@ -117,10 +117,9 @@ const english = {
   "session.queue.moveUp": "Move up",
   "session.queue.moveDown": "Move down",
   "session.queue.notice.alreadySent": "Nothing changed: that message had already been sent.",
-  "session.queue.notice.waitsInFront":
-    "That message goes first now. It starts its Turn once this one has ended.",
+  "session.queue.notice.waitsInFront": "That message moved to the front of the queue.",
   "session.queue.notice.waitsInPausedFront":
-    "That message goes first now. It waits there while the queue is paused.",
+    "That message moved to the front of the queue, which is paused.",
   "session.queue.notice.editedOneSent": "The message you were editing had already been sent.",
   "session.queue.notice.editKept":
     "The message you were editing had already been sent. Your edit stays in the message box as a new message.",

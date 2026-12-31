@@ -115,7 +115,6 @@ const shell: {
   /** What the Host sent the page while held, each to be handed on in its order. */
   heldMessages: Array<{
     readonly tag: string | undefined;
-    /** The name of the request it is for. */
     readonly name: string | undefined;
     readonly handOn: () => void;
   }>;
@@ -9353,7 +9352,7 @@ describe("the controls on a row of the queue", () => {
     },
   );
 
-  it("Send now on a Slash Command while a Turn runs moves it to the front, stops nothing and says that it goes first", async () => {
+  it("Send now on a Slash Command while a Turn runs moves it to the front, stops nothing and says so", async () => {
     const { all, host, sessionId, window } = await sessionAtWork();
     await queueByHost(host, sessionId(), ["One.", "/compact"]);
     await expect
@@ -9368,7 +9367,7 @@ describe("the controls on a row of the queue", () => {
     expect((await savedSession(host, sessionId()))?.turns.map(({ end }) => end)).toEqual([null]);
   });
 
-  it("Send now on a Slash Command while the queue is paused says that it waits there, and promises no Turn", async () => {
+  it("Send now on a Slash Command while the queue is paused says that the queue is paused", async () => {
     const { all, host, playUntil, sessionId, window } = await sessionAtWork(stoppedTurn);
     await playUntil(answerArriving);
     await queueByHost(host, sessionId(), ["One.", "/compact"]);
@@ -9386,6 +9385,23 @@ describe("the controls on a row of the queue", () => {
     const stopped = await playUntil(turnEnded);
     expect(stopped.turns).toHaveLength(1);
     expect(stopped.queue.held).toBe(true);
+    await expect.poll(() => linesIn(all)).toEqual(["/compact", "One."]);
+  });
+
+  it("Send now on a Slash Command says that the queue is paused once the page has heard that it is", async () => {
+    const { all, host, playUntil, sessionId, window } = await sessionAtWork(stoppedTurn);
+    await playUntil(answerArriving);
+    await queueByHost(host, sessionId(), ["One.", "/compact"]);
+    await expect.poll(() => linesIn(all)).toEqual(["One.", "/compact"]);
+    shell.held = "Chunk";
+    await askHost(host, (client) => client.StopTurn({ sessionId: sessionId() }));
+
+    await byPointer.use(window, "/compact", "sendNow");
+
+    await expect.element(noticeIn(window, "waitsInFront")).toBeVisible();
+    letThrough();
+    await expect.element(noticeIn(window, "waitsInPausedFront")).toBeVisible();
+    await expect.element(noticeIn(window, "waitsInFront")).not.toBeInTheDocument();
     await expect.poll(() => linesIn(all)).toEqual(["/compact", "One."]);
   });
 
@@ -9964,7 +9980,9 @@ describe("Send now whose connection is lost", () => {
     await expect.poll(() => linesIn(all)).toEqual(["One.", "/compact"]);
     letAnswersThrough("SendQueuedNow");
 
-    await expect.element(noticeIn(window, "waitsInFront")).toBeVisible();
+    await expect
+      .element(window.getByText("That message moved to the front of the queue.", { exact: true }))
+      .toBeVisible();
     await expect.element(rowControlIn(window, "/compact", "sendNow")).toBeDisabled();
     letThrough();
     await expect.element(rowControlIn(window, "/compact", "sendNow")).toBeEnabled();

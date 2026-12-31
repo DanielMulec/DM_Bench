@@ -80,7 +80,6 @@ export const RefusedFor = Schema.Union([
     recordChange: Count,
   }),
   Schema.TaggedStruct("BackgroundTasks", { itemIds: Schema.NonEmptyArray(SessionItemId) }),
-  /** The Harness Request that waited for its answer, by its Session Item. */
   Schema.TaggedStruct("OpenRequest", { itemId: SessionItemId }),
 ]);
 export type RefusedFor = typeof RefusedFor.Type;

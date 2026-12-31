@@ -47,6 +47,7 @@ import {
   waitingIn,
   working,
 } from "./test-support/queues.ts";
+import { servedRequests, until } from "./test-support/served-requests.ts";
 import { untilDeclared } from "./test-support/settings.ts";
 import { slowingAFiber } from "./test-support/slowed-fiber.ts";
 import {
@@ -89,6 +90,9 @@ const handedTo = ({ seen, starts }: WarmAdapterFixture) => [
 const receiptsOf = (dataFolder: string, id: string) =>
   inDatabase(dataFolder, (db) => db.prepare("SELECT 1 FROM receipts WHERE request_id = ?").all(id))
     .length;
+
+const owedIn = (dataFolder: string) =>
+  inDatabase(dataFolder, (db) => db.prepare("SELECT 1 FROM owed_work").all()).length;
 
 const sendNow = (client: HostClient, sessionId: SessionId, id: SessionItemId) =>
   client.SendQueuedNow({ sessionId, messageId: queuedAs(id) });
@@ -520,11 +524,11 @@ describe("sending a Queued Message now, while a Harness Request is open", () => 
   }
 
   it.effect(
-    "is refused where the request opens once it was seen that none is, and before a Slash Command is moved",
+    "is refused where the request is being saved meanwhile, and leaves a Slash Command where it waits",
     () =>
       Effect.gen(function* () {
         let asking: Fiber.Fiber<unknown, unknown> | undefined;
-        const seen = { requestOnItsWay: false, noneOpen: false };
+        const seen = { requestOnItsWay: false, requestSaved: false, noneOpen: false };
         const { scheduler } = yield* slowingAFiber((sql, rows, fiber) => {
           if (fiber === asking && !seen.requestOnItsWay) {
             seen.requestOnItsWay = true;
@@ -532,6 +536,7 @@ describe("sending a Queued Message now, while a Harness Request is open", () => 
           } else if (seen.requestOnItsWay && sql.includes("AND kind =") && rows === 0) {
             seen.noneOpen = true;
           }
+          seen.requestSaved ||= fiber === asking && sql.includes("INSERT INTO session_items");
         });
         const fixture = warmAdapterFixture();
         const { runTurn } = fixture.module.harnessAdapter();
@@ -550,12 +555,15 @@ describe("sending a Queued Message now, while a Harness Request is open", () => 
           yield* send(client, sessionId, worksOn);
           yield* queue(client, sessionId, "One.");
           const id = yield* queue(client, sessionId, "/compact");
-          yield* Queue.offer(fixture.control, "offersNoAllowForSession");
-          yield* scheduler.stepUntil(() => seen.requestOnItsWay);
 
-          const sending = yield* onItsWay(client, sendNow(client, sessionId, id));
-          yield* scheduler.stepUntil(() => seen.noneOpen);
-          scheduler.atFullSpeed();
+          const sending = yield* Effect.gen(function* () {
+            yield* Queue.offer(fixture.control, "offersNoAllowForSession");
+            yield* scheduler.stepUntil(() => seen.requestOnItsWay);
+            const asked = yield* onItsWay(client, sendNow(client, sessionId, id));
+            assert.isFalse(seen.requestSaved);
+            yield* scheduler.stepUntil(() => seen.noneOpen || seen.requestSaved);
+            return asked;
+          }).pipe(Effect.ensuring(Effect.sync(() => scheduler.atFullSpeed())));
           const outcome = yield* Fiber.join(sending);
           const whole = yield* wholeOf(client, sessionId);
 
@@ -564,6 +572,56 @@ describe("sending a Queued Message now, while a Harness Request is open", () => 
           assert.deepStrictEqual(waitingIn(whole).texts, ["One.", "/compact"]);
         }).pipe(Effect.provideService(Scheduler.Scheduler, scheduler));
       }),
+  );
+
+  it.effect("is refused where only the save that moves a Slash Command finds the request", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      let looksThatFindNone = 0;
+      const { ask, out, session, whole } = yield* servedRequests(
+        warmAdapterFixture().module,
+        dataFolder,
+        {
+          records: (records) => ({
+            ...records,
+            openRequestOf: (id) =>
+              Effect.suspend(() => {
+                if (looksThatFindNone === 0) {
+                  return records.openRequestOf(id);
+                }
+                looksThatFindNone -= 1;
+                return Effect.succeedNone;
+              }),
+          }),
+        },
+      );
+      const sessionId = yield* session;
+      const howEnded = (id: string) => out.find((answer) => answer.id === id)?.how;
+      const sends = Effect.fnUntraced(function* (text: string, queued: boolean) {
+        const itemId = newMessageId();
+        yield* ask(0, itemId, "SendMessage", { sessionId, itemId, text, queue: queued });
+        yield* until(() => howEnded(itemId) === "Success");
+        return itemId;
+      });
+      const requestIsSaved = () =>
+        inDatabase(dataFolder, (db) =>
+          db.prepare("SELECT 1 FROM session_items WHERE id = ?").get(turnRequestId),
+        ) !== undefined;
+      yield* sends(asksInItsTurn, false);
+      yield* until(requestIsSaved);
+      yield* sends("One.", true);
+      const messageId = yield* sends("/compact", true);
+      const requestId = newRequestId();
+
+      looksThatFindNone = 1;
+      yield* ask(0, "now", "SendQueuedNow", { requestId, sessionId, messageId });
+      yield* until(() => howEnded("now") !== undefined);
+
+      assert.strictEqual(looksThatFindNone, 0);
+      assert.strictEqual(howEnded("now"), "Failure");
+      assert.deepStrictEqual(waitingIn(yield* whole(sessionId)).texts, ["One.", "/compact"]);
+      assert.strictEqual(receiptsOf(dataFolder, requestId), 0);
+    }),
   );
 });
 
@@ -769,6 +827,7 @@ describe("Send now that is cut while the Host works on it", () => {
           const waiting = yield* wholeOf(now, sessionId);
           const receipts = receiptsOf(dataFolder, asked.requestId);
           const again = yield* onItsWay(now, now.SendQueuedNow(asked));
+          yield* untilSeen(now, () => hostStops || first.seen.asked.length === 2);
           yield* Queue.offerAll(answers, [true, true]);
           const outcome = yield* Fiber.join(again);
           const whole = yield* untilEnded(now, sessionId, 2);
@@ -796,6 +855,7 @@ describe("Send now that is cut while the Host works on it", () => {
       }),
       goesOn: ({ openTheGate }: WarmAdapterFixture) => Effect.asVoid(openTheGate),
       first: worksOnThenReads,
+      turns: 1,
     },
     {
       goes: "as the start of a Turn",
@@ -806,10 +866,11 @@ describe("Send now that is cut while the Host works on it", () => {
       }),
       goesOn: () => TestClock.adjust("2 seconds"),
       first: worksOn,
+      turns: 2,
     },
   ];
 
-  for (const { first, goes, goesOn, session } of handOversThatWait) {
+  for (const { first, goes, goesOn, session, turns } of handOversThatWait) {
     it.effect(
       `by its Client, which goes away once the message is saved ${goes}, hands it over once`,
       () =>
@@ -823,8 +884,8 @@ describe("Send now that is cut while the Host works on it", () => {
           const handedBefore = handedTo(fixture);
           const again = yield* client.SendQueuedNow(asked);
           yield* goesOn(fixture);
-          yield* untilSeen(client, () => handedTo(fixture).length > 1);
-          const whole = yield* wholeOf(client, sessionId);
+          const whole = yield* untilEnded(client, sessionId, turns);
+          yield* untilSeen(client, () => owedIn(dataFolder) === 0);
 
           assert.deepStrictEqual(handedBefore, [first]);
           assert.strictEqual(again, "sent");
@@ -848,13 +909,13 @@ describe("Send now that is cut while the Host works on it", () => {
           const { client: now } = yield* hostOfItsOwn(next, dataFolder);
           const again = yield* now.SendQueuedNow(asked);
           const cutOff = yield* wholeOf(now, sessionId);
-          const owed = inDatabase(dataFolder, (db) => db.prepare("SELECT 1 FROM owed_work").all());
+          const owed = owedIn(dataFolder);
           yield* send(now, sessionId, "Next.");
           const whole = yield* untilEnded(now, sessionId, cutOff.turns.length + 1);
 
           assert.strictEqual(again, "sent");
           assert.strictEqual(endsOf(cutOff).at(-1), "hostStopped");
-          assert.deepStrictEqual(owed, []);
+          assert.strictEqual(owed, 0);
           assert.deepStrictEqual([...handedTo(fixture), ...handedTo(next)], [first, "Next."]);
           assert.deepStrictEqual(textsIn(whole), [first, "One.", "Next."]);
           assert.deepStrictEqual(waitingIn(whole).texts, []);

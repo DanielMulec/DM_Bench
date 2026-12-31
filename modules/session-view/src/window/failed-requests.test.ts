@@ -83,9 +83,10 @@ describe("what the session view says of a Queued Message", () => {
   it.each(["modeNotRunnable", "notRunnable"] as const)(
     "adds what the Host names to its own words where one was not sent now as %s",
     (reason) => {
-      expect(failedRequestText(refusedFor(reason, undefined))).toBe(
-        text(`session.refused.${reason}`, { detail: "The Host's words." }),
-      );
+      const said = failedRequestText(refusedFor(reason, undefined));
+
+      expect(said).toBe(text(`session.refused.${reason}`, { detail: "The Host's words." }));
+      expect(said).toContain("The Host's words.");
       expect(text(`session.refused.${reason}`, { detail: "" })).toMatch(/^Not sent: /u);
     },
   );

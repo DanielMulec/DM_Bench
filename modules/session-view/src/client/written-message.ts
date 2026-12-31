@@ -1,3 +1,4 @@
+import { sameDraft } from "@dm-bench/core/client";
 import type { DraftRef, UnsentDraft, WindowClient } from "@dm-bench/core/client";
 import type { StoredImage } from "@dm-bench/core/shapes";
 import { Option } from "effect";
@@ -69,7 +70,10 @@ export const written = (
   return { text: registry.get(draft), images: keptImagesOf(images), attached: images };
 };
 
-/** Whether nothing was written, attached or picked since `before`, also no image still on its way. */
+/**
+ * Whether nothing was written, attached, stored or picked since `before`, also no image still on its
+ * way.
+ */
 export const isStillAsWritten = (
   registry: AtomRegistry.AtomRegistry,
   message: Pick<WrittenMessage, "attached" | "draft" | "settling">,
@@ -78,9 +82,12 @@ export const isStillAsWritten = (
   const now = written(registry, message);
   return (
     !registry.get(message.settling) &&
-    now.text === before.text &&
+    sameDraft(now, before) &&
     now.attached.length === before.attached.length &&
-    now.attached.every(({ key }, place) => key === before.attached[place]?.key)
+    now.attached.every(({ key, state }, place) => {
+      const then = before.attached[place];
+      return key === then?.key && state._tag === then.state._tag;
+    })
   );
 };
 

@@ -93,7 +93,6 @@ export const fieldsAfter = (
 
 const idsOf = ({ images }: UnsentDraft): string => images.map(({ image }) => image.id).join();
 
-/** Whether the two hold the same text and images. */
 export const sameDraft = (a: UnsentDraft, b: UnsentDraft): boolean =>
   a.text === b.text && idsOf(a) === idsOf(b);
 

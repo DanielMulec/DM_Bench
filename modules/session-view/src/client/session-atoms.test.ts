@@ -78,6 +78,7 @@ const messageItem = (id: string, queuedAs: QueuedMessageId | null = null) =>
 const windowReading = () => {
   const kept = Deferred.makeUnsafe<UnsentDraft>();
   const cleared: Array<string> = [];
+  const edits: Array<unknown> = [];
   const sent: Array<{ readonly itemId: string }> = [];
   const connectionOpen = Effect.runSync(SubscriptionRef.make(true));
   const updates = Effect.runSync(Queue.unbounded<SessionUpdate>());
@@ -96,6 +97,11 @@ const windowReading = () => {
             sent.push(message);
             return Effect.andThen(tellItWentOut, answer.next);
           }),
+        EditQueuedMessage: (edit: unknown) =>
+          Effect.sync(() => {
+            edits.push(edit);
+            return "changed" as const;
+          }),
         OpenSession: () => Stream.fromQueue(updates),
         StopTurn: () => answer.stop,
       },
@@ -106,6 +112,7 @@ const windowReading = () => {
     answer,
     cleared,
     connectionOpen,
+    edits,
     kept,
     layer: Layer.succeed(WindowClient)(window),
     sent,
@@ -226,6 +233,37 @@ describe("sending a Session's message", () => {
       expect(registry.get(atoms.draft)).toBe("");
     },
   );
+});
+
+describe("saving the edit of a Queued Message", () => {
+  it("does nothing while an image is on its way into the edit, and takes the image once it is stored", async () => {
+    const { edits, kept, layer } = windowReading();
+    Deferred.doneUnsafe(kept, Effect.succeed(nothingUnsent));
+    const { queue } = makeSessionAtoms(Atom.runtime(layer))(session);
+    const registry = AtomRegistry.make();
+    onTestFinished(() => registry.dispose());
+    const id = QueuedMessageId.make("00000000-0000-4000-8000-000000000002");
+    const edit = queue.editOf(id);
+    registry.mount(queue.saveEdit);
+    registry.mount(edit.settling);
+    registry.set(queue.beginEdit, { id, unsent: { text: "As sent.", images: [] } });
+    await expect.poll(() => registry.get(queue.editing)).toBe(id);
+    await expect.poll(() => registry.get(edit.settling)).toBe(false);
+    const onItsWay = { key: "one", name: "circle.png", size: 12, preview: null };
+    registry.set(edit.attached, [{ ...onItsWay, state: { _tag: "Uploading" } }]);
+
+    registry.set(queue.saveEdit, undefined);
+    await expect.poll(() => registry.get(queue.saveEdit)._tag).toBe("Success");
+
+    expect(edits).toEqual([]);
+    expect(registry.get(queue.editing)).toBe(id);
+    registry.set(edit.attached, [{ ...onItsWay, state: { _tag: "Stored", image } }]);
+    registry.set(queue.saveEdit, undefined);
+    await expect.poll(() => registry.get(queue.editing)).toBeNull();
+    expect(edits).toEqual([
+      { sessionId: session.sessionId, messageId: id, text: "As sent.", images: [image.id] },
+    ]);
+  });
 });
 
 const running = new Turn({

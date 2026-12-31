@@ -83,8 +83,7 @@ const deletion = requestKind("DeleteSession", Schema.Never, Schema.Never);
 const encodeAnswer = Schema.encodeSync(Schema.toCodecJson(RequestAnswer));
 
 // A Session being deleted is refused as one the Host does not have, and it stays where its removal
-// is not reached; one it really does not have keeps no Receipt either (#100). Nor
-// does a refusal for a mode or an open request, which the user can change, as in T3 Code (#104).
+// is not reached; one it really does not have keeps no Receipt either (#100).
 const liftable: ReadonlySet<SendRefusal> = new Set<SendRefusal>([
   "sessionNotFound",
   "permissionModeChanged",
@@ -120,24 +119,24 @@ export const messageRequest = (
 const queueRequest = <A, E>(
   kind: RequestKind<A, E>,
   { messageId, requestId, sessionId }: QueuedMessageRequest,
-  asked: { readonly [field: string]: Schema.Json },
+  change: Pick<QueuedEdit, "images" | "text"> | Pick<QueuedMove, "move"> | null,
   canBeLifted: (refusal: E) => boolean,
 ): ClientRequest<A, E> => ({
   id: requestId,
   kind,
   of: { sessionId },
-  content: { messageId, ...asked },
+  content: { ...change, messageId },
   liftable: canBeLifted,
 });
 
 export const sendNowRequest = (asked: QueuedMessageRequest) =>
-  queueRequest(sendNow, asked, {}, canSendRefusalBeLifted);
+  queueRequest(sendNow, asked, null, canSendRefusalBeLifted);
 
 export const queueEditRequest = (edit: QueuedEdit) =>
   queueRequest(queueEdit, edit, { text: edit.text, images: edit.images }, canSendRefusalBeLifted);
 
 export const queueRemovalRequest = (asked: QueuedMessageRequest) =>
-  queueRequest(queueRemoval, asked, {}, () => true);
+  queueRequest(queueRemoval, asked, null, () => true);
 
 export const queueMoveRequest = (asked: QueuedMove) =>
   queueRequest(queueMove, asked, { move: asked.move }, () => true);

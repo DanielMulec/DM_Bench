@@ -13,7 +13,7 @@ import type {
   QueueMove,
   SendRefusal,
 } from "@dm-bench/core/shapes";
-import { Effect, Stream, SubscriptionRef } from "effect";
+import { Effect, Option, Stream, SubscriptionRef } from "effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { notCarriedOutOf } from "./not-carried-out.ts";
@@ -346,7 +346,7 @@ export const makeQueueAtoms = (
         Effect.gen(function* () {
           const registry = yield* AtomRegistry.AtomRegistry;
           const id = registry.get(editing);
-          if (id === null) {
+          if (id === null || Option.isNone(registry.get(editOf(id).imagesToSend))) {
             return;
           }
           yield* onceAtATime(id, () =>

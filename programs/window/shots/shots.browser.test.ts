@@ -2140,6 +2140,9 @@ describe("the queue above the message box, in Light and Dark", () => {
     await rowOf(long)
       .getByRole("button", { name: text("session.queue.showWhole") })
       .click();
+    await expect
+      .element(rowOf(long).getByRole("button", { name: text("session.queue.showLess") }))
+      .toBeVisible();
     await untilControlsShow(long);
     await shoot(opened, "136-queue-row-controls-shown-whole");
     await rowOf(long)
