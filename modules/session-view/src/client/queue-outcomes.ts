@@ -64,6 +64,13 @@ export const notChangedOf = (
 export const waitsIn = (record: HeldRecord | undefined, id: QueuedMessageId): boolean =>
   record?.queue.messages.some((message) => message.id === id) ?? true;
 
+/** What is told of the message once it no longer waits. */
+export const whyNotWaiting = (
+  record: HeldRecord | undefined,
+  id: QueuedMessageId,
+): "alreadySent" | "notQueued" =>
+  itemItWasSentAs(record, id) === undefined ? "notQueued" : "alreadySent";
+
 export const itemItWasSentAs = (record: HeldRecord | undefined, id: QueuedMessageId) =>
   record?.items.flatMap(({ content }) =>
     content._tag === "UserMessage" && content.queuedAs === id ? [content] : [],

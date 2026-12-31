@@ -23,8 +23,6 @@ export type NotSent =
   | {
       readonly _tag: "Refused";
       readonly reason: SendRefusal;
-      /** The refusal in the Host's words. */
-      readonly detail: string;
       readonly turnModeUnknown: boolean;
       readonly refusedFor: RefusedFor | undefined;
     }
@@ -40,7 +38,6 @@ export const notSentOf = (
     | {
         readonly _tag: "SendRefused";
         readonly reason: SendRefusal;
-        readonly message: string;
         readonly refusedFor?: RefusedFor;
       }
     | SharedRequestFailure,
@@ -50,7 +47,6 @@ export const notSentOf = (
     ? {
         _tag: "Refused",
         reason: failure.reason,
-        detail: failure.message,
         turnModeUnknown: openTurn?.permissionMode === null,
         refusedFor: failure.refusedFor,
       }
@@ -156,7 +152,6 @@ export const makeSendingAtoms = (
               queue: chosen === "queue",
             }),
             connectionOpen,
-            onWaitOver: leaveUnanswered(registry, id),
           }).pipe(
             Effect.as(undefined),
             Effect.catchTags({

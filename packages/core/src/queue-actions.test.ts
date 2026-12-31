@@ -1098,7 +1098,7 @@ describe("an action on a message that no longer waits", () => {
   );
 });
 
-describe("a change of a message that was removed", () => {
+describe("an action on a message that was removed", () => {
   it.effect(
     "changes nothing and says that it is not queued, once for the id it was asked by, which is refused with other content",
     () =>
@@ -1111,14 +1111,16 @@ describe("a change of a message that was removed", () => {
         const edit = { ...of(), text: "Edited.", images: [] };
         const removal = of();
         const move = { ...of(), move: "down" } as const;
-        const changes = [
+        const now = of();
+        const actions = [
           client.EditQueuedMessage(edit),
           client.RemoveQueuedMessage(removal),
           client.MoveQueuedMessage(move),
+          client.SendQueuedNow(now),
         ];
 
-        const outcomes = yield* Effect.all([...changes, ...changes]);
-        const saved = [edit, removal, move].map(({ requestId }) =>
+        const outcomes = yield* Effect.all([...actions, ...actions]);
+        const saved = [edit, removal, move, now].map(({ requestId }) =>
           inDatabase(dataFolder, (db) =>
             db.prepare("SELECT outcome FROM receipts WHERE request_id = ?").all(requestId),
           ).map(({ outcome }) => outcome),
@@ -1129,6 +1131,7 @@ describe("a change of a message that was removed", () => {
             client.RemoveQueuedMessage({ ...removal, messageId: queuedAs(idOf("Two.")) }),
           ),
           Effect.exit(client.MoveQueuedMessage({ ...move, move: "up" })),
+          Effect.exit(client.SendQueuedNow({ ...now, messageId: queuedAs(idOf("Two.")) })),
         ]);
         const after = yield* wholeOf(client, sessionId);
 
@@ -1136,13 +1139,12 @@ describe("a change of a message that was removed", () => {
           outcomes,
           outcomes.map(() => "notQueued"),
         );
-        assert.strictEqual(outcomes.length, 6);
-        assert.deepStrictEqual(saved, [["accepted"], ["accepted"], ["accepted"]]);
-        assert.deepStrictEqual(refused.map(refusalOf), [
-          "RequestIdUsed",
-          "RequestIdUsed",
-          "RequestIdUsed",
-        ]);
+        assert.strictEqual(outcomes.length, 8);
+        assert.deepStrictEqual(saved, [["accepted"], ["accepted"], ["accepted"], ["accepted"]]);
+        assert.deepStrictEqual(
+          refused.map(refusalOf),
+          saved.map(() => "RequestIdUsed"),
+        );
         assert.deepStrictEqual(shownOf(after), shownOf(before));
       }),
   );

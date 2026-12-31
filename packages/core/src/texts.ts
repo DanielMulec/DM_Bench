@@ -12,6 +12,7 @@ const english = {
   "problem.noShellChannel": "This page has no channel to the Shell.",
   "problem.shellFailed": "The Shell could not do that: {detail}",
   "problem.hostRefused": "The Host refused: {detail}",
+  "problem.requestIdUsed": "The Host refused: the request's id was used before. Try again.",
   "problem.projectGone": "The Host no longer has this Project.",
   "problem.renameRefused.titleEmpty": "Not renamed: a Session's title cannot be empty.",
   "problem.renameRefused.sessionNotFound": "Not renamed: the Host no longer has this Session.",
@@ -166,7 +167,7 @@ const english = {
     "Not sent: this Turn is running in a different Permission Mode. Stop the Turn to apply the new one now, or pick the Turn's mode back to send into this Turn.",
   "session.refused.permissionModeUnknown":
     "Not sent: this Turn's Permission Mode could not be confirmed. Stop the Turn or wait for it to finish to apply the picked mode.",
-  "session.refused.itemIdTaken": "Not sent: the Host refused the message's id: {detail}",
+  "session.refused.itemIdTaken": "Not sent: the message's id was used before. Send it again.",
   "session.refused.imagesNotTaken": "Not sent: the Harness takes no images.",
   "session.refused.imageNotFound": "Not sent: the Host no longer has an image of the message.",
   "session.refused.imageTypeNotTaken":
@@ -184,10 +185,12 @@ const english = {
   "session.refused.turnStopping":
     "Not sent: this Turn is being stopped. Send the message once it has ended.",
   "session.refused.modeNotRunnable":
-    "Not sent: what this message was queued with does not run in the Session's Permission Mode. Pick another mode, then send it. The Host's reason: {detail}",
+    "Not sent: what this message was queued with does not run in the Session's Permission Mode. Pick another mode, then send it.",
   "session.refused.notRunnable":
-    "Not sent: something this message was queued with is not offered any more. Write the message again with other picks. The Host's reason: {detail}",
+    "Not sent: something this message was queued with is not offered any more. Write the message again with other picks.",
   "session.refused.messageEmpty": "Not saved: a queued message needs a text or an image.",
+  "session.queue.notAllAnswered":
+    "DM Bench lost contact with its Host before it had heard of every message's removal. Some may still wait in the queue.",
   "session.queue.notSaved.noHarness": "Not saved: no Harness is there to check the message.",
   "session.queue.notSaved.commandHeldBack":
     "Not saved: this command is not available in DM Bench yet.",

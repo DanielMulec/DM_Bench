@@ -17,7 +17,7 @@ import { readImagesOfMessage } from "./images.ts";
 import type { Message } from "./message.ts";
 import { askTheStream, nextTurnOf } from "./next-turn.ts";
 import type { Asked, ToAsk } from "./next-turn.ts";
-import { asSessionItem, imagesOrWhyNotSent } from "./queue.ts";
+import { asSessionItem, imagesOrWhyNotSent, whyNotWaiting } from "./queue.ts";
 import type { ImagesRead } from "./queue.ts";
 import { refuse, refuseSessionGone, refuseToEndTasks } from "./refusals.ts";
 import { inStepsUnderItsId } from "./send-lane.ts";
@@ -162,8 +162,9 @@ const sendOrSayWhatFirst = Effect.fnUntraced(function* (
   }
   const waiting = yield* records.queuedMessage(sessionId, messageId);
   if (Option.isNone(waiting)) {
-    yield* keep("alreadySent");
-    return "alreadySent";
+    const outcome = yield* whyNotWaiting(state, asked);
+    yield* keep(outcome);
+    return outcome;
   }
   if (Option.isNone(slot)) {
     return yield* refuse("noHarness", "No Harness Adapter is registered to take the message.");

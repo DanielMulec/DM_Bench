@@ -52,17 +52,12 @@ const unreachableTexts = {
 // A Turn whose mode is not known, as after a plan approved in a mode not taken, is not said to run
 // in a different one (#94).
 const notSentText = ({
-  detail,
   reason,
   turnModeUnknown,
-}: Extract<NotSent, { readonly _tag: "Refused" }>): string => {
-  if (reason === "itemIdTaken" || reason === "modeNotRunnable" || reason === "notRunnable") {
-    return text(`session.refused.${reason}`, { detail });
-  }
-  return reason === "permissionModeChanged" && turnModeUnknown
+}: Extract<NotSent, { readonly _tag: "Refused" }>): string =>
+  reason === "permissionModeChanged" && turnModeUnknown
     ? text("session.refused.permissionModeUnknown")
     : text(`session.refused.${reason}`);
-};
 
 const queueNotChangedText = (reason: SendRefusal): string => {
   switch (reason) {
@@ -110,7 +105,10 @@ export interface RefusalGrounds {
         readonly newestChange: number;
         readonly turns: ReadonlyArray<Pick<Turn, "id" | "end" | "permissionMode">>;
         readonly items: ReadonlyArray<Pick<SessionItem, "id" | "closing">>;
-        readonly queue: { readonly messages: ReadonlyArray<Pick<QueuedMessage, "id">> };
+        readonly queue: {
+          readonly held: boolean;
+          readonly messages: ReadonlyArray<Pick<QueuedMessage, "id">>;
+        };
       }
     | undefined;
   readonly settings: Pick<SettingsOfSession, "settings" | "revision"> | undefined;
@@ -125,6 +123,9 @@ export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean 
   if (failed.why._tag === "NotAllAnswered") {
     const { ids } = failed.why;
     return now.record?.queue.messages.some(({ id }) => ids.includes(id)) ?? true;
+  }
+  if (failed._tag === "QueueNotResumed") {
+    return now.record?.queue.held ?? true;
   }
   const refusedFor =
     failed._tag === "NotSent" && failed.why._tag === "Refused" ? failed.why.refusedFor : undefined;
@@ -184,7 +185,14 @@ export const failedRequestText = (failed: FailedRequest): string => {
   if (refusal !== undefined) {
     return refusal;
   }
-  return failed.why._tag === "AccessRefused" || failed.why._tag === "RequestIdUsed"
-    ? text("problem.hostRefused", { detail: failed.why.detail })
-    : text(unreachableTexts[failed._tag]);
+  switch (failed.why._tag) {
+    case "AccessRefused":
+      return text("problem.hostRefused", { detail: failed.why.detail });
+    case "RequestIdUsed":
+      return text("problem.requestIdUsed");
+    case "NotAllAnswered":
+      return text("session.queue.notAllAnswered");
+    default:
+      return text(unreachableTexts[failed._tag]);
+  }
 };

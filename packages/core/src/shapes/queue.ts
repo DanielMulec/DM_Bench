@@ -39,8 +39,11 @@ export type QueueMove = typeof QueueMove.Type;
 export const QueueChangeOutcome = Schema.Literals(["changed", "alreadySent", "notQueued"]);
 export type QueueChangeOutcome = typeof QueueChangeOutcome.Type;
 
-/** What came of sending a Queued Message now; `waitsInFront` for one that no running Turn takes. */
-export const SendNowOutcome = Schema.Literals(["sent", "waitsInFront", "alreadySent"]);
+/**
+ * What came of sending a Queued Message now: `waitsInFront` for one that no running Turn takes, and
+ * `alreadySent` and `notQueued` as for a change of one.
+ */
+export const SendNowOutcome = Schema.Literals(["sent", "waitsInFront", "alreadySent", "notQueued"]);
 export type SendNowOutcome = typeof SendNowOutcome.Type;
 
 export const emptyQueue = new SessionQueue({ held: false, messages: [] });

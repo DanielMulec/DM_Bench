@@ -19,7 +19,8 @@ export const makeQueueClaims = () => {
   const busy = Atom.keepAlive(
     Atom.make<ReadonlyMap<QueuedMessageId, symbol>>(new Map<QueuedMessageId, symbol>()),
   );
-  const wholeIsBusy = Atom.keepAlive(Atom.make(false));
+  const wholeClaimedBy = Atom.keepAlive(Atom.make<symbol | undefined>(undefined));
+  const wholeIsBusy = Atom.make((get) => get(wholeClaimedBy) !== undefined);
 
   const freeIfClaimedBy = (registry: AtomRegistry.AtomRegistry, action: symbol) =>
     Effect.sync(() => {
@@ -47,20 +48,21 @@ export const makeQueueClaims = () => {
   const onceAtATime = <A, E, R>(id: QueuedMessageId, act: Act<A, E, R>) =>
     onceAtATimeOnEach([id], act);
 
-  const onceAtATimeOnTheWhole = <A, E, R>(
-    act: (registry: AtomRegistry.AtomRegistry) => Effect.Effect<A, E, R>,
-  ) =>
+  const onceAtATimeOnTheWhole = <A, E, R>(act: Act<A, E, R>) =>
     Effect.gen(function* () {
       const registry = yield* AtomRegistry.AtomRegistry;
       if (registry.get(wholeIsBusy)) {
         return undefined;
       }
-      registry.set(wholeIsBusy, true);
+      const action = Symbol("action");
+      const free = Effect.sync(() => {
+        if (registry.get(wholeClaimedBy) === action) {
+          registry.set(wholeClaimedBy, undefined);
+        }
+      });
+      registry.set(wholeClaimedBy, action);
       registry.set(notice, undefined);
-      return yield* Effect.ensuring(
-        act(registry),
-        Effect.sync(() => registry.set(wholeIsBusy, false)),
-      );
+      return yield* Effect.ensuring(act(registry, free), free);
     });
 
   return { notice, busy, wholeIsBusy, onceAtATime, onceAtATimeOnEach, onceAtATimeOnTheWhole };

@@ -7,6 +7,7 @@ import type { Declarations } from "../settings/declarations.ts";
 import { HeldBack, heldBackCommandOf, ImagesNotRead, SessionItemId } from "../shapes.ts";
 import type { QueuedMessage, SessionId, SessionSettings } from "../shapes.ts";
 import { turnIsOpen } from "./admission.ts";
+import type { QueuedMessageRequest } from "./client-requests.ts";
 import { readImagesOfMessage } from "./images.ts";
 import type { ImageOfMessage, ImagesRefused } from "./images.ts";
 import { waitsForTheUser } from "./left-questions.ts";
@@ -41,6 +42,15 @@ const freeToGo = Effect.fnUntraced(function* (state: SendingState, sessionId: Se
     ? Option.none<WaitingMessage>()
     : yield* records.nextQueued(sessionId, { ordinaryOnesWait: recoveredQuestions.length > 0 });
 });
+
+/** Why the message, which waits no more, does not: it was sent, or it was removed. */
+export const whyNotWaiting = (
+  { records }: SendingState,
+  { messageId, sessionId }: QueuedMessageRequest,
+) =>
+  Effect.map(records.queuedWasSent(sessionId, messageId), (wasSent) =>
+    wasSent ? ("alreadySent" as const) : ("notQueued" as const),
+  );
 
 export type ImagesRead = Result.Result<ReadonlyArray<ImageOfMessage>, ImagesRefused>;
 

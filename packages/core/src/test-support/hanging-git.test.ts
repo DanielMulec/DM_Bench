@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
@@ -106,10 +107,13 @@ describe("the git that hangs", { timeout: 30_000 }, () => {
 const watchers = () =>
   process.getActiveResourcesInfo().filter((resource) => resource === "FSEventWrap").length;
 
+/** A read of the disk, for whose answer the event loop waits, and closes meanwhile what was closed. */
+const aTurnOfTheEventLoop = Effect.promise(() => stat("/"));
+
 const untilWatching = (count: number) =>
   Effect.gen(function* () {
     while (watchers() !== count) {
-      yield* Effect.yieldNow;
+      yield* aTurnOfTheEventLoop;
     }
   }).pipe(Effect.timeout("10 seconds"), Effect.orDie, TestClock.withLive);
 
@@ -131,16 +135,16 @@ describe("the wait for something of the stand-in git", { timeout: 30_000 }, () =
     it.effect(`watches the folder no more once ${how}`, () =>
       Effect.gen(function* () {
         const wrapper = yield* throwawayDataFolder;
-        const before = watchers();
+        yield* untilWatching(0);
         const waiting = yield* Effect.forkChild(
           untilTheGit({ wrapper }, () => existsSync(join(wrapper, "there"))),
         );
-        yield* untilWatching(before + 1);
+        yield* untilWatching(1);
 
         yield* end(wrapper, waiting);
 
-        yield* untilWatching(before);
-        assert.strictEqual(watchers(), before);
+        yield* untilWatching(0);
+        assert.strictEqual(watchers(), 0);
       }),
     );
   }

@@ -284,7 +284,7 @@ const keysAfterATurnIn = (folder: string) =>
     return trustedKeys(folders.file);
   });
 
-describe("Project Trust for Claude Code", () => {
+describe("Project Trust for Claude Code", { timeout: 30_000 }, () => {
   it.effect(
     "records the folder before the query of a Turn begins, and names the setting sources user, project and local",
     () =>

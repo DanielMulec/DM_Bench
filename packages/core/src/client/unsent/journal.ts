@@ -31,7 +31,6 @@ const charactersOf = (entries: ReadonlyArray<Entry>): number => JSON.stringify(e
 
 const isAddition = Schema.is(Addition);
 const isFieldEdit = Schema.is(FieldEdit);
-const isRemoval = (entry: Entry) => isFieldEdit(entry) && entry.draft === null;
 const holdsFields = (entry: Entry) => isFieldEdit(entry) && entry.draft !== null;
 
 type Written = Pick<DraftEdit, "ref" | "at">;
@@ -66,8 +65,6 @@ export interface Journal {
   readonly hold: (edits: ReadonlyArray<DraftEdit>) => void;
   /** Holds what is handed back to a draft, unless it is past the limit. */
   readonly add: (ref: DraftRef, returned: UnsentDraft, at: number) => void;
-  /** Drops what this run left of the draft, but that nothing was left of it. */
-  readonly withdraw: (ref: DraftRef) => void;
   /**
    * Drops what it holds of the drafts up to each one's time, but an entry that alone tells the
    * next run how late a change was.
@@ -76,7 +73,7 @@ export interface Journal {
   /**
    * Has the next run know of a change at that time, before it is in the database, and gives the
    * latest time that the next run knows of: an earlier one when this one was refused, undefined
-   * when that cannot be read.
+   * when that cannot be read. Then the time is written all the same, as it may be taken.
    */
   readonly reserve: (at: number) => number | undefined;
 }
@@ -168,15 +165,6 @@ export const makeJournal = (run: string, refused: (error: unknown) => void): Jou
         writeEntries(entries);
       }
     },
-    withdraw: (ref) => {
-      const entries = readEntries() ?? [];
-      const left = entries.filter(
-        (entry) => entry.run !== run || draftKey(entry.ref) !== draftKey(ref) || isRemoval(entry),
-      );
-      if (left.length < entries.length) {
-        writeEntries(left);
-      }
-    },
     dropUpTo: (changes) => {
       const entries = readEntries() ?? [];
       const isWritten = changes.map(isUpTo);
@@ -189,6 +177,7 @@ export const makeJournal = (run: string, refused: (error: unknown) => void): Jou
     reserve: (at) => {
       const noted = raiseNoted(at);
       if (noted === undefined) {
+        writeItem(latestItem, String(at));
         return undefined;
       }
       if (noted >= at) {

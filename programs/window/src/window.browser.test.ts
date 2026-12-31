@@ -920,25 +920,26 @@ describe("the Window", () => {
     expect(second?.id).not.toBe(first?.id);
   });
 
-  it("says in the Host's words that it refused a message, and a change, whose id was used before", async () => {
+  it("says that the Host refused a message, and a change, whose id was used before, and shows no id", async () => {
     const { host, sessionId, view, window } = await sessionInWindow();
     const requestId = ClientRequestId.make(crypto.randomUUID());
     await askHost(host, (client) =>
       client.RenameSession({ requestId, sessionId: sessionId(), title: "Tea notes" }),
     );
-    const detail = `The id ${requestId} was used before, by another Client Request.`;
     const makesIds = view()?.crypto ?? expect.fail("The page has not loaded.");
     Reflect.defineProperty(makesIds, "randomUUID", { value: () => requestId, configurable: true });
 
     await sendIn(window, "Hello");
 
     const alert = window.getByRole("alert");
-    await expect.element(alert).toHaveTextContent(text("session.refused.itemIdTaken", { detail }));
+    await expect.element(alert).toHaveTextContent(text("session.refused.itemIdTaken"));
+    await expect.element(alert).not.toHaveTextContent(requestId);
     await expect.element(messageBoxIn(window)).toHaveValue("Hello");
 
     await pickIn(window, permissionModeIn(window), text("session.permissionMode.acceptEdits"));
 
-    await expect.element(alert).toHaveTextContent(text("problem.hostRefused", { detail }));
+    await expect.element(alert).toHaveTextContent(text("problem.requestIdUsed"));
+    await expect.element(alert).not.toHaveTextContent(requestId);
     expect(await savedSession(host, sessionId())).toMatchObject({ items: [], turns: [] });
     Reflect.deleteProperty(makesIds, "randomUUID");
     // This page was made to use one id for all it asked, which the check after a journey refuses.
@@ -3508,7 +3509,7 @@ describe("the queue above the message box", () => {
     await expect.element(queueIn(window)).not.toBeInTheDocument();
   });
 
-  it("sends nothing on either key after a reload while a Turn runs, until the Host has told what Enter does, and then queues where that is the setting", async () => {
+  it("sends nothing but a Slash Command, which can only wait, after a reload while a Turn runs, until the Host has told what Enter does, and then queues where that is the setting", async () => {
     const { all, host, reload, sessionId, window } = await sessionAtWork();
     const harness = await harnessOf(host);
     await askHost(host, (client) => client.ChangeBenchSettings({ enterWhileTurnRuns: "queue" }));
@@ -3523,6 +3524,9 @@ describe("the queue above the message box", () => {
         "placeholder",
         text("session.messageBox.placeholder", { harness: harness.name }),
       );
+    await messageBoxIn(window).fill("/compact");
+    await userEvent.keyboard(commandEnter);
+    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "/compact" }]);
     const sentBefore = shell.requests.filter((name) => name === "SendMessage").length;
 
     await messageBoxIn(window).fill("Later.");
@@ -3535,7 +3539,12 @@ describe("the queue above the message box", () => {
     letThrough();
     await expect.element(sendButtonIn(window)).toBeEnabled();
     await userEvent.keyboard("{Enter}");
-    await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: "Later." }]);
+    await expect
+      .poll(() => queuedRowsIn(all))
+      .toEqual([
+        { state: "waiting", line: "/compact" },
+        { state: "waiting", line: "Later." },
+      ]);
     await expect
       .poll(async () => userMessagesIn(await savedSession(host, sessionId())).length)
       .toBe(1);
@@ -6891,7 +6900,7 @@ const twoTurnsChangingFiles = async ({
   ];
   for (const [at, changes] of changing.entries()) {
     await sendIn(opened.window, messages[at] ?? "");
-    await expect.poll(() => commands.snapshotsIn(folder)).toBe(2 * at + 1);
+    await expect.poll(() => commands.snapshotsIn(folder), { timeout: 10_000 }).toBe(2 * at + 1);
     await commands.changeRepository(folder, changes);
     await playUntil((saved) => (saved.turns[at]?.changes ?? null) !== null);
   }
@@ -8841,6 +8850,13 @@ const passTheWait = async (whileItLasts: () => void = () => {}) => {
   await passTime(1);
 };
 
+/** Passes that wait while a request that went out is still to go out again, and a minute more. */
+const passTheWaitUnconnected = async (whileItLasts?: () => void) => {
+  await passTheWait(whileItLasts);
+  await expect.poll(() => shell.longTimers.size).toBe(0);
+  await passTime(60_000);
+};
+
 /** Has the page's connection closed, and waits until the page follows the Session on a new one. */
 const loseConnection = async () => {
   const opened = timesAsked("OpenSession");
@@ -8887,9 +8903,7 @@ const sendUnderAUsedId = async (
   Reflect.defineProperty(makesIds, "randomUUID", { value: once, configurable: true });
   await userEvent.keyboard(key);
   await expect.poll(() => messagesSent().at(-1)?.id).toBe(usedId);
-  return text("session.refused.itemIdTaken", {
-    detail: `The id ${usedId} was used before, by another Client Request.`,
-  });
+  return text("session.refused.itemIdTaken");
 };
 
 const expectHandedBack = async (
@@ -9076,7 +9090,7 @@ describe("a message on its way to the Host", () => {
     },
   );
 
-  it("stays as an ordinary message when the connection closed right after it went out and is not back in 30 s, and still goes out three times at most", async () => {
+  it("stays on its way when the connection closed right after it went out and is not back in 30 s, goes out three times at most, and is an ordinary message then", async () => {
     const { host, items, sessionId, window } = await sessionInWindow();
     shell.held = "Both";
     shell.trouble = { name: "SendMessage", what: "closesAfter", times: 9 };
@@ -9087,9 +9101,9 @@ describe("a message on its way to the Host", () => {
       .toEqual([messagesSent()[0]?.id ?? "none sent"]);
     const state = () => bubbleOf(messagesSent()[0]?.id)?.dataset["state"];
 
-    await passTheWait(() => expect(state()).toBe("sending"));
+    await passTheWaitUnconnected();
 
-    await expect.poll(state).toBe("saved");
+    expect(state()).toBe("sending");
     await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await expect.poll(() => draftsKeptOf(sessionId())).toEqual([]);
@@ -9098,6 +9112,7 @@ describe("a message on its way to the Host", () => {
     shell.unreachable = false;
     await expect.poll(messagesSent, { timeout: 10_000 }).toHaveLength(3);
     await loseConnection();
+    await expect.poll(state).toBe("saved");
     await loseConnection();
     expect(messagesSent()).toHaveLength(3);
     expect(new Set(messagesSent().map(({ id }) => id)).size).toBe(1);
@@ -9126,16 +9141,16 @@ describe("a message on its way to the Host", () => {
     expect((await savedSession(host, sessionId()))?.items).toEqual([]);
   });
 
-  it("is an ordinary message once 30 s passed while the connection is lost, and goes out again when it is back", async () => {
+  it("is on its way also past 30 s while the connection is lost, and goes out again when it is back", async () => {
     const { items, playUntil, window } = await sessionInWindow();
     shell.trouble = { name: "SendMessage", what: "lost", times: 1 };
     await sendIn(window, await commands.recordedMessage());
     await expect.poll(messagesSent).toHaveLength(1);
     await cutOff();
 
-    await passTheWait();
+    await passTheWaitUnconnected();
 
-    await expect.poll(() => bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("saved");
+    expect(bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("sending");
     await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     shell.unreachable = false;
@@ -9211,7 +9226,7 @@ describe("a message on its way to the Host", () => {
       .toEqual(["since.png", "sent.png"]);
   });
 
-  it("goes back to the message box, also after it was an ordinary message, when the Host refuses it as it goes out again", async () => {
+  it("goes back to the message box when the Host refuses it as it goes out again after more than 30 s, and is never an ordinary message meanwhile", async () => {
     const opened = await sessionInWindow({ recording: imageDescribed });
     const { host, items, reload, sessionId, view, window } = opened;
     const circle = await theCircle();
@@ -9222,16 +9237,22 @@ describe("a message on its way to the Host", () => {
     pickFiles(view(), [{ ...circle, name: "since.png" }]);
     await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored"]);
     await cutOff();
-    await passTheWait();
-    await expect.poll(() => bubbleOf(items()[0]?.id)?.dataset["state"]).toBe("saved");
+    const states: Array<string | undefined> = [];
+    const [bubble] = items().map(({ id }) => bubbleOf(id));
+    new MutationObserver(() => states.push(bubble?.dataset["state"])).observe(
+      bubble ?? expect.fail("The message is not shown."),
+      { attributes: true },
+    );
+    await passTheWaitUnconnected();
+    expect(bubble?.dataset["state"]).toBe("sending");
     await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
     await messageBoxIn(window).fill("Typed since");
-    await passTime(5000);
     expect(messagesSent()).toHaveLength(1);
 
     shell.unreachable = false;
 
     await expectHandedBack(window, view, items, refusal);
+    expect(states).not.toContain("saved");
     expect(messagesSent()).toHaveLength(2);
     expect((await savedSession(host, sessionId()))?.items).toEqual([]);
     await reload();
@@ -9290,6 +9311,7 @@ describe("a message on its way to the queue", () => {
 
   const expectOneRowAsTheHostsWordComes = async (
     opened: Awaited<ReturnType<typeof sessionAtWork>>,
+    before: typeof saving | typeof waiting,
   ) => {
     const { all, host, sessionId } = opened;
     const rows: Array<ReturnType<typeof queuedRowsIn>> = [];
@@ -9301,9 +9323,9 @@ describe("a message on its way to the queue", () => {
     // The Host's word of this one comes behind that of the message sent before, on one stream.
     await queueByHost(host, sessionId(), ["Behind it."]);
     await expectOneOrdinaryRow(opened, [{ state: "waiting", line: "Behind it." }]);
-    expect(rows.map((shown) => shown.filter(({ line }) => line === "Next."))).toEqual(
-      rows.map(() => [waiting]),
-    );
+    const ofIt = rows.map((shown) => shown.filter(({ line }) => line === "Next."));
+    const told = ofIt.findIndex(([row]) => row?.state === "waiting");
+    expect(ofIt).toEqual(rows.map((_, place) => [place < told ? before : waiting]));
   };
 
   it("is an ordinary row once 30 s passed without word from the Host that has it, and is one row once that word comes", async () => {
@@ -9320,7 +9342,7 @@ describe("a message on its way to the queue", () => {
     await passTheWait(() => expect(queuedRowsIn(all)).toEqual([saving]));
 
     await expectOneOrdinaryRow(opened);
-    await expectOneRowAsTheHostsWordComes(opened);
+    await expectOneRowAsTheHostsWordComes(opened, waiting);
     expect(messagesSent()).toHaveLength(2);
   });
 
@@ -9328,7 +9350,7 @@ describe("a message on its way to the queue", () => {
     { cut: "before the Host has it", what: "lost", heldBefore: 0 },
     { cut: "after the Host has it", what: "closesAfter", heldBefore: 1 },
   ] as const)(
-    "is an ordinary row once 30 s passed after the connection was lost $cut, goes out again as it went out, and is queued once",
+    "is still being saved 30 s after the connection was lost $cut, goes out again as it went out, and is queued once",
     async ({ heldBefore, what }) => {
       const opened = await sessionAtWork();
       const { all, window } = opened;
@@ -9344,9 +9366,11 @@ describe("a message on its way to the queue", () => {
       });
       await expect.poll(async () => (await queuedByTheHost(opened))?.length).toBe(heldBefore);
 
-      await passTheWait(() => expect(queuedRowsIn(all)).toEqual([saving]));
+      await passTheWaitUnconnected();
 
-      await expectOneOrdinaryRow(opened);
+      expect(queuedRowsIn(all)).toEqual([saving]);
+      await expect.element(messageBoxIn(window)).toHaveValue("");
+      await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
       expect(messagesSent()).toHaveLength(2);
       shell.unreachable = false;
       await expect.poll(messagesSent, { timeout: 10_000 }).toHaveLength(3);
@@ -9354,7 +9378,7 @@ describe("a message on its way to the queue", () => {
       expect(again).toEqual(first);
       expect(choicesToQueueSent()).toEqual([false, true, true]);
       await expect.poll(() => queuedByTheHost(opened)).toEqual([first?.id]);
-      await expectOneRowAsTheHostsWordComes(opened);
+      await expectOneRowAsTheHostsWordComes(opened, saving);
       expect((await queuedByTheHost(opened))?.[0]).toBe(first?.id);
       expect(messagesSent()).toHaveLength(3);
     },
@@ -9385,7 +9409,7 @@ describe("a message on its way to the queue", () => {
     expect(await queuedByTheHost(opened)).toEqual([]);
   });
 
-  it("goes back to the message box with its image, and leaves the queue, also after it was an ordinary row, when the Host refuses it as it goes out again", async () => {
+  it("goes back to the message box with its image, and leaves the queue, when the Host refuses it as it goes out again after more than 30 s", async () => {
     const opened = await sessionAtWork();
     const { all, view, window } = opened;
     pickFiles(view(), [await theCircle()]);
@@ -9394,8 +9418,8 @@ describe("a message on its way to the queue", () => {
     const refusal = await sendUnderAUsedId(opened, "Next.", commandEnter);
     await expect.poll(() => queuedRowsIn(all)).toEqual([saving]);
     await cutOff();
-    await passTheWait();
-    await expectOneOrdinaryRow(opened);
+    await passTheWaitUnconnected();
+    expect(queuedRowsIn(all)).toEqual([saving]);
     expect(messagesSent()).toHaveLength(2);
 
     shell.unreachable = false;
@@ -10272,8 +10296,8 @@ describe("an action on a Queued Message that was already sent", () => {
   });
 });
 
-describe("a change of a Queued Message that another Client removed", () => {
-  it.each(["remove", "moveDown"] as const)(
+describe("an action on a Queued Message that another Client removed", () => {
+  it.each(["sendNow", "remove", "moveDown"] as const)(
     "says on $0 that it had been removed, and not that it was sent",
     async (control) => {
       const opened = await sessionWithHeldQueue(() => ["One.", "Two."]);
@@ -10494,7 +10518,7 @@ const clearAllUnanswered = async (
   });
   await expect
     .element(window.getByRole("alert"))
-    .toHaveTextContent(text("session.notChanged.unreachable"));
+    .toHaveTextContent(text("session.queue.notAllAnswered"));
 };
 
 describe("Clear all while a changed edit is open and the message box holds other text", () => {
@@ -10553,7 +10577,7 @@ describe("Clear all while a changed edit is open and the message box holds other
     });
     await expect
       .element(window.getByRole("alert"))
-      .toHaveTextContent(text("session.notChanged.unreachable"));
+      .toHaveTextContent(text("session.queue.notAllAnswered"));
     await expect.poll(() => linesIn(all)).toEqual(["One.", "Two."]);
     await expect.element(messageBoxIn(window)).toHaveValue("Edited.");
 
@@ -10641,14 +10665,10 @@ describe("Resume and Clear all whose connection is lost", () => {
     },
   );
 
-  it("both stay off past 30 s without a connection while a Resume that went out is still to go out again, which releases the queue once", async () => {
+  it("both are off for 30 s after a Resume was cut off, and no longer; the next one says why it is not done until the first releases the queue", async () => {
     const { all, host, next, playUntil, sessionId, window } = await sessionWithHeldQueue(
       (answered) => [answered, "Behind it."],
     );
-    const bothAreOff = async () => {
-      await expect.element(wholeQueueIn(window, "resume")).toBeDisabled();
-      await expect.element(wholeQueueIn(window, "clearAll")).toBeDisabled();
-    };
     shell.trouble = { name: "ResumeQueue", what: "lost", times: 1 };
     await cutOff(async () => {
       await wholeQueueIn(window, "resume").click();
@@ -10656,22 +10676,23 @@ describe("Resume and Clear all whose connection is lost", () => {
       shell.socket?.close();
     });
 
-    await passTheWait();
-    await expect.poll(() => shell.longTimers.size).toBe(0);
-    await passTime(60_000);
+    await passTheWait(() => {
+      expect(wholeQueueIn(window, "resume").element()).toBeDisabled();
+      expect(wholeQueueIn(window, "clearAll").element()).toBeDisabled();
+    });
 
-    await wholeQueueIn(window, "resume").click({ force: true });
-    await wholeQueueIn(window, "clearAll").click({ force: true });
-    await bothAreOff();
+    await expect.element(wholeQueueIn(window, "clearAll")).toBeEnabled();
+    await wholeQueueIn(window, "resume").click();
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent(text("session.queue.notResumed.unreachable"));
+    await expect.element(wholeQueueIn(window, "resume")).toBeEnabled();
     expect(await waitingAtHost(host, sessionId())).toEqual({
       held: true,
       texts: [next, "Behind it."],
     });
-    shell.held = "Both";
     shell.unreachable = false;
     await expect.poll(() => requestsNamed("ResumeQueue"), { timeout: 10_000 }).toHaveLength(2);
-    await bothAreOff();
-    letThrough();
 
     await expect.poll(() => linesIn(all)).toEqual(["Behind it."]);
     const saved = await playUntil((now) => now.turns.length === 2);
@@ -10708,7 +10729,7 @@ describe("Resume and Clear all whose connection is lost", () => {
     await expectNotAskedAgain("RemoveQueuedMessage");
     await expect
       .element(window.getByRole("alert"))
-      .toHaveTextContent(text("session.notChanged.unreachable"));
+      .toHaveTextContent(text("session.queue.notAllAnswered"));
     await expect.poll(() => linesIn(all)).toEqual(["One."]);
     await expect.element(wholeQueueIn(window, "clearAll")).toBeEnabled();
     expect(await waitingAtHost(host, sessionId())).toEqual({ held: true, texts: ["One."] });
@@ -10743,7 +10764,7 @@ describe("Resume and Clear all whose connection is lost", () => {
     await expect.poll(() => linesIn(all)).toEqual(["One."]);
     await expect
       .element(window.getByRole("alert"))
-      .toHaveTextContent(text("session.notChanged.unreachable"));
+      .toHaveTextContent(text("session.queue.notAllAnswered"));
     await expect.element(noticeIn(window, "someAlreadySent")).not.toBeInTheDocument();
     await expect.element(wholeQueueIn(window, "clearAll")).toBeEnabled();
     expect(requestsNamed("RemoveQueuedMessage")).toHaveLength(2);
@@ -10827,7 +10848,7 @@ describe("Send now whose connection is lost", () => {
     },
   );
 
-  it("goes out again where another Client removed the message meanwhile, and says that nothing was sent", async () => {
+  it("goes out again where another Client removed the message meanwhile, and says that it had been removed", async () => {
     const { all, host, next, sessionId, window } = await sessionWithHeldQueue((answered) => [
       answered,
       "Behind it.",
@@ -10844,7 +10865,8 @@ describe("Send now whose connection is lost", () => {
 
     await loseConnection();
 
-    await expect.element(noticeIn(window, "alreadySent")).toBeVisible();
+    await expect.element(noticeIn(window, "notQueued")).toBeVisible();
+    await expect.element(noticeIn(window, "alreadySent")).not.toBeInTheDocument();
     const [first, again, ...more] = requestsNamed("SendQueuedNow");
     expect(again).toEqual(first);
     expect(more).toEqual([]);

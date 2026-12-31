@@ -19,6 +19,8 @@ export const problemText = (problem: Problem): string => {
       return text("problem.shellFailed", { detail: problem.detail });
     case "HostRefused":
       return text("problem.hostRefused", { detail: problem.detail });
+    case "RequestIdUsed":
+      return text("problem.requestIdUsed");
     case "ProjectGone":
       return text("problem.projectGone");
     case "RenameRefused":

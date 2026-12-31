@@ -9,7 +9,13 @@ import { heldRecordOf } from "./held-record.ts";
 import type { RecordAtom } from "./held-record.ts";
 import { makeQueueClaims } from "./queue-claims.ts";
 import { makeQueueEdits } from "./queue-edits.ts";
-import { itemItWasSentAs, notChangedOf, waitsIn, withSomeAlreadySent } from "./queue-outcomes.ts";
+import {
+  itemItWasSentAs,
+  notChangedOf,
+  waitsIn,
+  whyNotWaiting,
+  withSomeAlreadySent,
+} from "./queue-outcomes.ts";
 import type { QueueNotChanged } from "./queue-outcomes.ts";
 import { notReached, notSentOf } from "./sending.ts";
 import type { NotSent } from "./sending.ts";
@@ -28,6 +34,11 @@ interface LostRemoval {
   readonly id: QueuedMessageId;
   /** The Session Record held as the answer was lost; any other one after it tells the outcome. */
   readonly heldThen: HeldRecord | undefined;
+}
+
+interface Resuming {
+  /** Told of this Resume alone, which may still go out again as the next one is asked for. */
+  readonly onNotResumed: (why: QueueNotChanged) => void;
 }
 
 interface OfTheSession {
@@ -93,14 +104,13 @@ export const makeQueueAtoms = (
             ).pipe(
               Effect.catch((error) =>
                 Effect.sync(() => {
-                  if (!waitsIn(heldRecordOf(registry, record), id)) {
-                    return "alreadySent" as const;
+                  const held = heldRecordOf(registry, record);
+                  if (!waitsIn(held, id)) {
+                    return whyNotWaiting(held, id);
                   }
                   registry.set(
                     notSent,
-                    error._tag === "NeverSent"
-                      ? notReached
-                      : notSentOf(error, openTurnOf(heldRecordOf(registry, record))),
+                    error._tag === "NeverSent" ? notReached : notSentOf(error, openTurnOf(held)),
                   );
                   return undefined;
                 }),
@@ -213,8 +223,8 @@ export const makeQueueAtoms = (
 
   const resume = Atom.keepAlive(
     runtime.fn(
-      (_: void) =>
-        onceAtATimeOnTheWhole(() =>
+      ({ onNotResumed }: Resuming) =>
+        onceAtATimeOnTheWhole((_registry, free) =>
           Effect.gen(function* () {
             const { client, connectionOpen } = yield* connection;
             if (!(yield* SubscriptionRef.get(connectionOpen))) {
@@ -223,13 +233,14 @@ export const makeQueueAtoms = (
             return yield* askAgainOnceBack({
               ask: client.ResumeQueue({ requestId: newRequestId(), sessionId }),
               connectionOpen,
+              onWaitOver: free,
             }).pipe(
               Effect.catchTag("Unanswered", () => Effect.void),
               Effect.mapError((error) =>
                 error._tag === "NeverSent" ? notReached : notChangedOf(error),
               ),
             );
-          }),
+          }).pipe(Effect.catch((error) => Effect.sync(() => onNotResumed(error)))),
         ),
       { concurrent: true },
     ),

@@ -12,6 +12,7 @@ export type Problem =
   | { readonly _tag: "NoShellChannel" }
   | { readonly _tag: "ShellFailed"; readonly detail: string }
   | { readonly _tag: "HostRefused"; readonly detail: string }
+  | { readonly _tag: "RequestIdUsed" }
   | { readonly _tag: "ProjectGone" }
   | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
   | { readonly _tag: "NotCopied" }
@@ -106,8 +107,9 @@ export const problemOf = (failure: Failure): Problem => {
       return { _tag: "RenameRefused", reason: failure.reason };
     case "FolderRefused":
     case "AccessRefused":
-    case "RequestIdUsed":
       return { _tag: "HostRefused", detail: failure.message };
+    case "RequestIdUsed":
+      return { _tag: "RequestIdUsed" };
     case "RpcClientError":
       return { _tag: "HostUnreachable", detail: failure.message };
   }

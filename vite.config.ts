@@ -8,10 +8,13 @@ import {
   buildBeforeJourneys,
   hostCommands,
   environmentAwayFromTheUsersHarnessFiles,
+  testWorkers,
   windowPageForJourneys,
 } from "@dm-bench/window-program/journeys";
 
 Object.assign(process.env, environmentAwayFromTheUsersHarnessFiles());
+
+const workers = testWorkers(process.env);
 
 type Rules = NonNullable<OxlintConfig["rules"]>;
 
@@ -206,6 +209,7 @@ export default defineConfig({
       {
         extends: true,
         test: {
+          ...workers,
           name: "node",
           include: ["{packages,modules,programs,scripts}/**/*.test.ts"],
           exclude: ["**/node_modules/**", "**/*.browser.test.ts"],
@@ -216,6 +220,7 @@ export default defineConfig({
         // real Chromium.
         plugins: [react()],
         test: {
+          ...workers,
           name: "components",
           include: ["{modules,packages}/*/src/**/*.browser.test.tsx"],
           browser: {
@@ -244,6 +249,7 @@ export default defineConfig({
           ],
         },
         test: {
+          ...workers,
           name: "browser",
           include: ["src/**/*.browser.test.ts"],
           globalSetup: [buildBeforeJourneys],

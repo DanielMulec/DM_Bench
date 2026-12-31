@@ -28,7 +28,7 @@ const refusedFor = (
   turnModeUnknown = false,
 ): FailedRequest => ({
   _tag: "NotSent",
-  why: { _tag: "Refused", reason, detail: "The Host's words.", turnModeUnknown, refusedFor },
+  why: { _tag: "Refused", reason, turnModeUnknown, refusedFor },
 });
 
 const holding = ({
@@ -38,6 +38,7 @@ const holding = ({
   permissionMode = "askForApproval",
   revision = 0,
   newestChange = 0,
+  held = false,
 }: {
   readonly turns?: ReadonlyArray<{
     readonly id: TurnId;
@@ -49,6 +50,7 @@ const holding = ({
   readonly permissionMode?: PermissionMode;
   readonly revision?: number;
   readonly newestChange?: number;
+  readonly held?: boolean;
 }): RefusalGrounds => ({
   record: {
     newestChange,
@@ -61,7 +63,7 @@ const holding = ({
       id: held.id,
       closing: held.closed === true ? "completed" : null,
     })),
-    queue: { messages: waiting.map((id) => ({ id })) },
+    queue: { held, messages: waiting.map((id) => ({ id })) },
   },
   settings: {
     settings: new SessionSettings({ permissionMode, plan: false }),
@@ -84,22 +86,24 @@ describe("what the session view says of a message refused for the running Turn's
 });
 
 describe("what the session view says of a message whose id the Host refused", () => {
-  it("says so with the Host's words, and not that the Session holds the message already", () => {
+  it("says so in DM Bench's own words, and not that the Session holds the message already", () => {
     expect(failedRequestText(refusedFor("itemIdTaken", undefined))).toBe(
-      "Not sent: the Host refused the message's id: The Host's words.",
+      "Not sent: the message's id was used before. Send it again.",
     );
   });
 });
 
 describe("what the session view says of a Queued Message", () => {
-  it.each(["modeNotRunnable", "notRunnable"] as const)(
-    "adds what the Host names to its own words where one was not sent now as %s",
-    (reason) => {
+  it.each([
+    { reason: "modeNotRunnable", advice: "Pick another mode, then send it." },
+    { reason: "notRunnable", advice: "Write the message again with other picks." },
+  ] as const)(
+    "says what to do in its own words alone where one was not sent now as $reason",
+    ({ advice, reason }) => {
       const said = failedRequestText(refusedFor(reason, undefined));
 
-      expect(said).toBe(text(`session.refused.${reason}`, { detail: "The Host's words." }));
-      expect(said).toContain("The Host's words.");
-      expect(text(`session.refused.${reason}`, { detail: "" })).toMatch(/^Not sent: /u);
+      expect(said).toMatch(/^Not sent: /u);
+      expect(said.endsWith(advice)).toBe(true);
     },
   );
 
@@ -228,18 +232,31 @@ describe("how long the session view says why a message was not sent", () => {
     ).toBe(false);
   });
 
-  it("says that a Clear all with a lost answer changed nothing until the Window holds that none of its messages waits, whatever others wait", () => {
+  it("says that a Clear all with a lost answer may have left messages waiting until the Window holds that none of its messages waits, whatever others wait", () => {
     const ids = [queuedId(1), queuedId(2)];
     const failed: FailedRequest = {
       _tag: "QueueNotChanged",
       why: { _tag: "NotAllAnswered", detail: "gone", ids },
     };
 
-    expect(failedRequestText(failed)).toBe(text("session.notChanged.unreachable"));
+    expect(failedRequestText(failed)).toBe(text("session.queue.notAllAnswered"));
+    expect(failedRequestText(failed)).not.toMatch(/^Not changed/u);
     expect(stillHolds(failed, holding({ waiting: ids }))).toBe(true);
     expect(stillHolds(failed, holding({ waiting: ids.slice(1) }))).toBe(true);
     expect(stillHolds(failed, { record: undefined, settings: undefined })).toBe(true);
     expect(stillHolds(failed, holding({ waiting: [queuedId(3)] }))).toBe(false);
+    expect(stillHolds(failed, holding({}))).toBe(false);
+  });
+
+  it("says that a Resume did not go through until the Window holds the queue released", () => {
+    const failed: FailedRequest = {
+      _tag: "QueueNotResumed",
+      why: { _tag: "NotReached", detail: "gone" },
+    };
+
+    expect(failedRequestText(failed)).toBe(text("session.queue.notResumed.unreachable"));
+    expect(stillHolds(failed, holding({ held: true }))).toBe(true);
+    expect(stillHolds(failed, { record: undefined, settings: undefined })).toBe(true);
     expect(stillHolds(failed, holding({}))).toBe(false);
   });
 
@@ -255,9 +272,12 @@ describe("how long the session view says why a message was not sent", () => {
     ).toBe(true);
   });
 
-  it("says that the Host refused a Client Request whose id was used before, with its words", () => {
-    expect(
-      failedRequestText({ _tag: "NotStopped", why: { _tag: "RequestIdUsed", detail: "Used." } }),
-    ).toBe(text("problem.hostRefused", { detail: "Used." }));
+  it("says that the Host refused a Client Request whose id was used before, without that id", () => {
+    const detail = "The id 00000000-0000-4000-8000-000000000009 was used before.";
+
+    expect(failedRequestText({ _tag: "NotStopped", why: { _tag: "RequestIdUsed", detail } })).toBe(
+      text("problem.requestIdUsed"),
+    );
+    expect(text("problem.requestIdUsed", { detail })).not.toContain(detail);
   });
 });

@@ -138,10 +138,11 @@ export const sendNowDoesOf = (
   if (openTurn === undefined) {
     return "startsATurn";
   }
+  const stops = isBeingStopped(openTurn, stopAsked);
   if (startsItsOwnTurn(text, harness)) {
-    return record?.queue.held === true ? "goesToThePausedFront" : "goesToTheFront";
+    return stops || record?.queue.held === true ? "goesToThePausedFront" : "goesToTheFront";
   }
-  return isBeingStopped(openTurn, stopAsked) ? "waitsForTheStop" : "goesIntoTheTurn";
+  return stops ? "waitsForTheStop" : "goesIntoTheTurn";
 };
 
 /** A key that sends the message; the Send control does as Enter does. */
@@ -165,8 +166,8 @@ const waitsWithNoTurn = (record: HeldRecord | undefined): boolean =>
   (record !== undefined && !record.queue.held && record.queue.messages.length > 0);
 
 /**
- * How the key sends the message, or null where a Turn runs, or may run, and the Host has not told
- * which of the two the key chooses.
+ * How the key sends the message, or null where a Turn that would take it runs, or may run, and the Host
+ * has not told which of the two the key chooses.
  */
 export const sendingBy = (
   key: SendKey,
@@ -181,6 +182,9 @@ export const sendingBy = (
   },
 ): Sending | null => {
   if (setting === null) {
+    if (whileTurnRuns?.offersBoth === false) {
+      return { chosen: "queue", goesTo: "queue" };
+    }
     return record === undefined || whileTurnRuns !== null
       ? null
       : { chosen: "send", goesTo: waitsWithNoTurn(record) ? "queue" : "conversation" };

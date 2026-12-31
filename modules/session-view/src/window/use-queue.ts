@@ -63,16 +63,13 @@ export const useQueue = (
   const move = useAtomSet(atoms.move, { mode: "promiseExit" });
   const wholeIsBusy = useAtomValue(atoms.wholeIsBusy);
   const clearAll = useAtomSet(atoms.clearAll, { mode: "promiseExit" });
-  const resume = useAtomSet(atoms.resume, { mode: "promiseExit" });
+  const resume = useAtomSet(atoms.resume);
 
-  const change = async (
-    changing: () => Promise<Exit.Exit<unknown, QueueNotChanged>>,
-    otherwise: "QueueNotChanged" | "QueueNotResumed" = "QueueNotChanged",
-  ) => {
+  const change = async (changing: () => Promise<Exit.Exit<unknown, QueueNotChanged>>) => {
     onFailed(undefined);
     const changed = await changing();
     if (Exit.isFailure(changed)) {
-      onFailed({ _tag: otherwise, why: failureOrNotReached(changed) });
+      onFailed({ _tag: "QueueNotChanged", why: failureOrNotReached(changed) });
     }
   };
 
@@ -110,7 +107,8 @@ export const useQueue = (
     },
     onResume: () => {
       field.current?.focus();
-      void change(resume, "QueueNotResumed");
+      onFailed(undefined);
+      resume({ onNotResumed: (why) => onFailed({ _tag: "QueueNotResumed", why }) });
     },
   };
 

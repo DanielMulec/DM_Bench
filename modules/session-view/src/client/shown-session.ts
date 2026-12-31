@@ -16,7 +16,7 @@ export interface PendingMessage {
   readonly text: string;
   readonly images: ReadonlyArray<StoredImage>;
   readonly goesTo: Destination;
-  /** Set once the Client's wait for the Host's answer is over: the message is no longer on its way. */
+  /** Set once no answer of the Host is waited for any more, so that it cannot be handed back. */
   readonly unanswered?: Unanswered;
 }
 

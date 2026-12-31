@@ -26,8 +26,8 @@ export class UnsentDrafts extends Context.Service<
   UnsentDrafts,
   {
     /**
-     * The draft as it was kept, once the storage was read. When that fails there is none, and what
-     * is written from then on is held in memory alone, for as long as the page lives.
+     * The draft as it was kept, once the storage was read. Where that fails or takes longer than
+     * 10 s, it is what was written on this page alone, which joins what was kept once that is read.
      */
     readonly kept: (ref: DraftRef) => Effect.Effect<UnsentDraft>;
     /** The names of the Session's drafts, as `kept` has them, that something is left of. */
@@ -67,7 +67,7 @@ export class UnsentDrafts extends Context.Service<
       const editsOnUnread = new Map<string, DraftEdit>();
       const loaded = yield* Deferred.make<void>();
       const writing = yield* Queue.unbounded<"soon" | "now">();
-      let phase: "reading" | "hydrated" | "memoryOnly" = "reading";
+      let phase: "unread" | "hydrated" = "unread";
       let writesFail = false;
 
       const nextAt = () => {
@@ -90,12 +90,7 @@ export class UnsentDrafts extends Context.Service<
       };
 
       const remove = (ref: DraftRef) => {
-        const removal = apply(ref, null);
-        if (phase === "memoryOnly") {
-          journal.withdraw(ref);
-          return;
-        }
-        journal.hold([removal]);
+        journal.hold([apply(ref, null)]);
         Queue.offerUnsafe(writing, "now");
       };
 
@@ -164,10 +159,9 @@ export class UnsentDrafts extends Context.Service<
             return Effect.void;
           }
           const known = journal.reserve(Math.max(...changes.map(([, { at }]) => at)));
-          if (known === undefined) {
-            return Effect.void;
-          }
-          const reserved = changes.map(([, one]) => ({ ...one, at: Math.min(one.at, known) }));
+          const reserved = changes.map(([, one]) =>
+            known === undefined ? one : { ...one, at: Math.min(one.at, known) },
+          );
           return database.write(reserved).pipe(
             Effect.matchEffect({
               onSuccess: () =>
@@ -198,8 +192,18 @@ export class UnsentDrafts extends Context.Service<
         }
         yield* write([...unwritten]);
       });
+      yield* Deferred.await(loaded).pipe(
+        Effect.timeoutOrElse({
+          duration: readWithin,
+          orElse: () =>
+            Effect.andThen(
+              Deferred.succeed(loaded, undefined),
+              Effect.logWarning("The unsent text kept earlier takes long to read"),
+            ),
+        }),
+        Effect.forkScoped,
+      );
       yield* database.read.pipe(
-        Effect.timeout(readWithin),
         Effect.matchEffect({
           onSuccess: (read) =>
             Effect.sync(() => hydrateAndReplayJournal(read)).pipe(
@@ -209,10 +213,7 @@ export class UnsentDrafts extends Context.Service<
               Effect.andThen(Effect.forever(writeWhenAsked)),
             ),
           onFailure: (error) =>
-            Effect.sync(() => {
-              phase = "memoryOnly";
-            }).pipe(
-              Effect.andThen(Queue.shutdown(writing)),
+            Queue.shutdown(writing).pipe(
               Effect.andThen(Deferred.succeed(loaded, undefined)),
               Effect.andThen(
                 Effect.logWarning("The unsent text kept earlier could not be read", error),
@@ -223,9 +224,6 @@ export class UnsentDrafts extends Context.Service<
       );
 
       const leaving = () => {
-        if (phase === "memoryOnly") {
-          return;
-        }
         journal.hold([...editsOnUnread.values(), ...unwritten.values()]);
         Queue.offerUnsafe(writing, "now");
       };
@@ -280,10 +278,6 @@ export class UnsentDrafts extends Context.Service<
           }
           const before = heldNow(ref) ?? { ref, at: nextAt(), draft: null };
           const together = withHandedBack({ ...nothingUnsent, ...before.draft }, returned);
-          if (phase === "memoryOnly") {
-            apply(ref, together);
-            return;
-          }
           journal.hold([before]);
           journal.add(ref, returned, apply(ref, together).at);
           Queue.offerUnsafe(writing, "now");

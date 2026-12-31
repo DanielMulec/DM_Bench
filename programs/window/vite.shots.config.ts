@@ -6,6 +6,7 @@ import {
   buildBeforeJourneys,
   hostCommands,
   environmentAwayFromTheUsersHarnessFiles,
+  testWorkers,
   windowPageForJourneys,
 } from "./test-support/journeys.ts";
 
@@ -23,6 +24,7 @@ export default defineConfig({
     include: ["effect", "effect/http", "effect/reactivity", "effect/rpc", "effect/socket"],
   },
   test: {
+    ...testWorkers(process.env),
     name: "shots",
     include: ["shots/**/*.browser.test.ts"],
     globalSetup: [buildBeforeJourneys],

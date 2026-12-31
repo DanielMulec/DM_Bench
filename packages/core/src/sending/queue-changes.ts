@@ -17,6 +17,7 @@ import type {
   SessionRequest,
 } from "./client-requests.ts";
 import { ImagesRefused, readImagesOfMessage, storedOf } from "./images.ts";
+import { whyNotWaiting } from "./queue.ts";
 import type { ImagesRead } from "./queue.ts";
 import { refuse, refuseHeldBack, refuseSessionGone } from "./refusals.ts";
 import { inStepsUnderItsId } from "./send-lane.ts";
@@ -25,14 +26,13 @@ import type { SendingState } from "./state.ts";
 
 const changeIfItWaits = Effect.fnUntraced(function* <E>(
   state: SendingState,
-  { messageId, sessionId }: QueuedMessageRequest,
+  asked: QueuedMessageRequest,
   toChange: Effect.Effect<QueueChange, E>,
   keep: KeepReceipt<QueueChangeOutcome>,
 ): Effect.fn.Return<QueueChangeOutcome, E> {
+  const { messageId, sessionId } = asked;
   if (Option.isNone(yield* state.records.queuedMessage(sessionId, messageId))) {
-    const outcome = (yield* state.records.queuedWasSent(sessionId, messageId))
-      ? "alreadySent"
-      : "notQueued";
+    const outcome = yield* whyNotWaiting(state, asked);
     yield* keep(outcome);
     return outcome;
   }

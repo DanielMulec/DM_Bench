@@ -192,13 +192,16 @@ describe("what Send now does with a Queued Message", () => {
     expect(sendNowDoesOf(message, { ...oneRuns, harness: harnessWith([]) })).toBe("goesToTheFront");
   });
 
-  it("waits for a stop to be done, also one the Host has told nothing of yet, but for a Slash Command", () => {
+  it("waits for a stop to be done, also one the Host has told nothing of yet, and puts a Slash Command first in the queue that the stop pauses", () => {
     for (const now of [
       { record: recordWith([], emptyQueue, [stoppingTurn]), harness: takesThem, stopAsked: null },
       { record: recordWith([], emptyQueue, [running]), harness: takesThem, stopAsked: running.id },
     ]) {
       expect(sendNowDoesOf(message, now)).toBe("waitsForTheStop");
-      expect(sendNowDoesOf(command, now)).toBe("goesToTheFront");
+      expect(sendNowDoesOf(command, now)).toBe("goesToThePausedFront");
+      expect(sendNowDoesOf(message, { ...now, harness: harnessWith([]) })).toBe(
+        "goesToThePausedFront",
+      );
       const queue = new SessionQueue({ held: true, messages: [queued("one")] });
       const paused = { ...now, record: { ...now.record, queue } };
       expect(sendNowDoesOf(command, paused)).toBe("goesToThePausedFront");
@@ -304,15 +307,16 @@ describe("how a key sends a message", () => {
     expect(sendingBy("Enter", now)).toEqual(mustWait);
   });
 
-  it("is none while a Turn runs, or may, and the setting is not told, also where it can only wait; with no Turn both keys send", () => {
+  it("is none while a Turn runs, or may, and the setting is not told, but to the queue where it can only wait; with no Turn both keys send", () => {
     const setting = null;
+    const mayGoIn = { enter: null, offersBoth: true } as const;
+    const canOnlyWait = { enter: "queue", offersBoth: false } as const;
 
-    for (const whileTurnRuns of [
-      { enter: null, offersBoth: true },
-      { enter: "queue", offersBoth: false },
-    ] as const) {
-      expect(bothKeys({ record, setting, whileTurnRuns })).toEqual([null, null]);
-    }
+    expect(bothKeys({ record, setting, whileTurnRuns: mayGoIn })).toEqual([null, null]);
+    expect(bothKeys({ record, setting, whileTurnRuns: canOnlyWait })).toEqual([
+      toTheQueue,
+      toTheQueue,
+    ]);
     expect(bothKeys({ record: undefined, setting, whileTurnRuns: null })).toEqual([null, null]);
     expect(bothKeys({ record: recordWith([]), setting, whileTurnRuns: null })).toEqual([
       into,
