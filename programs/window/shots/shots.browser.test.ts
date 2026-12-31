@@ -1,6 +1,6 @@
 /** The states of `pnpm shots`, for the check of `docs/agents/interface.md`; it compares no pixels. */
-import { connectToHost, hostImagesOf, shellChannelName } from "@dm-bench/core/client";
-import type { HostClient, ShellChannel } from "@dm-bench/core/client";
+import { hostImagesOf, shellChannelName } from "@dm-bench/core/client";
+import type { ShellChannel } from "@dm-bench/core/client";
 import { imagesKeptOf } from "@dm-bench/core/test-unsent";
 import { text } from "@dm-bench/core/texts";
 import {
@@ -14,7 +14,7 @@ import {
 } from "@dm-bench/core/shapes";
 import type { SessionId } from "@dm-bench/core/shapes";
 import { surfacesThrowingName } from "@dm-bench/ui/error-boundary";
-import { Effect, Redacted, Stream } from "effect";
+import { Effect, Redacted } from "effect";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
@@ -26,6 +26,8 @@ import { dataCarrying, pngOfSize } from "../test-support/files.ts";
 import type { FileHanded } from "../test-support/files.ts";
 import { installShellName, windowPagePath } from "../test-support/page-names.ts";
 import { restartedHost } from "../test-support/restarted-host.ts";
+import { askHost, savedSession } from "../test-support/asking-the-host.ts";
+import type { SavedSession } from "../test-support/asking-the-host.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -157,26 +159,10 @@ const shoot = async ({ doc }: OpenedWindow, name: string) => {
   }
 };
 
-const askHost = <A, E>(host: RunningHost, ask: (client: HostClient) => Effect.Effect<A, E>) =>
-  Effect.runPromise(
-    Effect.scoped(
-      Effect.flatMap(connectToHost({ url: host.url, access: Redacted.make(host.access) }), ask),
-    ),
-  );
-
-const savedSession = async (host: RunningHost, sessionId: SessionId) => {
-  const head = await askHost(host, (client) =>
-    client.OpenSession({ sessionId }).pipe(Stream.runHead),
-  );
-  return head._tag === "Some" && head.value._tag === "WholeSession" ? head.value : undefined;
-};
-
-type Saved = NonNullable<Awaited<ReturnType<typeof savedSession>>>;
-
 const playUntil = async (
   host: RunningHost,
   sessionId: SessionId,
-  done: (saved: Saved) => boolean,
+  done: (saved: SavedSession) => boolean,
 ) => {
   for (let step = 0; step < 3000; step += 1) {
     const saved = await savedSession(host, sessionId);
@@ -188,14 +174,14 @@ const playUntil = async (
   throw new Error("The recording never reached the state.");
 };
 
-const turnEnded = (saved: Saved) =>
+const turnEnded = (saved: SavedSession) =>
   saved.turns.length > 0 && saved.turns.every((turn) => turn.end !== null);
-const openRequestOf = (saved: Saved) =>
+const openRequestOf = (saved: SavedSession) =>
   saved.items.find((item) => item.content._tag === "HarnessRequest" && item.closing === null);
-const requestWaiting = (saved: Saved) => openRequestOf(saved) !== undefined;
-const answerStreams = (saved: Saved) =>
+const requestWaiting = (saved: SavedSession) => openRequestOf(saved) !== undefined;
+const answerStreams = (saved: SavedSession) =>
   saved.items.some((item) => item.content._tag === "AnswerText" && item.closing === null);
-const toolCallRunning = (saved: Saved) =>
+const toolCallRunning = (saved: SavedSession) =>
   saved.items.some((item) => item.content._tag === "ToolCall" && item.closing === null);
 
 const startSession = async (host: RunningHost, folder: string, recording: string) => {
@@ -268,7 +254,7 @@ const answerEach = async (
   host: RunningHost,
   id: SessionId,
   answer: Allow | AllowForSession | Deny,
-  done: (saved: Saved) => boolean,
+  done: (saved: SavedSession) => boolean,
 ) => {
   for (;;) {
     const saved = await playUntil(host, id, (now) => done(now) || requestWaiting(now));
@@ -371,12 +357,12 @@ const pythonTest = [
   "        self.addCleanup(patcher.stop)",
 ].join("\n");
 
-const newestList = (saved: Saved) =>
+const newestList = (saved: SavedSession) =>
   saved.items
     .flatMap((item) => (item.content._tag === "TodoList" ? [item.content.todos] : []))
     .at(-1) ?? [];
 
-const openTasks = (saved: Saved) =>
+const openTasks = (saved: SavedSession) =>
   saved.items.filter((item) => item.content._tag === "BackgroundTask" && item.closing === null);
 
 const changesControlIn = ({ window }: OpenedWindow) =>

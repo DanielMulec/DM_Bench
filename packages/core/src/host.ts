@@ -42,7 +42,7 @@ import {
 } from "./shapes.ts";
 
 export { coreMigrations } from "./database/migrations.ts";
-export { titleInstruction } from "./titles.ts";
+export { firstTitle, titleInstruction } from "./titles.ts";
 export { nameLimit } from "./conversation-names.ts";
 export { usersLoginShell } from "./login-shell.ts";
 export type { LoginShell } from "./login-shell.ts";

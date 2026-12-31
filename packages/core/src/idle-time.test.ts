@@ -5,7 +5,6 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { HostClient } from "./client/connection.ts";
 import type { HarnessReport } from "./harness-contract.ts";
 import { databaseFileName } from "./host.ts";
 import { sweepIdleStreams } from "./sending/idle-sweep.ts";
@@ -18,22 +17,12 @@ import type { IdleTime } from "./shapes.ts";
 import {
   hostOfItsOwn,
   isOpen,
-  newSession,
-  send,
   throwawayDataFolder,
   toMillis,
-  untilEnded,
   untilSeen,
   warmAdapterFixture,
 } from "./test-support/warm-streams.ts";
-
-/** A new Session whose first Turn has ended, its stream left open. */
-const idleSession = Effect.fnUntraced(function* (client: HostClient) {
-  const sessionId = yield* newSession(client);
-  yield* send(client, sessionId, "Hello.");
-  yield* untilEnded(client, sessionId, 1);
-  return sessionId;
-});
+import { sessionWithAnEndedTurn } from "./test-support/sessions.ts";
 
 /** The clock up to `minutes` and `seconds` after the Host's start, where the Host started at 0. */
 const toMinutes = (minutes: number, seconds = 0) =>
@@ -60,7 +49,7 @@ const idleWhileTableAway = (table: string) =>
     const dataFolder = yield* throwawayDataFolder;
     const { client } = yield* hostOfItsOwn(fixture, dataFolder);
     yield* toMinutes(0, 1);
-    yield* idleSession(client);
+    yield* sessionWithAnEndedTurn(client);
 
     yield* toMinutes(1);
     yield* onTheDatabase(dataFolder, `ALTER TABLE ${table} RENAME TO ${table}_away`);
@@ -260,7 +249,7 @@ describe("the idle time", () => {
         const { client } = yield* hostOfItsOwn(fixture);
         yield* client.ChangeBenchSettings({ idleTime: 15 });
         yield* toMinutes(0, 1);
-        yield* idleSession(client);
+        yield* sessionWithAnEndedTurn(client);
 
         yield* toMinutes(15);
         const atFifteen = yield* isOpen(client, fixture);
@@ -278,13 +267,13 @@ describe("the idle time", () => {
         const fixture = warmAdapterFixture();
         const { client, stopHost } = yield* hostOfItsOwn(fixture);
         yield* client.ChangeBenchSettings({ idleTime: null });
-        const deleted = yield* idleSession(client);
+        const deleted = yield* sessionWithAnEndedTurn(client);
 
         yield* toMinutes(24 * 60 + 5);
         const afterADay = yield* isOpen(client, fixture);
         yield* client.DeleteSession({ sessionId: deleted });
         const afterTheDelete = fixture.seen.open;
-        yield* idleSession(client);
+        yield* sessionWithAnEndedTurn(client);
         yield* toMinutes(24 * 60 + 40);
         const beforeTheStop = yield* isOpen(client, fixture);
         yield* stopHost;
@@ -303,7 +292,7 @@ describe("the idle time", () => {
         const fixture = warmAdapterFixture();
         const { client } = yield* hostOfItsOwn(fixture);
         yield* toMinutes(0, 1);
-        yield* idleSession(client);
+        yield* sessionWithAnEndedTurn(client);
 
         yield* toMinutes(16);
         yield* client.ChangeBenchSettings({ idleTime: 15 });
@@ -323,7 +312,7 @@ describe("the idle time", () => {
         const fixture = warmAdapterFixture();
         const { client } = yield* hostOfItsOwn(fixture);
         yield* toMinutes(0, 1);
-        yield* idleSession(client);
+        yield* sessionWithAnEndedTurn(client);
 
         yield* toMinutes(2);
         yield* client.ChangeBenchSettings({ idleTime: 60 });
@@ -346,7 +335,7 @@ describe("the idle time", () => {
         const fixture = warmAdapterFixture();
         const { client } = yield* hostOfItsOwn(fixture);
         yield* toMinutes(0, 1);
-        yield* idleSession(client);
+        yield* sessionWithAnEndedTurn(client);
 
         yield* toMinutes(1);
         yield* client.ChangeBenchSettings({ idleTime: null });

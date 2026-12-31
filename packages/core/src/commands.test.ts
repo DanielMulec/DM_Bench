@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
+import { Deferred, Effect, FileSystem, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
@@ -13,6 +13,7 @@ import { AnswerText, SessionItemId, SlashCommand } from "./shapes.ts";
 import type { SessionId } from "./shapes.ts";
 import { untilSettings } from "./test-support/settings.ts";
 import { untilEnded, wholeOf } from "./test-support/waits.ts";
+import { listedTitle, newSession } from "./test-support/sessions.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -107,26 +108,8 @@ const connected = (harness: ReturnType<typeof namingHarness>) =>
     return yield* TestClock.withLive(connectToHost({ url: host.url, access }));
   }).pipe(Effect.provide(NodeFileSystem.layer));
 
-const startSession = Effect.fnUntraced(function* (client: HostClient) {
-  const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
-  const { id } = yield* client.StartSession({ projectId: project.id });
-  return id;
-});
-
 const send = (client: HostClient, sessionId: SessionId, text: string) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
-
-const listedTitle = (client: HostClient, sessionId: SessionId) =>
-  client.OpenList().pipe(
-    Stream.runHead,
-    Effect.map((head) =>
-      Option.isSome(head) && head.value._tag === "WholeList"
-        ? head.value.projects
-            .flatMap(({ sessions }) => sessions)
-            .find((row) => row.id === sessionId)?.title
-        : undefined,
-    ),
-  );
 
 const untilDeclared = (client: HostClient, sessionId: SessionId) =>
   Effect.map(
@@ -148,7 +131,7 @@ describe("the name a Harness gives its conversation for the user's rename comman
         const titleMade = yield* Deferred.make<void>();
         const harness = namingHarness(harnessCommands, titleMade);
         const client = yield* connected(harness);
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
 
         yield* send(client, sessionId, "Explain how a lighthouse lens works.");
         yield* untilEnded(client, sessionId, 1);
@@ -175,7 +158,7 @@ describe("the name a Harness gives its conversation for the user's rename comman
       Effect.gen(function* () {
         const titleMade = yield* Deferred.make<void>();
         const client = yield* connected(namingHarness(harnessCommands, titleMade));
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
 
         yield* send(client, sessionId, "Lighthouse notes");
         yield* untilEnded(client, sessionId, 1);
@@ -192,7 +175,7 @@ describe("the name a Harness gives its conversation for the user's rename comman
     Effect.gen(function* () {
       const titleMade = yield* Deferred.make<void>();
       const client = yield* connected(namingHarness(harnessCommands, titleMade));
-      const sessionId = yield* startSession(client);
+      const sessionId = yield* newSession(client);
 
       yield* send(client, sessionId, "/rename  ");
       yield* untilEnded(client, sessionId, 1);
@@ -210,7 +193,7 @@ describe("the commands DM Bench holds back", () => {
         const titleMade = yield* Deferred.make<void>();
         const harness = namingHarness(harnessCommands, titleMade);
         const client = yield* connected(harness);
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
         yield* untilDeclared(client, sessionId);
 
         const refusals = [];
@@ -241,7 +224,7 @@ describe("the commands DM Bench holds back", () => {
           titleMade,
         );
         const client = yield* connected(harness);
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
         yield* untilDeclared(client, sessionId);
 
         const refusals = [];

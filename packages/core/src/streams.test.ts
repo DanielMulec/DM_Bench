@@ -15,6 +15,8 @@ import type { RunningHost } from "./host.ts";
 import { AnswerText, SessionItemId, Todo, TodoList } from "./shapes.ts";
 import type { SessionId } from "./shapes.ts";
 import { untilEnded, untilSeen, untilWhole, wholeOf } from "./test-support/waits.ts";
+import { ended, taken } from "./test-support/warm-streams.ts";
+import { newSession } from "./test-support/sessions.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -25,22 +27,8 @@ const crash = "Crash.";
 const planning = "Plan this.";
 const afresh = "Start afresh.";
 
-const taken = (message: TurnStart["message"]): HarnessReport => ({
-  _tag: "MessageTaken",
-  id: message.id,
-  rawId: null,
-});
-
-const completed: HarnessReport = {
-  _tag: "TurnEnded",
-  reason: "completed",
-  message: null,
-  stopReason: null,
-  usage: null,
-};
-
 const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> => [
-  taken(message),
+  taken(message.id),
   {
     _tag: "ItemReported",
     id: SessionItemId.make(randomUUID()),
@@ -69,7 +57,7 @@ const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> =
     position: randomUUID(),
   },
   { _tag: "StreamHeld", held: message.text !== lastOnTheStream },
-  completed,
+  ended("completed"),
 ];
 
 const todosHanded = (todoList: TurnStart["todoList"]): string =>
@@ -80,7 +68,7 @@ const stepOf = (
 ): { readonly reports: ReadonlyArray<HarnessReport>; readonly ends: boolean } => {
   switch (message.text) {
     case keepWorking:
-      return { reports: [taken(message), { _tag: "StreamHeld", held: true }], ends: false };
+      return { reports: [taken(message.id), { _tag: "StreamHeld", held: true }], ends: false };
     case goodbye:
       return { reports: answered(message), ends: true };
     default:
@@ -109,7 +97,7 @@ const holdingHarness = () => {
       case "StartTurn":
         return input.message.text === crash ? { reports: [], ends: true } : worked(input.message);
       case "StopTurn":
-        return { reports: [completed], ends: false };
+        return { reports: [ended("completed")], ends: false };
       default:
         return { reports: [], ends: false };
     }
@@ -200,15 +188,6 @@ const untilChanges = (client: HostClient, sessionId: SessionId, place: number) =
     ),
     ({ turns }) => turns[place] ?? assert.fail(`There is no Turn at ${place}.`),
   );
-
-const newSession = Effect.fnUntraced(function* (
-  client: HostClient,
-  folder = "/Users/someone/code/app",
-) {
-  const project = yield* client.ProjectForFolder({ folder });
-  const { id } = yield* client.StartSession({ projectId: project.id });
-  return id;
-});
 
 const send = (client: HostClient, sessionId: SessionId, text: string) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });

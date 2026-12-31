@@ -6,42 +6,25 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
-import { startHost } from "@dm-bench/core/host";
-import type { RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionItem, SessionUpdate, TodoStatus } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem, Queue, Redacted, Stream } from "effect";
+import { Effect, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { agentSdkSearching } from "./agent-sdk.ts";
-import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
-import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
-import { withoutTrust } from "./test-support/adapters.ts";
+import { recordedMessages, replayRecording } from "./recordings.ts";
+import { connect, hostOn, startSession } from "./test-support/next-message.ts";
+import { throwawayFolder } from "./test-support/throwaway-folders.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const singleTodos = "todo-list-tasks";
 const wholeList = "todo-list-whole";
-const folder = "/Users/someone/code/app";
 const todoToolsSwitch = "CLAUDE_CODE_ENABLE_TODO_TOOLS";
-
-const throwawayFolder = (prefix: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    return yield* fs.makeTempDirectoryScoped({ prefix });
-  }).pipe(Effect.provide(NodeFileSystem.layer));
-
-const hostOn = (dataFolder: string, sdk: AgentSdk) =>
-  startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
-
-// The connection's pings and its time limits run on real time, as they do in the Window, so
-// that moving the test clock on does not time the connection out.
-const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
 const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const received = yield* Queue.unbounded<SessionUpdate>();
@@ -93,14 +76,6 @@ const listsOf = (items: ReadonlyArray<SessionItem>) =>
 
 const toolsCalled = (items: ReadonlyArray<SessionItem>) =>
   items.flatMap((item) => (item.content._tag === "ToolCall" ? [item.content.tool] : []));
-
-const startSession = Effect.fnUntraced(function* (client: HostClient, recording: string) {
-  const project = yield* client.ProjectForFolder({ folder });
-  const { id } = yield* client.StartSession({ projectId: project.id });
-  const { permissionMode, plan } = recordedSettings(recording);
-  yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
-  return id;
-});
 
 const send = (client: HostClient, sessionId: SessionId, text: string) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });

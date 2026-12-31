@@ -3,10 +3,7 @@
  * where the Agent SDK would deliver its messages.
  */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
-import { startHost } from "@dm-bench/core/host";
-import type { RunningHost } from "@dm-bench/core/host";
 import { SessionItemId, SlashCommand, slashCommandLimits } from "@dm-bench/core/shapes";
 import type {
   SessionId,
@@ -14,36 +11,23 @@ import type {
   SessionUpdate,
   SettingsOfSession,
 } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
+import { newSession } from "@dm-bench/core/test-requests";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Effect, Option, Queue, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
 import type { AgentQuery, ClaudeCodeCommand, StartUpAnswer } from "./agent-sdk.ts";
-import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
-import { withoutTrust } from "./test-support/adapters.ts";
+import { connect, hostOn, throwawayDataFolder } from "./test-support/next-message.ts";
 
-const access = Redacted.make("the-windows-access-for-this-test");
 const recording = "slash-commands";
 const [ownCommandSent = ""] = recordedMessages(recording);
 const folder = "/Users/someone/code/app";
 const otherFolder = "/Users/someone/code/site";
 const foldersOwn = "scratch-greeting";
-
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-slash-commands-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
-
-const hostOn = (dataFolder: string, sdk: AgentSdk) =>
-  startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
-
-// The connection's pings and time limits run on real time, as they do in the Window.
-const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
 const connectedOn = (sdk: AgentSdk) =>
   Effect.flatMap(throwawayDataFolder, (dataFolder) =>
@@ -78,13 +62,6 @@ const declaredOf = (command: ClaudeCodeCommand) =>
 
 const namesOf = (settings: SettingsOfSession) =>
   settings.declared.slashCommands.map(({ name }) => name);
-
-const startSession = (client: HostClient, inFolder = folder) =>
-  Effect.gen(function* () {
-    const project = yield* client.ProjectForFolder({ folder: inFolder });
-    const { id } = yield* client.StartSession({ projectId: project.id });
-    return id;
-  });
 
 const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
@@ -206,7 +183,7 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
       Effect.gen(function* () {
         const playback = askedPerFolder();
         const client = yield* connectedOn(playback.sdk);
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
         const askedBeforeOpening = playback.asked.length;
 
         const settings = yield* followSettings(client, sessionId);
@@ -260,14 +237,14 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
               : undefined,
         });
         const client = yield* connectedOn(playback.sdk);
-        const first = yield* startSession(client);
-        const inOtherFolder = yield* startSession(client, otherFolder);
+        const first = yield* newSession(client);
+        const inOtherFolder = yield* newSession(client, otherFolder);
 
         const inFirst = yield* (yield* followSettings(client, first)).until(declaresCommands);
         const inOther = yield* (yield* followSettings(client, inOtherFolder)).until(
           declaresCommands,
         );
-        const second = yield* startSession(client);
+        const second = yield* newSession(client);
         const inSecond = yield* (yield* followSettings(client, second)).until(declaresCommands);
         const reopened = yield* (yield* followSettings(client, first)).until(declaresCommands);
 
@@ -297,8 +274,8 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
           answerIn: () => ({ ...present(askedAnswer), commands: builtins }),
         });
         const client = yield* connectedOn(playback.sdk);
-        const sessionId = yield* startSession(client);
-        const inOtherFolder = yield* startSession(client, otherFolder);
+        const sessionId = yield* newSession(client);
+        const inOtherFolder = yield* newSession(client, otherFolder);
         const settings = yield* followSettings(client, sessionId);
         const asked = yield* settings.until(declaresCommands);
         const other = yield* followSettings(client, inOtherFolder);
@@ -363,7 +340,7 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
         ],
       });
       const client = yield* connectedOn(playback.sdk);
-      const sessionId = yield* startSession(client);
+      const sessionId = yield* newSession(client);
       const settings = yield* followSettings(client, sessionId);
       yield* settings.until(declaresCommands);
 
@@ -414,7 +391,7 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
           startUp: (workingFolder) =>
             Effect.andThen(Effect.sleep("20 seconds"), late.startUp(workingFolder)),
         });
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
         const settings = yield* followSettings(client, sessionId);
 
         yield* send(client, sessionId, ownCommandSent);
@@ -447,7 +424,7 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
           answerIn: () => ({ ...present(askedAnswer), commands: tooMany }),
         });
         const client = yield* connectedOn(playback.sdk);
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
 
         const declared = (yield* (yield* followSettings(client, sessionId)).until(declaresCommands))
           .declared.slashCommands;
@@ -485,8 +462,8 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
             }),
         };
         const client = yield* connectedOn(sdk);
-        const first = yield* startSession(client);
-        const second = yield* startSession(client);
+        const first = yield* newSession(client);
+        const second = yield* newSession(client);
         const settings = yield* followSettings(client, first);
 
         yield* send(client, first, startsTheCommand);
@@ -524,7 +501,7 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
     Effect.gen(function* () {
       const sdk = replayRecording(recording);
       const client = yield* connectedOn({ ...sdk, startUp: () => Effect.never });
-      const sessionId = yield* startSession(client);
+      const sessionId = yield* newSession(client);
 
       const settings = yield* followSettings(client, sessionId);
       const later = yield* settings.afterAMinute;

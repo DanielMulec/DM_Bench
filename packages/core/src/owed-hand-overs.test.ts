@@ -45,6 +45,7 @@ import {
   worksOnThenReads,
 } from "./test-support/warm-streams.ts";
 import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
+import { sessionWithAnEndedTurn } from "./test-support/sessions.ts";
 
 const closingOf = (whole: WholeSession, id: SessionItemId) => {
   const item = whole.items.find((found) => found.id === id);
@@ -85,14 +86,6 @@ const untilClosing = (client: HostClient, sessionId: SessionId, id: SessionItemI
     `the closing of the message ${id}`,
   );
 
-/** A Session with one ended Turn, on a stream that takes no other and is a second in ending. */
-const sessionWhoseNextTurnWaits = Effect.fnUntraced(function* (client: HostClient) {
-  const sessionId = yield* newSession(client);
-  yield* send(client, sessionId, "Hello.");
-  yield* untilEnded(client, sessionId, 1);
-  return sessionId;
-});
-
 /** Moves the clock until the Host, stopping in `stopping`, has stopped. */
 const untilStopped = Effect.fnUntraced(function* (stopping: Fiber.Fiber<void>) {
   for (let step = 0; stopping.pollUnsafe() === undefined; step += 1) {
@@ -113,7 +106,7 @@ describe("a sent message and the hand-over the Host owes it", () => {
         const fixture = waitingFixture();
         const dataFolder = yield* throwawayDataFolder;
         const { client } = yield* hostOfItsOwn(fixture, dataFolder);
-        const sessionId = yield* sessionWhoseNextTurnWaits(client);
+        const sessionId = yield* sessionWithAnEndedTurn(client);
 
         const sent = yield* send(client, sessionId, "Hello again.");
         const savedAtTheAnswer = savedOf(dataFolder, sent);
@@ -139,7 +132,7 @@ describe("a sent message and the hand-over the Host owes it", () => {
       Effect.gen(function* () {
         const fixture = waitingFixture();
         const { client } = yield* hostOfItsOwn(fixture);
-        const waits = yield* sessionWhoseNextTurnWaits(client);
+        const waits = yield* sessionWithAnEndedTurn(client);
         yield* send(client, waits, worksOn);
         yield* send(client, waits, "And this.");
 
@@ -182,7 +175,7 @@ describe("a sent message and the hand-over the Host owes it", () => {
       Effect.gen(function* () {
         const fixture = waitingFixture();
         const { client } = yield* hostOfItsOwn(fixture);
-        const sessionId = yield* sessionWhoseNextTurnWaits(client);
+        const sessionId = yield* sessionWithAnEndedTurn(client);
         yield* send(client, sessionId, worksOn);
         const further = yield* send(client, sessionId, "And this.");
 
@@ -317,7 +310,7 @@ describe("a sent message and the hand-over the Host owes it", () => {
       const fixture = waitingFixture();
       const dataFolder = yield* throwawayDataFolder;
       const { client } = yield* hostOfItsOwn(fixture, dataFolder);
-      const sessionId = yield* sessionWhoseNextTurnWaits(client);
+      const sessionId = yield* sessionWithAnEndedTurn(client);
       const sent = yield* send(client, sessionId, "Hello again.");
 
       const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
@@ -889,7 +882,7 @@ describe("a message the Harness never read, as it tells once its Turn has failed
   );
 });
 
-describe("a Host killed", { timeout: 30_000 }, () => {
+describe("a Host killed", () => {
   it.effect(
     "right after it answered a message holds it, its Receipt and the hand-over, and its next start hands over nothing",
     () =>

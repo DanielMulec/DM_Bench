@@ -13,7 +13,9 @@ import type { SessionId, SessionItemId } from "../shapes.ts";
 import { servicesOn, startedSession } from "./host-services.ts";
 import type { Around } from "./host-services.ts";
 
-export { until } from "./waits.ts";
+export { keepingTheLog, logged } from "./logged.ts";
+export { listedTitle, newSession, rowOf, send } from "./sessions.ts";
+export { until, wholeOf } from "./waits.ts";
 
 type Exited = Extract<RpcMessage.FromServerEncoded, { readonly _tag: "Exit" }>;
 

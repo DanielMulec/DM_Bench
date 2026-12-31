@@ -24,6 +24,7 @@ import {
 } from "./shapes.ts";
 import type { ItemClosing, SessionId, WholeSession } from "./shapes.ts";
 import { untilWhole } from "./test-support/waits.ts";
+import { ended, taken } from "./test-support/warm-streams.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -87,20 +88,6 @@ const request = (answered: boolean) =>
     ofTheSubagent,
   );
 
-const ended = (reason: "completed" | "interrupted"): HarnessReport => ({
-  _tag: "TurnEnded",
-  reason,
-  message: null,
-  stopReason: null,
-  usage: null,
-});
-
-const taken = (message: TurnStart["message"]): HarnessReport => ({
-  _tag: "MessageTaken",
-  id: message.id,
-  rawId: null,
-});
-
 /** What the test has the stand-in do; `holdsTheStop` has it end a stopped Turn only at `stopEnds`. */
 type Control = "works" | "asks" | "ends" | "holdsTheStop" | "stopEnds";
 
@@ -128,7 +115,7 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
     switch (input._tag) {
       case "StartTurn":
         return [
-          taken(input.message),
+          taken(input.message.id),
           item(SessionItemId.make(randomUUID()), new AnswerText({ text: "On it." }), "completed"),
         ];
       case "StopTurn":
@@ -143,7 +130,7 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
   };
   const reportsOf = (start: TurnStart, inputs: Stream.Stream<StreamInput>) =>
     Stream.fromIterable([
-      taken(start.message),
+      taken(start.message.id),
       item(
         agentCall,
         new ToolCall({ tool: "Agent", asked: "", result: "", refused: false }),

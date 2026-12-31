@@ -1,0 +1,33 @@
+import { Effect } from "effect";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export const throwawayFolder = (prefix: string) =>
+  Effect.acquireRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), prefix))),
+    (folder) => Effect.promise(() => rm(folder, { recursive: true, force: true })),
+  );
+
+const testsGitEnvironment = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "Someone",
+  GIT_AUTHOR_EMAIL: "someone@example.com",
+  GIT_COMMITTER_NAME: "Someone",
+  GIT_COMMITTER_EMAIL: "someone@example.com",
+};
+
+/**
+ * Runs the test's own `git`, which names no repository of the program that runs the tests, as a hook
+ * that runs them would, and reads neither the user's nor the system's settings.
+ */
+export const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
+  execFileSync("git", args, {
+    cwd: folder,
+    env: testsGitEnvironment,
+    encoding: "utf8",
+    timeout: 30_000,
+  });

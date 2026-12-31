@@ -14,7 +14,6 @@ import {
   TurnId,
 } from "@dm-bench/core/shapes";
 import type { ChangedTurns, SessionUpdate, TurnChangeLines, Turn } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
   Clock,
@@ -22,7 +21,6 @@ import {
   Effect,
   Exit,
   Fiber,
-  FileSystem,
   Logger,
   Option,
   Queue,
@@ -49,9 +47,11 @@ import { DatabaseSync } from "node:sqlite";
 
 import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
-import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
+import { recordedMessages, replayRecording } from "./recordings.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
 import { stoppingAtTheNextMessage } from "./test-support/stopping.ts";
+import { startSession } from "./test-support/next-message.ts";
+import { gitIn, throwawayFolder } from "./test-support/throwaway-folders.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const plainTextAnswer = "plain-text-answer";
@@ -59,33 +59,7 @@ const stoppedTurn = "stopped-turn";
 const secondTurn = "second-turn";
 const failingTurn = "failing-turn";
 
-const throwawayFolder = (prefix: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    return yield* fs.makeTempDirectoryScoped({ prefix });
-  }).pipe(Effect.provide(NodeFileSystem.layer));
-
-// The test's own `git` names no repository of the program that runs the tests, as a hook that
-// runs them would, and reads neither the user's nor the system's settings.
-const testsGitEnvironment = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_AUTHOR_NAME: "Someone",
-  GIT_AUTHOR_EMAIL: "someone@example.com",
-  GIT_COMMITTER_NAME: "Someone",
-  GIT_COMMITTER_EMAIL: "someone@example.com",
-};
-
 const fixtureCommandMillis = 10_000;
-
-const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
-  execFileSync("git", args, {
-    cwd: folder,
-    env: testsGitEnvironment,
-    encoding: "utf8",
-    timeout: 30_000,
-  });
 
 const repository = (files: Readonly<Record<string, string | Uint8Array>>, commit = true) =>
   Effect.gen(function* () {
@@ -238,18 +212,6 @@ const untilAfterSnapshot = Effect.fnUntraced(function* (follower: Follower) {
   }
 });
 
-const startSession = Effect.fnUntraced(function* (
-  client: HostClient,
-  folder: string,
-  recording: string,
-) {
-  const project = yield* client.ProjectForFolder({ folder });
-  const { id } = yield* client.StartSession({ projectId: project.id });
-  const { permissionMode, plan } = recordedSettings(recording);
-  yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
-  return id;
-});
-
 const turnIn = Effect.fnUntraced(function* (
   folder: string,
   change: () => void,
@@ -264,7 +226,7 @@ const turnIn = Effect.fnUntraced(function* (
   const dataFolder = options.dataFolder ?? (yield* throwawayFolder("dm-bench-snapshot-data-"));
   const held = yield* heldSdk(replayRecording(recording));
   const client = yield* connect(yield* hostOn(dataFolder, held.sdk));
-  const sessionId = yield* startSession(client, folder, recording);
+  const sessionId = yield* startSession(client, recording, folder);
   const follower = yield* follow(client, sessionId);
   const [message = ""] = recordedMessages(recording);
   yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text: message });
@@ -535,7 +497,7 @@ describe("the Snapshots of a Turn and the list of its changes", () => {
         const folder = yield* repository(committed);
         const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
         const client = yield* connect(yield* hostOn(dataFolder, replayRecording(stoppedTurn)));
-        const sessionId = yield* startSession(client, folder, stoppedTurn);
+        const sessionId = yield* startSession(client, stoppedTurn, folder);
         const follower = yield* follow(client, sessionId);
         const [message = ""] = recordedMessages(stoppedTurn);
 
@@ -984,7 +946,7 @@ const gateIn = (wrapper: string) =>
   });
 
 const snapshottedTurnIn = Effect.fnUntraced(function* (client: HostClient, folder: string) {
-  const sessionId = yield* startSession(client, folder, plainTextAnswer);
+  const sessionId = yield* startSession(client, plainTextAnswer, folder);
   const follower = yield* follow(client, sessionId);
   const [message = ""] = recordedMessages(plainTextAnswer);
   const refs = benchRefs(folder).length;
@@ -1002,7 +964,7 @@ const cutTurn = Effect.gen(function* () {
   const run = yield* Scope.make();
   const client = yield* connect(yield* hostOn(dataFolder, held.sdk).pipe(Scope.provide(run)));
   yield* client.ChangeBenchSettings({ continueCutTurns: false });
-  const sessionId = yield* startSession(client, folder, stoppedTurn);
+  const sessionId = yield* startSession(client, stoppedTurn, folder);
   const follower = yield* follow(client, sessionId);
   const [message = ""] = recordedMessages(stoppedTurn);
   yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text: message });
@@ -1076,7 +1038,7 @@ const endedTurnIn = Effect.fnUntraced(function* (
   folder: string,
   recording = plainTextAnswer,
 ) {
-  const sessionId = yield* startSession(client, folder, recording);
+  const sessionId = yield* startSession(client, recording, folder);
   const follower = yield* follow(client, sessionId);
   const [message = ""] = recordedMessages(recording);
   yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text: message });
@@ -1199,7 +1161,7 @@ describe("the Snapshots of a Turn at the edges", () => {
                 replayRecording(plainTextAnswer),
               ),
             );
-            const sessionId = yield* startSession(client, folder, plainTextAnswer);
+            const sessionId = yield* startSession(client, plainTextAnswer, folder);
             const follower = yield* follow(client, sessionId);
             const [message = ""] = recordedMessages(plainTextAnswer);
             yield* client.SendMessage({
@@ -1252,7 +1214,7 @@ describe("the Snapshots of a Turn at the edges", () => {
             const client = yield* connect(
               yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), noted.sdk),
             );
-            const sessionId = yield* startSession(client, folder, plainTextAnswer);
+            const sessionId = yield* startSession(client, plainTextAnswer, folder);
             const follower = yield* follow(client, sessionId);
             const [message = ""] = recordedMessages(plainTextAnswer);
             yield* client.SendMessage({
@@ -1299,7 +1261,7 @@ describe("the Snapshots of a Turn at the edges", () => {
             const client = yield* connect(
               yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), noted.sdk),
             );
-            const sessionId = yield* startSession(client, folder, secondTurn);
+            const sessionId = yield* startSession(client, secondTurn, folder);
             const follower = yield* follow(client, sessionId);
             yield* sendWaitingForSnapshot(client, sessionId, folder, first);
             yield* playUntil(follower, ended);
@@ -1373,7 +1335,7 @@ describe("the Snapshots of a Turn at the edges", () => {
             const client = yield* connect(
               yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), tellingItsEnd),
             );
-            const id = yield* startSession(client, folder, stoppedTurn);
+            const id = yield* startSession(client, stoppedTurn, folder);
             const follower = yield* follow(client, id);
             const [message = ""] = recordedMessages(stoppedTurn);
             yield* sendWaitingForSnapshot(client, id, folder, message);
@@ -1460,7 +1422,7 @@ describe("the Snapshots of a Turn at the edges", () => {
             const client = yield* connect(
               yield* hostOn(dataFolder, replayRecording(plainTextAnswer), [older, younger]),
             );
-            const sessionId = yield* startSession(client, folder, plainTextAnswer);
+            const sessionId = yield* startSession(client, plainTextAnswer, folder);
             const follower = yield* follow(client, sessionId);
             const [message = ""] = recordedMessages(plainTextAnswer);
             yield* sendWaitingForSnapshot(client, sessionId, folder, message);
@@ -1553,7 +1515,7 @@ describe("the Snapshots of a Turn at the edges", () => {
             const client = yield* connect(
               yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
             );
-            const sessionId = yield* startSession(client, folder, plainTextAnswer);
+            const sessionId = yield* startSession(client, plainTextAnswer, folder);
             const follower = yield* follow(client, sessionId);
             const [message = ""] = recordedMessages(plainTextAnswer);
             yield* sendWaitingForSnapshot(client, sessionId, folder, message);
@@ -1607,7 +1569,7 @@ describe("the Snapshots of a Turn at the edges", () => {
             const client = yield* connect(
               yield* hostOn(dataFolder, replayRecording(plainTextAnswer)),
             );
-            const sessionId = yield* startSession(client, folder, plainTextAnswer);
+            const sessionId = yield* startSession(client, plainTextAnswer, folder);
             const follower = yield* follow(client, sessionId);
             const [message = ""] = recordedMessages(plainTextAnswer);
             yield* sendWaitingForSnapshot(client, sessionId, folder, message);
@@ -1664,7 +1626,7 @@ describe("the Snapshots of a Turn at the edges", () => {
             const client = yield* connect(
               yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), stopping.sdk),
             );
-            const sessionId = yield* startSession(client, folder, secondTurn);
+            const sessionId = yield* startSession(client, secondTurn, folder);
             const follower = yield* follow(client, sessionId);
             yield* sendWaitingForSnapshot(client, sessionId, folder, first);
             yield* playUntil(follower, ended);
@@ -1727,7 +1689,7 @@ describe("the Snapshots of a Turn at the edges", () => {
             const client = yield* connect(
               yield* hostOn(yield* throwawayFolder("dm-bench-snapshot-data-"), stopping.sdk),
             );
-            const sessionId = yield* startSession(client, folder, secondTurn);
+            const sessionId = yield* startSession(client, secondTurn, folder);
             const follower = yield* follow(client, sessionId);
             yield* sendWaitingForSnapshot(client, sessionId, folder, first);
             yield* playUntil(follower, ended);
@@ -2043,7 +2005,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
             replayRecording(backgroundCommand),
           ),
         );
-        const sessionId = yield* startSession(client, folder, backgroundCommand);
+        const sessionId = yield* startSession(client, backgroundCommand, folder);
         const follower = yield* follow(client, sessionId);
         const [startsTheCommand = "", meanwhile = ""] = recordedMessages(backgroundCommand);
         const turns = () => [...turnsIn(follower.updates).values()];
@@ -2126,7 +2088,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
                 replayRecording(plainTextAnswer),
               ),
             );
-            const sessionId = yield* startSession(client, folder, plainTextAnswer);
+            const sessionId = yield* startSession(client, plainTextAnswer, folder);
             const follower = yield* follow(client, sessionId);
             const [message = ""] = recordedMessages(plainTextAnswer);
             yield* sendWaitingForSnapshot(client, sessionId, folder, message);
@@ -2208,7 +2170,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
         );
         const [message = ""] = recordedMessages(plainTextAnswer);
         const sessionWithATurn = Effect.gen(function* () {
-          const sessionId = yield* startSession(client, folder, plainTextAnswer);
+          const sessionId = yield* startSession(client, plainTextAnswer, folder);
           const follower = yield* follow(client, sessionId);
           yield* sendWaitingForSnapshot(client, sessionId, folder, message);
           yield* playUntil(follower, ended);
@@ -2377,7 +2339,7 @@ describe("the Session's Turns that changed files", () => {
             replayRecording(plainTextAnswer),
           ),
         );
-        const sessionId = yield* startSession(client, folder, plainTextAnswer);
+        const sessionId = yield* startSession(client, plainTextAnswer, folder);
         const follower = yield* follow(client, sessionId);
         // The recorded message's whole words within its first 48 characters, and an ellipsis.
         const begins = "Answer in Markdown and use no tools: a heading…";

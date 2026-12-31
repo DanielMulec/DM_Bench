@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Logger, Queue, Stream } from "effect";
+import { Effect, Queue, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 
 import type { HostClient } from "./client/connection.ts";
@@ -7,9 +7,9 @@ import { Approve, SessionItemId } from "./shapes.ts";
 import type { RefusedFor, SessionId, WholeSession } from "./shapes.ts";
 import { inDatabase } from "./test-support/client-requests.ts";
 import {
+  connect,
   hostOfItsOwn,
   hostWith,
-  connect,
   latePlanRequestId,
   newSession,
   planRequestId,
@@ -25,13 +25,7 @@ import {
   wholeOf,
   worksOn,
 } from "./test-support/warm-streams.ts";
-
-const logged: Array<string> = [];
-const keepLogged = Logger.make(({ message }) => {
-  const parts: ReadonlyArray<unknown> = Array.isArray(message) ? message : [message];
-  logged.push(parts.map((part) => JSON.stringify(part)).join(" "));
-});
-const keepingTheLog = Logger.layer([keepLogged], { mergeWithExisting: true });
+import { keepingTheLog, logged } from "./test-support/logged.ts";
 
 const settingsRevisionOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(

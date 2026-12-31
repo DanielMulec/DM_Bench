@@ -5,11 +5,10 @@ import { databaseFileName, startHost } from "@dm-bench/core/host";
 import type { HarnessAdapter, HostModule, RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionUpdate } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
+import { keepingTheLog, logged } from "@dm-bench/core/test-requests";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, FileSystem, Logger, Option, Redacted, Schema, Stream } from "effect";
+import { Deferred, Effect, Option, Redacted, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,
@@ -31,33 +30,11 @@ import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
 import { withAdapter, withoutTrust } from "./test-support/adapters.ts";
+import { gitIn, throwawayFolder } from "./test-support/throwaway-folders.ts";
+import { sleepDueAt } from "./test-support/sleeps.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const recording = "plain-text-answer";
-
-const throwawayFolder = (prefix: string) =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    return yield* fs.makeTempDirectoryScoped({ prefix });
-  }).pipe(Effect.provide(NodeFileSystem.layer));
-
-const testsGitEnvironment = {
-  ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))),
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_AUTHOR_NAME: "Someone",
-  GIT_AUTHOR_EMAIL: "someone@example.com",
-  GIT_COMMITTER_NAME: "Someone",
-  GIT_COMMITTER_EMAIL: "someone@example.com",
-};
-
-const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
-  execFileSync("git", args, {
-    cwd: folder,
-    env: testsGitEnvironment,
-    encoding: "utf8",
-    timeout: 30_000,
-  });
 
 const makeRepository = (folder: string) => {
   gitIn(folder, "init", "--quiet", "--initial-branch=main");
@@ -114,12 +91,6 @@ const recordedIn = (file: string, key: string) =>
 const leftBeside = (folders: Folders) =>
   readdirSync(folders.configDir).filter((name) => name !== ".claude.json");
 
-const logged: Array<string> = [];
-const keepLogged = Logger.make(({ message }) => {
-  const parts: ReadonlyArray<unknown> = Array.isArray(message) ? message : [message];
-  logged.push(parts.map((part) => JSON.stringify(part)).join(" "));
-});
-const keepingTheLog = Logger.layer([keepLogged], { mergeWithExisting: true });
 const trustLogged = () => logged.filter((line) => line.includes("Project Trust"));
 
 interface Watched {
@@ -206,14 +177,6 @@ const sleepBegunFor = (seen: Set<unknown>, millis: number) =>
     }),
   );
 
-const sleepDueAt = (millis: number) =>
-  TestClock.testClockWith((clock) =>
-    Effect.sync(() => {
-      const { sleeps, timestamp } = clock.stateUnsafe();
-      return sleeps.some(([at]) => at === timestamp + millis);
-    }),
-  );
-
 const throwing = (): Effect.Effect<void> => {
   throw new Error("A fault of the test's own.");
 };
@@ -284,7 +247,7 @@ const keysAfterATurnIn = (folder: string) =>
     return trustedKeys(folders.file);
   });
 
-describe("Project Trust for Claude Code", { timeout: 30_000 }, () => {
+describe("Project Trust for Claude Code", () => {
   it.effect(
     "records the folder before the query of a Turn begins, and names the setting sources user, project and local",
     () =>

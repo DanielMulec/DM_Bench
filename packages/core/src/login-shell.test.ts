@@ -15,6 +15,7 @@ import type { HostModule, LoginShell } from "./host.ts";
 import { SessionItemId } from "./shapes.ts";
 import type { SessionId } from "./shapes.ts";
 import { untilSeen, untilWhole } from "./test-support/waits.ts";
+import { ended } from "./test-support/warm-streams.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -60,14 +61,6 @@ eval "$2"
     release: () => writeFileSync(release, ""),
   };
 };
-
-const ended = (reason: "completed" | "interrupted"): HarnessReport => ({
-  _tag: "TurnEnded",
-  reason,
-  message: null,
-  stopReason: null,
-  usage: null,
-});
 
 /**
  * A Harness Adapter whose every Turn takes the Host's environment mark as a lookup would, waits

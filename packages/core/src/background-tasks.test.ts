@@ -4,14 +4,13 @@
  */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Deferred, Effect, Fiber, FileSystem, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { connectToHost } from "./client/connection.ts";
-import type { HostClient } from "./client/connection.ts";
 import { coreMigrations } from "./database/migrations.ts";
 import type {
   HarnessAnswer,
@@ -24,7 +23,6 @@ import type {
 import { databaseFileName, startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
 import {
-  AnswerText,
   BackgroundTask,
   HarnessOption,
   modelOption,
@@ -34,14 +32,14 @@ import {
   SlashCommand,
   thinkingLevelOption,
 } from "./shapes.ts";
-import type { Capability, SessionRow, WholeSession } from "./shapes.ts";
+import type { Capability, WholeSession } from "./shapes.ts";
 import { samePicks } from "./sending/next-turn.ts";
 import { settingsOf, untilDeclared, untilSettings } from "./test-support/settings.ts";
 import { untilWhole, wholeOf } from "./test-support/waits.ts";
+import { says, taken } from "./test-support/warm-streams.ts";
+import { newSession, rowOf, send } from "./test-support/sessions.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
-const folder = "/Users/someone/code/app";
-
 const startsACommand = "Start a command in the background.";
 // The message of a next Turn that the stand-in takes only after a Turn of its own, which it had
 // begun as the message was handed over.
@@ -56,15 +54,6 @@ const completed: HarnessReport = {
   stopReason: null,
   usage: null,
 };
-
-const answer = (text: string): HarnessReport => ({
-  _tag: "ItemReported",
-  id: SessionItemId.make(randomUUID()),
-  rawId: null,
-  subagent: null,
-  content: new AnswerText({ text }),
-  closing: "completed",
-});
 
 const command = (endLine: string | null) =>
   new BackgroundTask({
@@ -90,12 +79,6 @@ const taskReported = (
   closing,
 });
 
-const taken = (message: Pick<TurnStart["message"], "id">): HarnessReport => ({
-  _tag: "MessageTaken",
-  id: message.id,
-  rawId: null,
-});
-
 type Control = "commandEnds" | "streamEnds" | "heldWithNoTask";
 
 /** The Slash Command the stand-in reports after it reports its stream held with no task. */
@@ -107,7 +90,7 @@ interface Step {
 }
 
 const answered = (message: TurnStart["message"]): Step => ({
-  reports: [taken(message), answer(message.text), completed],
+  reports: [taken(message.id), says(message.text), completed],
   ends: false,
 });
 
@@ -159,7 +142,12 @@ const taskingHarness = Effect.fnUntraced(function* (
       open.add(id);
     }
     return {
-      reports: [taken(message), ...started.map((id) => taskReported(id, null)), held(), completed],
+      reports: [
+        taken(message.id),
+        ...started.map((id) => taskReported(id, null)),
+        held(),
+        completed,
+      ],
       ends: false,
     };
   };
@@ -183,7 +171,7 @@ const taskingHarness = Effect.fnUntraced(function* (
         startedIn.push(`${input.permissionMode}${input.plan ? " with Plan" : ""}`);
         if (input.message.text === runsUntilStopped) {
           return {
-            reports: [taken(input.message), answer(input.message.text)],
+            reports: [taken(input.message.id), says(input.message.text)],
             ends: false,
           };
         }
@@ -191,10 +179,10 @@ const taskingHarness = Effect.fnUntraced(function* (
           ? {
               reports: [
                 { _tag: "TurnStarted", turn: randomUUID(), task: null },
-                answer("A Turn of the stand-in's own."),
+                says("A Turn of the stand-in's own."),
                 completed,
-                taken(input.message),
-                answer(input.message.text),
+                taken(input.message.id),
+                says(input.message.text),
                 completed,
               ],
               ends: false,
@@ -203,8 +191,8 @@ const taskingHarness = Effect.fnUntraced(function* (
       case "SendMessage":
         return {
           reports: [
-            taken(input.message),
-            answer(input.message.text),
+            taken(input.message.id),
+            says(input.message.text),
             completed,
             { _tag: "StreamHeld", held: false },
           ],
@@ -219,7 +207,7 @@ const taskingHarness = Effect.fnUntraced(function* (
               ? [
                   taskReported(task, "completed"),
                   { _tag: "TurnStarted", turn: randomUUID(), task } satisfies HarnessReport,
-                  answer("Late work."),
+                  says("Late work."),
                   completed,
                 ]
               : []),
@@ -258,7 +246,7 @@ const taskingHarness = Effect.fnUntraced(function* (
           reports: [
             taskReported(task, "completed"),
             { _tag: "TurnStarted", turn: randomUUID(), task },
-            answer("The command finished."),
+            says("The command finished."),
           ],
           ends: false,
         };
@@ -339,28 +327,8 @@ const hostWith = (harness: Effect.Success<ReturnType<typeof taskingHarness>>) =>
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
-const rowOf = (client: HostClient, sessionId: SessionId) =>
-  Effect.map(client.OpenList().pipe(Stream.runHead), (head): SessionRow | undefined =>
-    Option.isSome(head) && head.value._tag === "WholeList"
-      ? head.value.projects.flatMap(({ sessions }) => sessions).find((row) => row.id === sessionId)
-      : undefined,
-  );
-
 const ended = (turns: number) => (whole: WholeSession) =>
   whole.turns.length === turns && whole.turns.every((turn) => turn.end !== null);
-
-const newSession = Effect.fnUntraced(function* (client: HostClient) {
-  const project = yield* client.ProjectForFolder({ folder });
-  const { id } = yield* client.StartSession({ projectId: project.id });
-  return id;
-});
-
-const send = (client: HostClient, sessionId: SessionId, text: string) =>
-  Effect.gen(function* () {
-    const itemId = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId, itemId, text });
-    return itemId;
-  });
 
 const taskOf = (whole: WholeSession) =>
   whole.items.find((item) => item.content._tag === "BackgroundTask");
@@ -954,7 +922,9 @@ describe("Background Tasks behind the Host's connection", () => {
         );
         const sessionId = SessionId.make("a1000000-0000-4000-8000-000000000000");
         const db = new DatabaseSync(join(dataFolder, databaseFileName));
-        db.prepare("INSERT INTO projects (id, folder) VALUES ('a-project', ?)").run(folder);
+        db.prepare("INSERT INTO projects (id, folder) VALUES ('a-project', ?)").run(
+          "/Users/someone/code/app",
+        );
         db.prepare(
           "INSERT INTO sessions (id, project_id, changed_at) VALUES (?, 'a-project', 1)",
         ).run(sessionId);

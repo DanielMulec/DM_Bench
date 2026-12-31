@@ -49,9 +49,10 @@ import {
   QuestionOption,
   SessionItemId,
 } from "../shapes.ts";
-import type { ItemClosing, SessionId, TurnEndReason, WholeSession } from "../shapes.ts";
+import type { ItemClosing, TurnEndReason, WholeSession } from "../shapes.ts";
 import { text } from "../texts.ts";
 
+export { newSession, send } from "./sessions.ts";
 export {
   untilDoneOnTheClock,
   untilEnded,
@@ -744,6 +745,12 @@ export const warmAdapterFixture = (
 
 export type WarmAdapterFixture = ReturnType<typeof warmAdapterFixture>;
 
+/** The texts of every message a Harness Adapter was handed: those that opened a stream first. */
+export const handedTo = ({ seen, starts }: WarmAdapterFixture) => [
+  ...[...starts, ...seen.startTurns].map(({ message }) => message.text),
+  ...seen.sentInto,
+];
+
 export const throwawayDataFolder = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "dm-bench-warm-test-"))),
   (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true })),
@@ -768,19 +775,6 @@ export const hostWith = (fixture: { readonly module: HostModule }) =>
 
 export const connect = ({ url }: Pick<RunningHost, "url">) =>
   TestClock.withLive(connectToHost({ url, access }));
-
-export const newSession = Effect.fnUntraced(function* (client: HostClient) {
-  const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
-  const { id } = yield* client.StartSession({ projectId: project.id });
-  return id;
-});
-
-export const send = (client: HostClient, sessionId: SessionId, text: string) =>
-  Effect.gen(function* () {
-    const itemId = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId, itemId, text });
-    return itemId;
-  });
 
 /** The clock up to `millis` after the Host's start, where the Host started at 0. */
 export const toMillis = (millis: number) =>

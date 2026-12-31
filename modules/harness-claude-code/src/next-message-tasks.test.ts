@@ -22,26 +22,21 @@ import {
   send,
   settingsOf,
   startSession,
-  throwawayDataFolder,
   taskClosings,
   taskOpen,
+  throwawayDataFolder,
   turnsEnded,
   untilCommandListed,
   untilDeclared,
-  wholeOf,
   untilStill,
+  wholeOf,
 } from "./test-support/next-message.ts";
+import { isOut } from "./test-support/system-messages.ts";
 
 const backgroundCommand = "background-command-finished";
 const [startsTheCommand = "", meanwhile = ""] = recordedMessages(backgroundCommand);
 const secondTurn = "second-turn";
 const [, rememberedWord = ""] = recordedMessages(secondTurn);
-
-const isOut = (line: Played, subtype: string) =>
-  "out" in line &&
-  line.out.type === "system" &&
-  "subtype" in line.out &&
-  line.out.subtype === subtype;
 
 /** The first Turn of the recording, then its command's end, with no Turn after it. */
 const endingWithNoTurnAfter: PlaybackOptions = {

@@ -9,9 +9,8 @@ import { startHost } from "@dm-bench/core/host";
 import type { LoginShell } from "@dm-bench/core/host";
 import { HarnessMissing, SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Duration, Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Duration, Effect, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -20,14 +19,12 @@ import { join } from "node:path";
 
 import { claudeCodeAdapter } from "./host.ts";
 import { withoutTitles, withoutTrust } from "./test-support/adapters.ts";
+import { throwawayFolder } from "./test-support/throwaway-folders.ts";
+import { sleepDueAt } from "./test-support/sleeps.ts";
+import { isRunning } from "./test-support/processes.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const recorded = ["PATH", "ELECTRON_RUN_AS_NODE", "LANG", "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK"];
-
-const throwawayFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-login-shell-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
 
 /** The Host's own environment as the test sets it, put back as it was once the test ends. */
 const hostEnvironment = (set: Readonly<Record<string, string>>) =>
@@ -72,7 +69,7 @@ const folderIn = (folder: string, name: string) => {
 
 /** A folder for one test: its Host's own `PATH` is `inherited`, and `claude` notes each run. */
 const standIns = Effect.gen(function* () {
-  const folder = yield* throwawayFolder;
+  const folder = yield* throwawayFolder("dm-bench-login-shell-test-");
   const inherited = folderIn(folder, "inherited");
   const claudeRuns = join(folder, "claude-runs");
   const claude = script(
@@ -190,23 +187,6 @@ const endedTurn = Effect.fnUntraced(function* (
     }
   }
 });
-
-const sleepDueAt = (millis: number) =>
-  TestClock.testClockWith((clock) =>
-    Effect.sync(() => {
-      const { sleeps, timestamp } = clock.stateUnsafe();
-      return sleeps.some(([at]) => at === timestamp + millis);
-    }),
-  );
-
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 /** Whether the process has ended, its parent having taken note of that (`wait`) or not. */
 const hasEnded = (pid: number): boolean => {

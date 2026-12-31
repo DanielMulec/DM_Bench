@@ -3,49 +3,33 @@ import type {
   PermissionResult,
   PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
-import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
-import { startHost } from "@dm-bench/core/host";
-import type { RunningHost } from "@dm-bench/core/host";
 import { Allow, AllowForSession, Deny, SessionItemId } from "@dm-bench/core/shapes";
-import type {
-  Permission,
-  SessionId,
-  SessionItem,
-  SessionUpdate,
-  ToolCall,
-} from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
+import type { Permission, SessionId, SessionItem, ToolCall } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
-import { TestClock } from "effect/testing";
+import { Effect } from "effect";
 import { randomUUID } from "node:crypto";
 
-import { claudeCodeAdapter } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
-import {
-  readRecording,
-  recordedMessages,
-  recordedSettings,
-  replayRecording,
-} from "./recordings.ts";
+import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
-import { withoutTrust } from "./test-support/adapters.ts";
+import {
+  connect,
+  hostOn,
+  startSession,
+  throwawayDataFolder,
+  wholeOf,
+} from "./test-support/next-message.ts";
+import { playUntilHeld } from "./test-support/followed-sessions.ts";
+import type { Held } from "./test-support/followed-sessions.ts";
 
-const access = Redacted.make("the-windows-access-for-this-test");
-const folder = "/Users/someone/code/app";
 const allowedForSession = "permission-allowed-for-session";
 const permissionAllowed = "permission-allowed";
 const permissionDenied = "permission-denied";
 const noStandingRule = "permission-no-standing-rule";
 const backgroundSubagentAsking = "background-subagent-request";
 const questionAnswered = "question-answered";
-
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-allow-for-session-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
 
 /** The Agent SDK, noting each answer the Harness Adapter gives Claude Code's asks, in order. */
 const answersNoted = (sdk: AgentSdk, noted: Array<PermissionResult | null>): AgentSdk => ({
@@ -64,12 +48,6 @@ const answersNoted = (sdk: AgentSdk, noted: Array<PermissionResult | null>): Age
   },
 });
 
-const hostOn = (dataFolder: string, sdk: AgentSdk) =>
-  startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
-
-// The connection's pings and time limits run on real time, as they do in the Window.
-const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
-
 const playing = Effect.fnUntraced(function* (recording: string, playback: PlaybackOptions = {}) {
   const noted: Array<PermissionResult | null> = [];
   const played = replayRecording(recording, playback);
@@ -77,58 +55,6 @@ const playing = Effect.fnUntraced(function* (recording: string, playback: Playba
     yield* hostOn(yield* throwawayDataFolder, answersNoted(played, noted)),
   );
   return { client, noted, played };
-});
-
-const numberOf = (update: SessionUpdate): number =>
-  update._tag === "WholeSession" ? update.session.newestChange : update.number;
-
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  Effect.map(client.OpenSession({ sessionId }).pipe(Stream.runHead), Option.getOrThrow);
-
-interface Held {
-  readonly items: ReadonlyArray<SessionItem>;
-  readonly turns: ReadonlyArray<NonNullable<SessionUpdate["turns"]>[number]>;
-}
-
-const heldOf = (updates: ReadonlyArray<SessionUpdate>): Held => ({
-  items: [...new Map(updates.flatMap((u) => u.items).map((item) => [item.id, item])).values()],
-  turns: [...new Map(updates.flatMap((u) => u.turns).map((turn) => [turn.id, turn])).values()],
-});
-
-const playUntil = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  until: (held: Held) => boolean,
-) {
-  const queue = yield* Queue.unbounded<SessionUpdate>();
-  yield* client.OpenSession({ sessionId }).pipe(
-    Stream.runForEach((update) => Queue.offer(queue, update)),
-    Effect.forkScoped,
-  );
-  const received: Array<SessionUpdate> = [];
-  const takeUpTo = Effect.fnUntraced(function* (number: number) {
-    while (received.length === 0 || numberOf(received.at(-1) ?? received[0]!) < number) {
-      received.push(yield* Queue.take(queue));
-    }
-  });
-  const newest = Effect.map(wholeOf(client, sessionId), numberOf);
-  yield* takeUpTo(yield* newest);
-  for (let step = 0; !until(heldOf(received)); step += 1) {
-    if (step > 600) {
-      return yield* Effect.die(new Error("The Session did not come to the state awaited."));
-    }
-    yield* TestClock.adjust("100 millis");
-    yield* takeUpTo(yield* newest);
-  }
-  return heldOf(received);
-}, Effect.scoped);
-
-const startSession = Effect.fnUntraced(function* (client: HostClient, recording: string) {
-  const project = yield* client.ProjectForFolder({ folder });
-  const { id } = yield* client.StartSession({ projectId: project.id });
-  const { permissionMode, plan } = recordedSettings(recording);
-  yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
-  return id;
 });
 
 const send = (client: HostClient, sessionId: SessionId, text: string) =>
@@ -167,7 +93,7 @@ const refusalOf = (failure: unknown): string | undefined =>
 const waitingFor = Effect.fnUntraced(function* (client: HostClient, recording: string) {
   const sessionId = yield* startSession(client, recording);
   yield* send(client, sessionId, recordedMessages(recording)[0] ?? "");
-  const held = yield* playUntil(client, sessionId, (now) => openRequest(now) !== undefined);
+  const held = yield* playUntilHeld(client, sessionId, (now) => openRequest(now) !== undefined);
   return { sessionId, request: present(openRequest(held)) };
 });
 
@@ -244,9 +170,9 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
           itemId: request.id,
           answer: new AllowForSession({}),
         });
-        yield* playUntil(client, sessionId, turnsEnded(1));
+        yield* playUntilHeld(client, sessionId, turnsEnded(1));
         yield* send(client, sessionId, recordedMessages(allowedForSession)[1] ?? "");
-        const held = yield* playUntil(client, sessionId, turnsEnded(2));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(2));
 
         const asked = recordedAsk(allowedForSession);
         const proposed = present(asked.suggestions);
@@ -296,7 +222,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
           itemId: request.id,
           answer: new AllowForSession({}),
         });
-        const held = yield* playUntil(client, sessionId, turnsEnded(1));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(1));
 
         const asked = recordedAsk(permissionAllowed);
         assert.strictEqual(asked.suggestions, undefined);
@@ -335,7 +261,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
           (item) => item.id === request.id,
         );
         yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) });
-        const held = yield* playUntil(client, sessionId, turnsEnded(1));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(1));
 
         assert.strictEqual(refusalOf(refused), "answerNotOffered");
         assert.include(refused.message, "AllowForSession");
@@ -388,7 +314,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
           itemId: allowed.request.id,
           answer: new Allow({}),
         });
-        const allowedHeld = yield* playUntil(allowing.client, allowed.sessionId, turnsEnded(1));
+        const allowedHeld = yield* playUntilHeld(allowing.client, allowed.sessionId, turnsEnded(1));
         const denying = yield* playing(permissionDenied, proposingARuleWithAnUnknownField);
         const denied = yield* waitingFor(denying.client, permissionDenied);
         assert.isFalse(permissionOf(denied.request)?.offersAllowForSession);
@@ -397,7 +323,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
           itemId: denied.request.id,
           answer: new Deny({ words: null }),
         });
-        yield* playUntil(denying.client, denied.sessionId, turnsEnded(1));
+        yield* playUntilHeld(denying.client, denied.sessionId, turnsEnded(1));
 
         assert.strictEqual(refusalOf(refused), "answerNotOffered");
         assert.deepStrictEqual(allowing.noted, [{ behavior: "allow" }]);
@@ -417,7 +343,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
         itemId: allowed.request.id,
         answer: new Allow({}),
       });
-      yield* playUntil(allowing.client, allowed.sessionId, turnsEnded(1));
+      yield* playUntilHeld(allowing.client, allowed.sessionId, turnsEnded(1));
       const denying = yield* playing(permissionDenied);
       const denied = yield* waitingFor(denying.client, permissionDenied);
       yield* denying.client.AnswerRequest({
@@ -425,7 +351,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
         itemId: denied.request.id,
         answer: new Deny({ words: null }),
       });
-      yield* playUntil(denying.client, denied.sessionId, turnsEnded(1));
+      yield* playUntilHeld(denying.client, denied.sessionId, turnsEnded(1));
 
       assert.deepStrictEqual(allowing.noted, [{ behavior: "allow" }]);
       assert.deepStrictEqual(denying.noted, [
@@ -450,7 +376,7 @@ describe('"Allow for this Session" in the Claude Code Harness Adapter', () => {
           itemId: request.id,
           answer: new AllowForSession({}),
         });
-        const held = yield* playUntil(client, sessionId, turnsEnded(2));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(2));
 
         const asked = recordedAsk(backgroundSubagentAsking);
         assert.deepStrictEqual(noted, [

@@ -3,15 +3,12 @@ import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
 import type { HostModule, RunningHost } from "@dm-bench/core/host";
-import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
+import { wholeOf } from "@dm-bench/core/test-requests";
 import { assert } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Option, Queue, Redacted, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import type { AgentQuery, AgentQueryClosed, AgentSdkFailed } from "../agent-sdk.ts";
 import { claudeCodeAdapter } from "../host.ts";
@@ -19,18 +16,18 @@ import type { AgentSdk, ClaudeCodeOptions } from "../host.ts";
 import type { ReportedMode } from "../modes.ts";
 import { readRecording, recordedSettings, replayRecording } from "../recordings.ts";
 import type { SettingCall } from "../recordings.ts";
-import type { PlaybackOptions } from "../replay/playback.ts";
+import type { Playback, PlaybackOptions } from "../replay/playback.ts";
 import { recordedOf } from "../replay/recorded.ts";
 import { withoutTrust } from "./adapters.ts";
+import { throwawayFolder } from "./throwaway-folders.ts";
+
+export { send, wholeOf } from "@dm-bench/core/test-requests";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
 const declaringModels = "picked-model";
 
-export const throwawayDataFolder = Effect.acquireRelease(
-  Effect.promise(() => mkdtemp(join(tmpdir(), "dm-bench-next-message-test-"))),
-  (folder) => Effect.promise(() => rm(folder, { recursive: true, force: true })),
-);
+export const throwawayDataFolder = throwawayFolder("dm-bench-claude-code-test-");
 
 /**
  * A Host on `sdk`, and on Claude Code's folders and reads of its files as `claudeCode` names them, with
@@ -49,6 +46,10 @@ export const hostOn = (
     modules: [change(withoutTrust(claudeCodeAdapter({ ...claudeCode, sdk })))],
   });
 
+/**
+ * A Client of the Host. The connection's pings and its time limits run on real time, as they do in the
+ * Window, so that moving the test clock on does not time the connection out.
+ */
 export const connect = (host: RunningHost) =>
   TestClock.withLive(connectToHost({ url: host.url, access }));
 
@@ -63,13 +64,6 @@ export const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Close
   }
   yield* Fiber.join(stopping);
 });
-
-export const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
-  );
 
 /** The Agent SDK `sdk`, which does `interrupted` once the Harness Adapter interrupts a query. */
 export const signallingInterrupt = (
@@ -102,9 +96,10 @@ export const untilStill = Effect.fnUntraced(function* (
 export const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
-export const startSession = (client: HostClient, played: string) =>
+/** A new Session in `inFolder`, set to what the recording was made with. */
+export const startSession = (client: HostClient, played: string, inFolder = folder) =>
   Effect.gen(function* () {
-    const project = yield* client.ProjectForFolder({ folder });
+    const project = yield* client.ProjectForFolder({ folder: inFolder });
     const { id } = yield* client.StartSession({ projectId: project.id });
     const { permissionMode, plan } = recordedSettings(played);
     yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
@@ -125,12 +120,17 @@ export const untilDeclared = Effect.fnUntraced(function* (
   return assert.fail("The Harness declared no Harness Options.");
 });
 
-export const send = (client: HostClient, sessionId: SessionId, text: string) =>
-  Effect.gen(function* () {
-    const itemId = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId, itemId, text });
-    return itemId;
-  });
+/** The playback's queries once `ended` of them have ended, or as they stand after 1000 looks. */
+export const queriesOnceEnded = Effect.fnUntraced(function* (
+  client: HostClient,
+  playback: Playback,
+  ended: number,
+) {
+  for (let asked = 0; asked < 1000 && playback.queries().ended < ended; asked += 1) {
+    yield* client.DescribeHost();
+  }
+  return playback.queries();
+});
 
 /** At most a minute of the clock, in steps of 100 milliseconds. */
 export const playUntil = Effect.fnUntraced(function* (

@@ -39,6 +39,7 @@ import {
   ended,
   endsOf,
   givenUpAtAStop,
+  handedTo,
   hostOfItsOwn,
   newSession,
   otherQuestionId,
@@ -160,15 +161,10 @@ const answerWith = (
   { itemId = questionId, requestId = newRequestId() } = {},
 ) => client.AnswerRequest({ requestId, sessionId, itemId, answer });
 
-const handedTo = ({ seen, starts }: WarmAdapterFixture) => [
-  ...[...starts, ...seen.startTurns].map(({ message }) => message.text),
-  ...seen.sentInto,
-];
-
 const untilHanded = (client: HostClient, fixture: WarmAdapterFixture, messages: number) =>
   untilSeen(client, () => handedTo(fixture).length === messages);
 
-describe("a request that waited as the Host ended", { timeout: 60_000 }, () => {
+describe("a request that waited as the Host ended", () => {
   it.effect.each(["killed", "stopped"] as const)(
     "is open after the next start and the one after where it is a question, its Turn cut off (%s)",
     (end) =>
@@ -391,7 +387,7 @@ describe("a request that waited as the Host ended", { timeout: 60_000 }, () => {
   );
 });
 
-describe("the answer to a question a restart left open", { timeout: 60_000 }, () => {
+describe("the answer to a question a restart left open", () => {
   it.effect.each(["killed", "stopped"] as const)(
     "is saved on it and goes as one message with question and answer, in a new Turn on a new stream that resumes the Harness Conversation (%s)",
     (end) =>
@@ -603,7 +599,7 @@ describe("the answer to a question a restart left open", { timeout: 60_000 }, ()
   );
 });
 
-describe("Stop on a question a restart left open", { timeout: 60_000 }, () => {
+describe("Stop on a question a restart left open", () => {
   it.effect("closes it with no answer and no message, and holds what was queued meanwhile", () =>
     Effect.gen(function* () {
       const { client, fixture, sessionId } = yield* leftWaitingAndStarted("killed");
@@ -647,7 +643,7 @@ const firstOfTwoAnswered = Effect.fnUntraced(function* (
 const answerTheOther = (client: HostClient, sessionId: SessionId) =>
   answerWith(client, sessionId, inOwnWords("Red."), { itemId: otherQuestionId });
 
-describe("two questions a restart left open", { timeout: 60_000 }, () => {
+describe("two questions a restart left open", () => {
   it.effect("take one answer each: the first starts a Turn, the second goes into it", () =>
     Effect.gen(function* () {
       const { client, fixture, sessionId } = yield* firstOfTwoAnswered(worksOn, undefined, [
@@ -789,7 +785,7 @@ const secondAnswerQueued = Effect.gen(function* () {
 
 const bothHeld = { held: true, texts: ["Queued.", itsQueuedAnswer] };
 
-describe("an answer queued behind a held message", { timeout: 60_000 }, () => {
+describe("an answer queued behind a held message", () => {
   it.effect("goes out as the Turn before it ends, and the message stays in the paused queue", () =>
     Effect.gen(function* () {
       const { client, fixture, queued, sessionId } = yield* secondAnswerQueued;
@@ -964,7 +960,7 @@ const firstOfThreeAnswered = Effect.fnUntraced(function* (queued: ReadonlyArray<
   return left;
 });
 
-describe("an answer queued while a third question is open", { timeout: 60_000 }, () => {
+describe("an answer queued while a third question is open", () => {
   it.effect.each([
     ["paused before", true],
     ["sent before it", false],
@@ -1039,7 +1035,7 @@ describe("an answer queued while a third question is open", { timeout: 60_000 },
   );
 });
 
-describe("an answer given after the Turn before it ended", { timeout: 60_000 }, () => {
+describe("an answer given after the Turn before it ended", () => {
   it.effect.each([
     ["a permission", "asks", requestId, new Allow({})],
     ["a question", questionRequest(subagentsQuestionId), subagentsQuestionId, inOwnWords("Blue.")],
@@ -1113,7 +1109,7 @@ const receiptsOf = (dataFolder: string, requestId: string) =>
     db.prepare("SELECT outcome FROM receipts WHERE request_id = ?").all(requestId),
   ).map((row) => row["outcome"]);
 
-describe("an answer that waits for the open stream's word", { timeout: 60_000 }, () => {
+describe("an answer that waits for the open stream's word", () => {
   it.effect("keeps its id from another request, and finishes with its Receipt", () =>
     Effect.gen(function* () {
       const { answering, client, dataFolder, fixture, requestId, sessionId, streamAnswers } =
@@ -1236,7 +1232,7 @@ const leftOnItsQuestion = (end: End) =>
     id: subagentsQuestionId,
   }));
 
-describe("a cut Turn beside a request a restart found open", { timeout: 60_000 }, () => {
+describe("a cut Turn beside a request a restart found open", () => {
   it.effect.each([
     ["it asked itself, after a kill", leftOnItsQuestion("killed"), 2],
     ["it asked itself, after a clean stop", leftOnItsQuestion("stopped"), 2],
@@ -1309,45 +1305,41 @@ describe("a cut Turn beside a request a restart found open", { timeout: 60_000 }
   );
 });
 
-describe(
-  "a Stop right after the answer, before its message is handed over",
-  { timeout: 60_000 },
-  () => {
-    it.effect("leaves the answer, one message and one Receipt, and the Harness gets nothing", () =>
-      Effect.gen(function* () {
-        const { dataFolder, sessionId } = yield* leftWaiting("stopped", { queued: ["Queued."] });
-        const list = heldList();
-        const fixture = warmAdapterFixture();
-        const { client } = yield* hostOfItsOwn(
-          { module: { ...fixture.module, owedWork: [list.kind] } },
-          dataFolder,
-        );
-        list.hold(dataFolder, sessionId);
-        const requestId = newRequestId();
+describe("a Stop right after the answer, before its message is handed over", () => {
+  it.effect("leaves the answer, one message and one Receipt, and the Harness gets nothing", () =>
+    Effect.gen(function* () {
+      const { dataFolder, sessionId } = yield* leftWaiting("stopped", { queued: ["Queued."] });
+      const list = heldList();
+      const fixture = warmAdapterFixture();
+      const { client } = yield* hostOfItsOwn(
+        { module: { ...fixture.module, owedWork: [list.kind] } },
+        dataFolder,
+      );
+      list.hold(dataFolder, sessionId);
+      const requestId = newRequestId();
 
-        yield* answerWith(client, sessionId, blueAndTwoFiles, { requestId });
-        const answered = yield* wholeOf(client, sessionId);
-        const handedBefore = handedTo(fixture);
-        yield* client.StopTurn({ sessionId });
-        yield* list.letGo;
-        const whole = yield* untilEnded(client, sessionId, 3);
-        yield* answerWith(client, sessionId, blueAndTwoFiles, { requestId });
-        yield* TestClock.adjust("1 minute");
-        const after = yield* wholeOf(client, sessionId);
+      yield* answerWith(client, sessionId, blueAndTwoFiles, { requestId });
+      const answered = yield* wholeOf(client, sessionId);
+      const handedBefore = handedTo(fixture);
+      yield* client.StopTurn({ sessionId });
+      yield* list.letGo;
+      const whole = yield* untilEnded(client, sessionId, 3);
+      yield* answerWith(client, sessionId, blueAndTwoFiles, { requestId });
+      yield* TestClock.adjust("1 minute");
+      const after = yield* wholeOf(client, sessionId);
 
-        assert.deepStrictEqual(textsIn(answered), ["Hello.", asksAQuestion, itsMessage]);
-        assert.isNull(answered.turns[2]?.end);
-        assert.deepStrictEqual(handedBefore, []);
-        assert.deepStrictEqual(requestIn(whole, questionId), {
-          closing: "completed",
-          answer: blueAndTwoFiles,
-        });
-        assert.deepStrictEqual(endsOf(whole), ["completed", "hostStopped", "interrupted"]);
-        assert.deepStrictEqual(textsIn(after), textsIn(answered));
-        assert.deepStrictEqual(waitingIn(after), { held: true, texts: ["Queued."] });
-        assert.deepStrictEqual(handedTo(fixture), []);
-        assert.deepStrictEqual(receiptsOf(dataFolder, requestId), ["accepted"]);
-      }),
-    );
-  },
-);
+      assert.deepStrictEqual(textsIn(answered), ["Hello.", asksAQuestion, itsMessage]);
+      assert.isNull(answered.turns[2]?.end);
+      assert.deepStrictEqual(handedBefore, []);
+      assert.deepStrictEqual(requestIn(whole, questionId), {
+        closing: "completed",
+        answer: blueAndTwoFiles,
+      });
+      assert.deepStrictEqual(endsOf(whole), ["completed", "hostStopped", "interrupted"]);
+      assert.deepStrictEqual(textsIn(after), textsIn(answered));
+      assert.deepStrictEqual(waitingIn(after), { held: true, texts: ["Queued."] });
+      assert.deepStrictEqual(handedTo(fixture), []);
+      assert.deepStrictEqual(receiptsOf(dataFolder, requestId), ["accepted"]);
+    }),
+  );
+});

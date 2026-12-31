@@ -4,9 +4,9 @@ import { startHost } from "@dm-bench/core/host";
 import type { RunningHost } from "@dm-bench/core/host";
 import { SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId, SessionItem, WholeSession } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
+import { listedTitle, newSession, wholeOf } from "@dm-bench/core/test-requests";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
+import { Deferred, Effect, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
@@ -17,13 +17,9 @@ import { recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
 import { withoutTrust } from "./test-support/adapters.ts";
+import { throwawayDataFolder } from "./test-support/next-message.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
-
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-commands-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
 
 // The connection's pings and time limits run on real time, as they do in the Window.
 const connectedOn = (sdk: AgentSdk) =>
@@ -36,19 +32,6 @@ const connectedOn = (sdk: AgentSdk) =>
     });
     return yield* TestClock.withLive(connectToHost({ url: host.url, access }));
   });
-
-const startSession = Effect.fnUntraced(function* (client: HostClient) {
-  const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
-  const { id } = yield* client.StartSession({ projectId: project.id });
-  return id;
-});
-
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
-  );
 
 const untilEnded = Effect.fnUntraced(function* (
   client: HostClient,
@@ -95,22 +78,10 @@ const refusingTheFirstNameLate = (sdk: AgentSdk): AgentSdk => {
 const sendText = (client: HostClient, sessionId: SessionId, text: string) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
 
-const listedTitle = (client: HostClient, sessionId: SessionId) =>
-  client.OpenList().pipe(
-    Stream.runHead,
-    Effect.map((head) =>
-      Option.isSome(head) && head.value._tag === "WholeList"
-        ? head.value.projects
-            .flatMap(({ sessions }) => sessions)
-            .find((row) => row.id === sessionId)?.title
-        : undefined,
-    ),
-  );
-
 const played = Effect.fnUntraced(function* (recording: string, playback: PlaybackOptions = {}) {
   const sdk = replayRecording(recording, playback);
   const client = yield* connectedOn(sdk);
-  const sessionId = yield* startSession(client);
+  const sessionId = yield* newSession(client);
   const titles: Array<string | null | undefined> = [];
   for (const [place, text] of recordedMessages(recording).entries()) {
     yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
@@ -205,7 +176,7 @@ describe("Claude Code's /rename", () => {
         const [first = "", rename = ""] = recordedMessages("slash-rename");
         const sdk = replayRecording("slash-rename");
         const client = yield* connectedOn(sdk);
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
         yield* sendText(client, sessionId, first);
         yield* untilEnded(client, sessionId, 1);
 
@@ -246,7 +217,7 @@ describe("Claude Code's /rename", () => {
         const playback = replayRecording("slash-rename");
         // No title is read from the conversation's file: the command's own announcement must name it.
         const client = yield* connectedOn({ ...playback, readTitle: () => Effect.succeed(null) });
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
         yield* sendText(client, sessionId, first);
         yield* untilEnded(client, sessionId, 1);
         yield* client.RenameSession({ sessionId, title: "Lighthouse notes" });
@@ -275,7 +246,7 @@ describe("Claude Code's /rename", () => {
           ...refusingTheFirstNameLate(playback),
           readTitle: () => Effect.succeed(null),
         });
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
         yield* sendText(client, sessionId, first);
         yield* untilEnded(client, sessionId, 1);
         yield* client.RenameSession({ sessionId, title: "Lighthouse notes" });
@@ -358,7 +329,7 @@ describe("the read of the conversation's title for /rename", () => {
           ...sdk,
           readTitle: () => Effect.andThen(Deferred.succeed(reading, undefined), Effect.never),
         });
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* newSession(client);
         const [first = "", rename = ""] = recordedMessages("slash-rename");
         yield* client.SendMessage({
           sessionId,

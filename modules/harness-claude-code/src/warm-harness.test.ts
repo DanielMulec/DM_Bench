@@ -1,34 +1,33 @@
-import { connectToHost } from "@dm-bench/core/client";
-import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
-import type { HostModule, RunningHost } from "@dm-bench/core/host";
+import type { HostModule } from "@dm-bench/core/host";
 import { Allow, SessionItemId } from "@dm-bench/core/shapes";
-import type { SessionId, WholeSession } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
+import type { WholeSession } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, FileSystem, Option, Redacted, Stream } from "effect";
+import { Deferred, Effect, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
 import type { AgentSdk } from "./host.ts";
-import { recordedMessages, recordedSettings, replayRecording } from "./recordings.ts";
+import { recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
-import type { Played } from "./replay/recorded.ts";
 import { adapterWithoutTrust, withAdapter } from "./test-support/adapters.ts";
 import { stoppingAtTheNextMessage } from "./test-support/stopping.ts";
+import {
+  answersOf,
+  connect,
+  playUntil,
+  send,
+  startSession,
+  throwawayDataFolder,
+  turnsEnded,
+} from "./test-support/next-message.ts";
+import { isOut } from "./test-support/system-messages.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
-const folder = "/Users/someone/code/app";
 const secondTurn = "second-turn";
 const [first = "", second = ""] = recordedMessages(secondTurn);
 const permissionAllowed = "permission-allowed";
 const backgroundCommand = "background-command-finished";
-
-const isOut = (line: Played, subtype: string) =>
-  "out" in line &&
-  line.out.type === "system" &&
-  "subtype" in line.out &&
-  line.out.subtype === subtype;
 
 const fortyMinutes = 40 * 60 * 1000;
 
@@ -52,61 +51,8 @@ const aCommandOfFortyMinutes: PlaybackOptions = {
   },
 };
 
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-warm-harness-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
-
 const hostOn = (dataFolder: string, sdk: AgentSdk, change?: (module: HostModule) => HostModule) =>
   startHost({ dataFolder, port: 0, access, modules: [adapterWithoutTrust(sdk, change)] });
-
-// The connection's pings and time limits run on real time, as they do in the Window.
-const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
-
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
-  );
-
-const startSession = (client: HostClient, played = secondTurn) =>
-  Effect.gen(function* () {
-    const project = yield* client.ProjectForFolder({ folder });
-    const { id } = yield* client.StartSession({ projectId: project.id });
-    const { permissionMode, plan } = recordedSettings(played);
-    yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
-    return id;
-  });
-
-const send = (client: HostClient, sessionId: SessionId, text: string) =>
-  Effect.gen(function* () {
-    const itemId = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId, itemId, text });
-    return itemId;
-  });
-
-/** At most a minute of the clock, in steps of 100 milliseconds. */
-const playUntil = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  until: (whole: WholeSession) => boolean,
-) {
-  for (let step = 0; step <= 600; step += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    if (until(whole)) {
-      return whole;
-    }
-    yield* TestClock.adjust("100 millis");
-  }
-  return assert.fail("The Session did not come to the state awaited.");
-});
-
-const turnsEnded = (count: number) => (whole: WholeSession) =>
-  whole.turns.length === count && whole.turns.every((turn) => turn.end !== null);
-
-const answersOf = (whole: WholeSession) =>
-  whole.items.flatMap((item) => (item.content._tag === "AnswerText" ? [item.content.text] : []));
 
 const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.end?.reason ?? null);
 
@@ -153,7 +99,7 @@ describe("Claude Code's process between the Turns of a Session", () => {
       Effect.gen(function* () {
         const playback = replayRecording(secondTurn);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* startSession(client, secondTurn);
 
         yield* send(client, sessionId, first);
         yield* playUntil(client, sessionId, turnsEnded(1));
@@ -176,7 +122,7 @@ describe("Claude Code's process between the Turns of a Session", () => {
         const playback = replayRecording(secondTurn);
         const watched = startsNoted(playback);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, watched.sdk));
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* startSession(client, secondTurn);
         yield* send(client, sessionId, first);
         const afterTheFirst = yield* playUntil(client, sessionId, turnsEnded(1));
 
@@ -278,7 +224,7 @@ describe("Claude Code's process between the Turns of a Session", () => {
         const ending: PlaybackOptions = { endsAtItsEnd: true };
         const playback = replayRecording(secondTurn, ending);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* startSession(client, secondTurn);
         yield* send(client, sessionId, first);
         yield* playUntil(client, sessionId, turnsEnded(1));
         yield* client.DescribeHost();
@@ -302,7 +248,7 @@ describe("Claude Code's process between the Turns of a Session", () => {
         const playback = replayRecording(secondTurn);
         const stopping = stoppingAtTheNextMessage(playback, stops, false);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, stopping.sdk));
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* startSession(client, secondTurn);
         yield* send(client, sessionId, first);
         yield* playUntil(client, sessionId, turnsEnded(1));
 
@@ -335,7 +281,7 @@ describe("Claude Code's process between the Turns of a Session", () => {
           startsHeldOnTheirWay(held, goOn),
         );
         const client = yield* connect(host);
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* startSession(client, secondTurn);
         yield* send(client, sessionId, first);
         yield* playUntil(client, sessionId, turnsEnded(1));
 
@@ -366,7 +312,7 @@ describe("Claude Code's process between the Turns of a Session", () => {
         const playback = replayRecording(secondTurn);
         const stopping = stoppingAtTheNextMessage(playback, stops, true);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, stopping.sdk));
-        const sessionId = yield* startSession(client);
+        const sessionId = yield* startSession(client, secondTurn);
         yield* send(client, sessionId, first);
         yield* playUntil(client, sessionId, turnsEnded(1));
 

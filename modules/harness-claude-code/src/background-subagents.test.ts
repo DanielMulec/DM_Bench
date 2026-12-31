@@ -1,85 +1,35 @@
-import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
-import { startHost } from "@dm-bench/core/host";
-import type { RunningHost } from "@dm-bench/core/host";
 import { Allow, SessionItemId } from "@dm-bench/core/shapes";
-import type {
-  BackgroundTask,
-  SessionId,
-  SessionItem,
-  SessionRow,
-  SessionUpdate,
-} from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
+import type { BackgroundTask, SessionId, SessionItem } from "@dm-bench/core/shapes";
+import { rowOf } from "@dm-bench/core/test-requests";
 import { assert, describe, it } from "@effect/vitest";
-import {
-  Deferred,
-  Duration,
-  Effect,
-  Exit,
-  FileSystem,
-  Option,
-  Queue,
-  Redacted,
-  Scope,
-  Stream,
-} from "effect";
+import { Deferred, Duration, Effect, Exit, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
-import { claudeCodeAdapter, stopLimit } from "./host.ts";
+import { stopLimit } from "./host.ts";
 import type { AgentSdk } from "./host.ts";
-import {
-  readRecording,
-  recordedMessages,
-  recordedSettings,
-  replayRecording,
-} from "./recordings.ts";
+import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 import type { Playback, PlaybackOptions } from "./replay/playback.ts";
 import type { Played } from "./replay/recorded.ts";
-import { withoutTrust } from "./test-support/adapters.ts";
-import { signallingInterrupt, untilStill } from "./test-support/next-message.ts";
+import {
+  connect,
+  hostOn,
+  queriesOnceEnded,
+  signallingInterrupt,
+  startSession,
+  throwawayDataFolder,
+  untilStill,
+  wholeOf,
+} from "./test-support/next-message.ts";
+import { playUntilHeld } from "./test-support/followed-sessions.ts";
+import type { Held } from "./test-support/followed-sessions.ts";
 
-const access = Redacted.make("the-windows-access-for-this-test");
-const folder = "/Users/someone/code/app";
 const asking = "background-subagent-request";
 const askingStopped = "background-subagent-request-stopped";
 const watchAndCommands = "background-watch-and-commands";
 const workflowRun = "background-workflow-run";
 const eachKindStopped = "background-tasks-of-each-kind-stopped";
-
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-background-subagents-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
-
-const hostOn = (dataFolder: string, sdk: AgentSdk) =>
-  startHost({ dataFolder, port: 0, access, modules: [withoutTrust(claudeCodeAdapter({ sdk }))] });
-
-// The connection's pings and time limits run on real time, as they do in the Window.
-const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
-
-const numberOf = (update: SessionUpdate): number =>
-  update._tag === "WholeSession" ? update.session.newestChange : update.number;
-
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  Effect.map(client.OpenSession({ sessionId }).pipe(Stream.runHead), Option.getOrThrow);
-
-const rowOf = (client: HostClient, sessionId: SessionId) =>
-  Effect.map(client.OpenList().pipe(Stream.runHead), (head): SessionRow | undefined =>
-    Option.isSome(head) && head.value._tag === "WholeList"
-      ? head.value.projects.flatMap(({ sessions }) => sessions).find((row) => row.id === sessionId)
-      : undefined,
-  );
-
-const startSession = (client: HostClient, played: string) =>
-  Effect.gen(function* () {
-    const project = yield* client.ProjectForFolder({ folder });
-    const { id } = yield* client.StartSession({ projectId: project.id });
-    const { permissionMode, plan } = recordedSettings(played);
-    yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
-    return id;
-  });
 
 const sendTheFirst = (client: HostClient, sessionId: SessionId, played: string) =>
   client.SendMessage({
@@ -88,57 +38,8 @@ const sendTheFirst = (client: HostClient, sessionId: SessionId, played: string) 
     text: recordedMessages(played)[0] ?? "",
   });
 
-interface Held {
-  readonly items: ReadonlyArray<SessionItem>;
-  readonly turns: ReadonlyArray<NonNullable<SessionUpdate["turns"]>[number]>;
-}
-
-const heldOf = (updates: ReadonlyArray<SessionUpdate>): Held => ({
-  items: [...new Map(updates.flatMap((u) => u.items).map((item) => [item.id, item])).values()],
-  turns: [...new Map(updates.flatMap((u) => u.turns).map((turn) => [turn.id, turn])).values()],
-});
-
-const playUntil = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  until: (held: Held) => boolean,
-) {
-  const queue = yield* Queue.unbounded<SessionUpdate>();
-  yield* client.OpenSession({ sessionId }).pipe(
-    Stream.runForEach((update) => Queue.offer(queue, update)),
-    Effect.forkScoped,
-  );
-  const received: Array<SessionUpdate> = [];
-  const takeUpTo = Effect.fnUntraced(function* (number: number) {
-    while (received.length === 0 || numberOf(received.at(-1) ?? received[0]!) < number) {
-      received.push(yield* Queue.take(queue));
-    }
-  });
-  const newest = Effect.map(wholeOf(client, sessionId), numberOf);
-  yield* takeUpTo(yield* newest);
-  for (let step = 0; !until(heldOf(received)); step += 1) {
-    if (step > 600) {
-      return yield* Effect.die(new Error("The Session did not come to the state awaited."));
-    }
-    yield* TestClock.adjust("100 millis");
-    yield* takeUpTo(yield* newest);
-  }
-  return { ...heldOf(received), received };
-}, Effect.scoped);
-
 const present = <A>(value: A | undefined): A =>
   value === undefined ? assert.fail("What the test reads is not there.") : value;
-
-const queriesOnceEnded = Effect.fnUntraced(function* (
-  client: HostClient,
-  playback: Playback,
-  ended: number,
-) {
-  for (let asked = 0; asked < 1000 && playback.queries().ended < ended; asked += 1) {
-    yield* client.DescribeHost();
-  }
-  return playback.queries();
-});
 
 const tasksIn = (held: Held) => held.items.filter((item) => item.content._tag === "BackgroundTask");
 
@@ -168,8 +69,12 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, asking);
         yield* sendTheFirst(client, sessionId, asking);
-        const atItsEnd = yield* playUntil(client, sessionId, turnsEnded(1));
-        const held = yield* playUntil(client, sessionId, (now) => openRequest(now) !== undefined);
+        const atItsEnd = yield* playUntilHeld(client, sessionId, turnsEnded(1));
+        const held = yield* playUntilHeld(
+          client,
+          sessionId,
+          (now) => openRequest(now) !== undefined,
+        );
         const row = yield* rowOf(client, sessionId);
 
         const [turn] = held.turns;
@@ -203,14 +108,14 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, asking);
         yield* sendTheFirst(client, sessionId, asking);
-        const waiting = yield* playUntil(
+        const waiting = yield* playUntilHeld(
           client,
           sessionId,
           (now) => openRequest(now) !== undefined,
         );
         const request = present(openRequest(waiting));
         yield* client.AnswerRequest({ sessionId, itemId: request.id, answer: new Allow({}) });
-        const held = yield* playUntil(client, sessionId, turnsEnded(2));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(2));
         const row = yield* rowOf(client, sessionId);
 
         const [first, second] = held.turns;
@@ -244,10 +149,14 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, askingStopped);
         yield* sendTheFirst(client, sessionId, askingStopped);
-        const asked = yield* playUntil(client, sessionId, (now) => openRequest(now) !== undefined);
+        const asked = yield* playUntilHeld(
+          client,
+          sessionId,
+          (now) => openRequest(now) !== undefined,
+        );
         const mainAgents = present(openRequest(asked));
         yield* client.AnswerRequest({ sessionId, itemId: mainAgents.id, answer: new Allow({}) });
-        const subagentAsked = yield* playUntil(
+        const subagentAsked = yield* playUntilHeld(
           client,
           sessionId,
           (now) => turnsEnded(1)(now) && openRequest(now) !== undefined,
@@ -255,7 +164,7 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
         const subagents = present(openRequest(subagentAsked));
         const task = present(tasksIn(subagentAsked)[0]);
         yield* client.StopBackgroundTask({ sessionId, itemId: task.id });
-        const held = yield* playUntil(client, sessionId, turnsEnded(2));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(2));
 
         assert.isNull(mainAgents.subagent);
         assert.strictEqual(subagentAsked.turns[0]?.end?.reason, "completed");
@@ -282,7 +191,7 @@ describe("a subagent in the background in the Claude Code Harness Adapter", () =
         const client = yield* connect(yield* hostOn(dataFolder, playback).pipe(Scope.provide(run)));
         const sessionId = yield* startSession(client, asking);
         yield* sendTheFirst(client, sessionId, asking);
-        const running = yield* playUntil(client, sessionId, (now) =>
+        const running = yield* playUntilHeld(client, sessionId, (now) =>
           now.items.some((item) => toolOf(item) === "Bash" && item.closing === null),
         );
 
@@ -399,7 +308,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         );
         const sessionId = yield* startSession(client, watchAndCommands);
         yield* sendTheFirst(client, sessionId, watchAndCommands);
-        const running = yield* playUntil(
+        const running = yield* playUntilHeld(
           client,
           sessionId,
           (now) => now.turns.length === 3 && tasksIn(now).every((task) => task.closing !== null),
@@ -427,7 +336,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, watchAndCommands);
         yield* sendTheFirst(client, sessionId, watchAndCommands);
-        const held = yield* playUntil(client, sessionId, turnsEnded(4));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(4));
 
         assert.deepStrictEqual(
           tasksIn(held).map((task) => taskOf(task).kind),
@@ -448,7 +357,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, watchAndCommands);
         yield* sendTheFirst(client, sessionId, watchAndCommands);
-        const held = yield* playUntil(client, sessionId, turnsEnded(2));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(2));
 
         const tasks = tasksIn(held);
         assert.deepStrictEqual(
@@ -478,7 +387,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, watchAndCommands);
         yield* sendTheFirst(client, sessionId, watchAndCommands);
-        const held = yield* playUntil(client, sessionId, turnsEnded(4));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(4));
         yield* TestClock.adjust("11 seconds");
         yield* client.DescribeHost();
         const queries = playback.queries();
@@ -508,7 +417,7 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, workflowRun);
         yield* sendTheFirst(client, sessionId, workflowRun);
-        const held = yield* playUntil(client, sessionId, turnsEnded(2));
+        const held = yield* playUntilHeld(client, sessionId, turnsEnded(2));
 
         const run = present(tasksIn(held)[0]);
         assert.strictEqual(taskOf(run).kind, "workflowRun");
@@ -531,12 +440,12 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, eachKindStopped);
         yield* sendTheFirst(client, sessionId, eachKindStopped);
-        const started = yield* playUntil(client, sessionId, turnsEnded(1));
+        const started = yield* playUntilHeld(client, sessionId, turnsEnded(1));
         const kinds = tasksIn(started).map((task) => [taskOf(task).kind, task.closing]);
         const stoppedEach = [];
         for (const task of tasksIn(started)) {
           yield* client.StopBackgroundTask({ sessionId, itemId: task.id });
-          const held = yield* playUntil(
+          const held = yield* playUntilHeld(
             client,
             sessionId,
             (now) =>
@@ -576,10 +485,10 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, eachKindStopped);
         yield* sendTheFirst(client, sessionId, eachKindStopped);
-        const running = yield* playUntil(client, sessionId, (now) => tasksIn(now).length === 3);
+        const running = yield* playUntilHeld(client, sessionId, (now) => tasksIn(now).length === 3);
 
         yield* client.StopTurn({ sessionId });
-        const held = yield* playUntil(
+        const held = yield* playUntilHeld(
           client,
           sessionId,
           (now) => turnsEnded(1)(now) && tasksIn(now).every((task) => task.closing !== null),
@@ -612,13 +521,13 @@ describe("a watch, a workflow run and commands in the background in the Claude C
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, eachKindStopped);
         yield* sendTheFirst(client, sessionId, eachKindStopped);
-        const started = yield* playUntil(client, sessionId, turnsEnded(1));
+        const started = yield* playUntilHeld(client, sessionId, turnsEnded(1));
         const subagent = present(tasksIn(started)[0]);
         yield* client.StopBackgroundTask({ sessionId, itemId: subagent.id });
-        const ownTurn = yield* playUntil(client, sessionId, (now) => now.turns.length === 2);
+        const ownTurn = yield* playUntilHeld(client, sessionId, (now) => now.turns.length === 2);
 
         yield* client.StopTurn({ sessionId });
-        const held = yield* playUntil(
+        const held = yield* playUntilHeld(
           client,
           sessionId,
           (now) => turnsEnded(2)(now) && tasksIn(now).every((task) => task.closing !== null),

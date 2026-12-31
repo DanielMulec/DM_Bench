@@ -1,10 +1,7 @@
-import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { databaseFileName, startHost } from "@dm-bench/core/host";
-import type { HostModule, RunningHost } from "@dm-bench/core/host";
-import { SessionItemId } from "@dm-bench/core/shapes";
+import type { HostModule } from "@dm-bench/core/host";
 import type { SessionId, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import {
   Clock,
@@ -14,9 +11,7 @@ import {
   Effect,
   Exit,
   Fiber,
-  FileSystem,
   Option,
-  Queue,
   Redacted,
   Scope,
   Stream,
@@ -28,26 +23,29 @@ import { DatabaseSync } from "node:sqlite";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import type { AgentSdk } from "./host.ts";
-import {
-  readRecording,
-  recordedMessages,
-  recordedSettings,
-  replayRecording,
-} from "./recordings.ts";
+import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
 import { adapterWithoutTrust, withAdapter } from "./test-support/adapters.ts";
-import { stopHostMovingClock } from "./test-support/next-message.ts";
+import {
+  connect,
+  send,
+  startSession,
+  stopHostMovingClock,
+  throwawayDataFolder,
+  wholeOf,
+} from "./test-support/next-message.ts";
+import {
+  allEnded,
+  follow,
+  itemsIn,
+  newestNumber,
+  turnsIn,
+} from "./test-support/followed-sessions.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
-const folder = "/Users/someone/code/app";
 const plainTextAnswer = "plain-text-answer";
 const secondTurn = "second-turn";
 const stoppedTurn = "stopped-turn";
 const continuedTurn = "continued-turn";
-
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-cut-turns-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
 
 const hostOn = (dataFolder: string, sdk: AgentSdk, change?: (module: HostModule) => HostModule) =>
   startHost({ dataFolder, port: 0, access, modules: [adapterWithoutTrust(sdk, change)] });
@@ -67,65 +65,20 @@ const resumingAt = (place: string) => (module: HostModule) => {
   }));
 };
 
-// The connection's pings and time limits run on real time, as they do in the Window.
-const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
-
-const numberOf = (update: SessionUpdate): number =>
-  update._tag === "WholeSession" ? update.session.newestChange : update.number;
-
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  Effect.map(client.OpenSession({ sessionId }).pipe(Stream.runHead), Option.getOrThrow);
-
-const itemsIn = (updates: ReadonlyArray<SessionUpdate>) =>
-  new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item]));
-
-const turnsIn = (updates: ReadonlyArray<SessionUpdate>) =>
-  new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn]));
-
 const playUntil = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
   until: (received: ReadonlyArray<SessionUpdate>) => boolean = () => false,
 ) {
-  const queue = yield* Queue.unbounded<SessionUpdate>();
-  yield* client.OpenSession({ sessionId }).pipe(
-    Stream.runForEach((update) => Queue.offer(queue, update)),
-    Effect.forkScoped,
-  );
-  const received: Array<SessionUpdate> = [];
-  const takeUpTo = Effect.fnUntraced(function* (number: number) {
-    while (received.length === 0 || numberOf(received.at(-1) ?? received[0]!) < number) {
-      received.push(yield* Queue.take(queue));
-    }
-  });
-  const newest = Effect.map(wholeOf(client, sessionId), numberOf);
-  yield* takeUpTo(yield* newest);
-  const allEnded = () => {
-    const turns = [...turnsIn(received).values()];
-    return turns.length > 0 && turns.every((turn) => turn.end !== null);
-  };
-  while (!allEnded() && !until(received)) {
+  const follower = yield* follow(client, sessionId);
+  const newest = Effect.flatMap(newestNumber(client, sessionId), follower.upTo);
+  let received = yield* newest;
+  while (!allEnded(received) && !until(received)) {
     yield* TestClock.adjust("100 millis");
-    yield* takeUpTo(yield* newest);
+    received = yield* newest;
   }
   return received;
 });
-
-const startSession = (client: HostClient, recording: string) =>
-  Effect.gen(function* () {
-    const project = yield* client.ProjectForFolder({ folder });
-    const { id } = yield* client.StartSession({ projectId: project.id });
-    const { permissionMode, plan } = recordedSettings(recording);
-    yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
-    return id;
-  });
-
-const send = (client: HostClient, sessionId: SessionId, text: string) =>
-  Effect.gen(function* () {
-    const itemId = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId, itemId, text });
-    return itemId;
-  });
 
 const answerOpen = (received: ReadonlyArray<SessionUpdate>) =>
   [...itemsIn(received).values()].some(

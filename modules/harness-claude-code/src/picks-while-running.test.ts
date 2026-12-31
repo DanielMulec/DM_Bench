@@ -17,7 +17,6 @@ import { AgentSdkFailed } from "./agent-sdk.ts";
 import type { AgentSdk } from "./host.ts";
 import { recordedMessages, replayRecording } from "./recordings.ts";
 import type { PlaybackOptions } from "./replay/playback.ts";
-import type { Played } from "./replay/recorded.ts";
 import {
   answersOf,
   connect,
@@ -27,14 +26,15 @@ import {
   playUntil,
   send,
   settingsOf,
+  signallingInterrupt,
   startSession,
   taskOpen,
   throwawayDataFolder,
   turnsEnded,
   untilDeclared,
-  signallingInterrupt,
   wholeOf,
 } from "./test-support/next-message.ts";
+import { isOut } from "./test-support/system-messages.ts";
 
 const messageIntoTurn = "message-into-turn";
 const [startsTheTool = "", intoTheTurn = ""] = recordedMessages(messageIntoTurn);
@@ -122,12 +122,6 @@ const secondQueryStartedWith =
   (changed: { readonly permissionMode: string }) =>
   (start: Parameters<NonNullable<PlaybackOptions["startedWith"]>>[0], query: number) =>
     query === 1 ? { ...start, ...changed } : start;
-
-const isOut = (line: Played, subtype: string) =>
-  "out" in line &&
-  line.out.type === "system" &&
-  "subtype" in line.out &&
-  line.out.subtype === subtype;
 
 /** The query of `sdk`, which does `taken` once a `setPermissionMode` on it has succeeded. */
 const doneOnModeTaken = (sdk: AgentSdk, taken: Deferred.Deferred<void>): AgentSdk => ({

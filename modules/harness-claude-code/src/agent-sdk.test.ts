@@ -9,6 +9,7 @@ import { Effect, FileSystem } from "effect";
 import { join } from "node:path";
 
 import { agentSdkSearching } from "./agent-sdk.ts";
+import { isRunning } from "./test-support/processes.ts";
 
 const folderWithFakeClaude = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -27,15 +28,6 @@ const allowEverything: CanUseTool = async (_tool, input) => ({
   behavior: "allow",
   updatedInput: input,
 });
-
-const runs = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 // Settles once the process's warnings given so far have gone out: Node hands each to its
 // listeners on the next tick.
@@ -93,7 +85,7 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
         assert.include(codes, "DM_BENCH_TEST_WARNING");
         // The query's scope closed once the fake Claude Code had ended.
         assert.isAbove(pid, 0);
-        assert.isFalse(runs(pid));
+        assert.isFalse(isRunning(pid));
         // Only the start of the query passes it over: a warning of that code given later goes
         // out.
         process.emitWarning("canUseTool is shadowed.", {

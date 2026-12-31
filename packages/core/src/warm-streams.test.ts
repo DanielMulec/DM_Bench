@@ -10,7 +10,6 @@ import {
   Option,
   Queue,
   Scope,
-  Stream,
 } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
@@ -21,7 +20,7 @@ import { hostImagesOf } from "./client/images.ts";
 import type { HostClient } from "./client/connection.ts";
 import type { TakingNotAnswered } from "./harness-contract.ts";
 import { Allow, modelOption, SessionItemId } from "./shapes.ts";
-import type { SessionId, SessionRow, WholeSession } from "./shapes.ts";
+import type { SessionId, WholeSession } from "./shapes.ts";
 import { samePicks } from "./sending/next-turn.ts";
 import { filesFolderName } from "./stored-images.ts";
 import { knownOf } from "./test-support/client-requests.ts";
@@ -59,6 +58,7 @@ import {
   worksOn,
 } from "./test-support/warm-streams.ts";
 import { untilHolds, untilWhole } from "./test-support/waits.ts";
+import { rowOf } from "./test-support/sessions.ts";
 
 // A PNG's first bytes, then bytes of no meaning, as a test's image.
 const png = () => {
@@ -91,13 +91,6 @@ const refusalOf = (sent: Exit.Exit<unknown, { readonly _tag: string }>) => {
   const refused = Exit.isFailure(sent) ? Cause.findErrorOption(sent.cause) : Option.none();
   return Option.isSome(refused) && "reason" in refused.value ? refused.value.reason : undefined;
 };
-
-const rowOf = (client: HostClient, sessionId: SessionId) =>
-  Effect.map(client.OpenList().pipe(Stream.runHead), (head): SessionRow | undefined =>
-    Option.isSome(head) && head.value._tag === "WholeList"
-      ? head.value.projects.flatMap(({ sessions }) => sessions).find((row) => row.id === sessionId)
-      : undefined,
-  );
 
 const closingOf = (whole: WholeSession, id: SessionItemId) =>
   whole.items.find((item) => item.id === id)?.closing;

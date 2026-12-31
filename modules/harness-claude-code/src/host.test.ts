@@ -3,6 +3,7 @@ import type { HeldRecord, HostClient } from "@dm-bench/core/client";
 import {
   coreMigrations,
   databaseFileName,
+  firstTitle,
   nameLimit,
   startHost,
   titleInstruction,
@@ -37,7 +38,7 @@ import {
   UserMessage,
 } from "@dm-bench/core/shapes";
 import type { ListUpdate, RequestAnswer, SessionItem, SessionUpdate } from "@dm-bench/core/shapes";
-import { NodeFileSystem } from "@effect/platform-node";
+import { keepingTheLog, listedTitle, logged } from "@dm-bench/core/test-requests";
 import { assert, describe, it } from "@effect/vitest";
 import {
   Clock,
@@ -47,8 +48,6 @@ import {
   Effect,
   Exit,
   Fiber,
-  FileSystem,
-  Logger,
   Option,
   Queue,
   Redacted,
@@ -85,6 +84,12 @@ import {
   recordedSettings,
   replayRecording,
 } from "./recordings.ts";
+import {
+  send as sendText,
+  startSession as startRecordedSession,
+  throwawayDataFolder,
+} from "./test-support/next-message.ts";
+import { allEnded, follow, itemsIn, newestNumber } from "./test-support/followed-sessions.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const plainTextAnswer = "plain-text-answer";
@@ -131,11 +136,6 @@ const idleTimeOver = "35 minutes";
 const toTheIdleEnd = Effect.flatMap(Clock.currentTimeMillis, (now) =>
   TestClock.adjust(Duration.toMillis(Duration.minutes(35)) - now),
 );
-
-const throwawayDataFolder = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  return yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-claude-code-test-" });
-}).pipe(Effect.provide(NodeFileSystem.layer));
 
 const hostOn = (
   dataFolder: string,
@@ -204,46 +204,14 @@ const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: h
 const numberOf = (update: SessionUpdate): number =>
   update._tag === "WholeSession" ? update.session.newestChange : update.number;
 
-const newestNumber = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map((head) => (head._tag === "Some" ? numberOf(head.value) : -1)),
-  );
-
-const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  const received = yield* Queue.unbounded<SessionUpdate>();
-  yield* client.OpenSession({ sessionId }).pipe(
-    Stream.runForEach((update) => Queue.offer(received, update)),
-    Effect.forkScoped,
-  );
-  const updates: Array<SessionUpdate> = [];
-  const upTo = (number: number) =>
-    Effect.gen(function* () {
-      while (updates.length === 0 || numberOf(updates.at(-1) ?? updates[0]!) < number) {
-        updates.push(yield* Queue.take(received));
-      }
-      return [...updates];
-    });
-  return { upTo };
-});
-
 const ended = (changes: ReadonlyArray<SessionUpdate>) =>
   changes.some((update) => update.turns.some((turn) => turn.end !== null));
-
-const allEnded = (updates: ReadonlyArray<SessionUpdate>) => {
-  const turns = new Map(updates.flatMap((update) => update.turns).map((turn) => [turn.id, turn]));
-  return turns.size > 0 && [...turns.values()].every((turn) => turn.end !== null);
-};
 
 interface Step {
   /** The test clock's time after the step, in milliseconds since the message was sent. */
   readonly at: number;
   readonly changes: ReadonlyArray<SessionUpdate>;
 }
-
-/** The Session Items as the updates so far tell them, by id, in the order they were first told. */
-const itemsIn = (updates: ReadonlyArray<SessionUpdate>) =>
-  new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item]));
 
 const openRequestsIn = (updates: ReadonlyArray<SessionUpdate>): ReadonlyArray<SessionItem> =>
   [...itemsIn(updates).values()]
@@ -302,25 +270,11 @@ const queuedAsOf = (item: SessionItem | undefined): string | null | undefined =>
 const requestOpen = (_steps: ReadonlyArray<Step>, received: ReadonlyArray<SessionUpdate>) =>
   openRequestsIn(received).length > 0;
 
-const startSession = (
-  client: HostClient,
-  recording: string = plainTextAnswer,
-  inFolder: string = folder,
-) =>
-  Effect.gen(function* () {
-    const project = yield* client.ProjectForFolder({ folder: inFolder });
-    const { id } = yield* client.StartSession({ projectId: project.id });
-    const { permissionMode, plan } = recordedSettings(recording);
-    yield* client.ChangeSessionSettings({ sessionId: id, permissionMode, plan });
-    return id;
-  });
+const startSession = (client: HostClient, recording: string = plainTextAnswer, inFolder?: string) =>
+  startRecordedSession(client, recording, inFolder);
 
 const send = (client: HostClient, sessionId: SessionId, text: string = recorded.message) =>
-  Effect.gen(function* () {
-    const itemId = SessionItemId.make(randomUUID());
-    yield* client.SendMessage({ sessionId, itemId, text });
-    return itemId;
-  });
+  sendText(client, sessionId, text);
 
 const wholeOf = (client: HostClient, sessionId: SessionId) =>
   Effect.map(client.OpenSession({ sessionId }).pipe(Stream.runHead), Option.getOrThrow);
@@ -4043,10 +3997,7 @@ const rowsOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
       : [],
   );
 
-const cutShort = (message: string) => {
-  const collapsed = message.replaceAll(/\s+/gu, " ").trim();
-  return collapsed.length <= 50 ? collapsed : `${collapsed.slice(0, 50).trimEnd()}…`;
-};
+const cutShort = (message: string) => firstTitle(message) ?? "";
 
 describe("the list of Projects and Sessions with the Claude Code Harness Adapter", () => {
   it.effect(
@@ -4747,18 +4698,6 @@ const gatedTitleCalls = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk
   queryOnce: (params) => Effect.andThen(Deferred.await(gate), sdk.queryOnce(params)),
 });
 
-const listedTitle = (client: HostClient, sessionId: SessionId) =>
-  client.OpenList().pipe(
-    Stream.runHead,
-    Effect.map((head) =>
-      Option.isSome(head) && head.value._tag === "WholeList"
-        ? head.value.projects
-            .flatMap(({ sessions }) => sessions)
-            .find((row) => row.id === sessionId)?.title
-        : undefined,
-    ),
-  );
-
 const titledSession = Effect.fnUntraced(function* (client: HostClient) {
   const sessionId = yield* startSession(client);
   const follower = yield* follow(client, sessionId);
@@ -5137,13 +5076,6 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
 });
 
 const ourName = "Our own name for it";
-
-const logged: Array<string> = [];
-const keepLogged = Logger.make(({ message }) => {
-  const parts: ReadonlyArray<unknown> = Array.isArray(message) ? message : [message];
-  logged.push(parts.map((part) => JSON.stringify(part)).join(" "));
-});
-const keepingTheLog = Logger.layer([keepLogged], { mergeWithExisting: true });
 
 describe("renaming a Session with the Claude Code Harness Adapter", () => {
   it.effect(
