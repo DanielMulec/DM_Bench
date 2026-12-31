@@ -856,6 +856,7 @@ describe("Send now that is cut while the Host works on it", () => {
       goesOn: ({ openTheGate }: WarmAdapterFixture) => Effect.asVoid(openTheGate),
       first: worksOnThenReads,
       turns: 1,
+      endOfItsFirstTurn: "hostStopped" as const,
     },
     {
       goes: "as the start of a Turn",
@@ -867,10 +868,11 @@ describe("Send now that is cut while the Host works on it", () => {
       goesOn: () => TestClock.adjust("2 seconds"),
       first: worksOn,
       turns: 2,
+      endOfItsFirstTurn: "failed" as const,
     },
   ];
 
-  for (const { first, goes, goesOn, session, turns } of handOversThatWait) {
+  for (const { first, goes, goesOn, endOfItsFirstTurn, session, turns } of handOversThatWait) {
     it.effect(
       `by its Client, which goes away once the message is saved ${goes}, hands it over once`,
       () =>
@@ -896,7 +898,7 @@ describe("Send now that is cut while the Host works on it", () => {
     );
 
     it.effect(
-      `by the Host's stop once the message is saved ${goes}, hands it to nothing at its next start, which takes the next message`,
+      `by the Host's stop once the message is saved ${goes}, hands it to nothing at its next start: it waits in the held queue, and goes once, behind the next message`,
       () =>
         Effect.gen(function* () {
           const { client, dataFolder, fixture, host, id, sessionId, stopHost } = yield* session;
@@ -910,14 +912,18 @@ describe("Send now that is cut while the Host works on it", () => {
           const again = yield* now.SendQueuedNow(asked);
           const cutOff = yield* wholeOf(now, sessionId);
           const owed = owedIn(dataFolder);
+          const handedAtTheStart = [...handedTo(fixture), ...handedTo(next)];
           yield* send(now, sessionId, "Next.");
-          const whole = yield* untilEnded(now, sessionId, cutOff.turns.length + 1);
+          const whole = yield* untilEnded(now, sessionId, cutOff.turns.length + 2);
 
           assert.strictEqual(again, "sent");
-          assert.strictEqual(endsOf(cutOff).at(-1), "hostStopped");
+          assert.deepStrictEqual(endsOf(cutOff), [endOfItsFirstTurn]);
+          assert.deepStrictEqual(textsIn(cutOff), [first]);
+          assert.deepStrictEqual(waitingIn(cutOff), { held: true, texts: ["One."] });
           assert.strictEqual(owed, 0);
-          assert.deepStrictEqual([...handedTo(fixture), ...handedTo(next)], [first, "Next."]);
-          assert.deepStrictEqual(textsIn(whole), [first, "One.", "Next."]);
+          assert.deepStrictEqual(handedAtTheStart, [first]);
+          assert.deepStrictEqual(handedTo(next), ["Next.", "One."]);
+          assert.deepStrictEqual(textsIn(whole), [first, "Next.", "One."]);
           assert.deepStrictEqual(waitingIn(whole).texts, []);
         }),
     );
