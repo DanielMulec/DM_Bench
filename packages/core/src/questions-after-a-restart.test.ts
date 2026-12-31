@@ -903,6 +903,11 @@ describe("an answer queued behind a held message", { timeout: 60_000 }, () => {
       });
       const killed = yield* killableHost(dataFolder);
       yield* answerWith(killed.client, sessionId, blueAnd(worksOn));
+      const running = messagesIn(yield* wholeOf(killed.client, sessionId)).at(-1);
+      yield* untilSeen(
+        killed.client,
+        isConfirmed(dataFolder, running?.id ?? assert.fail("None was sent.")),
+      );
       yield* runningInAnotherMode(killed.client, sessionId);
       yield* answerTheOther(killed.client, sessionId);
       const [message] = (yield* wholeOf(killed.client, sessionId)).queue.messages;
@@ -922,9 +927,7 @@ describe("an answer queued behind a held message", { timeout: 60_000 }, () => {
       }
 
       const fixture = warmAdapterFixture();
-      // The killed Host ran on the real clock, the next one runs on the test's.
-      yield* TestClock.setTime(yield* TestClock.withLive(Clock.currentTimeMillis));
-      const { client } = yield* hostOfItsOwn(fixture, dataFolder);
+      const { client } = yield* hostNow(fixture, dataFolder);
       const first = before.queue.messages[0] ?? assert.fail("Nothing is queued.");
       // A change of the queue has the Host look for the next message to take.
       yield* client.EditQueuedMessage({
