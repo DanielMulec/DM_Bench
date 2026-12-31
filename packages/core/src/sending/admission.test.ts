@@ -75,6 +75,7 @@ import {
   worksOn,
   worksOnThenReads,
 } from "../test-support/warm-streams.ts";
+import { until, untilHolds, untilWhole } from "../test-support/waits.ts";
 import { deleteRequest, messageRequest } from "./client-requests.ts";
 
 /** Sending as the Host builds it, with no connection before it, until `stop` stops it as the Host does. */
@@ -85,15 +86,20 @@ const liveSending = Effect.fnUntraced(function* (...on: Parameters<typeof servic
   return { services, stop: Scope.close(run, Exit.void) };
 });
 
-const until = Effect.fnUntraced(function* <E>(done: Effect.Effect<boolean, E>) {
-  for (let asked = 0; asked < 10_000; asked += 1) {
-    if (yield* done) {
-      return;
-    }
-    yield* Effect.yieldNow;
-  }
-  return assert.fail("What was waited for did not happen.");
-});
+/** Lets the other fibers run until `look` sees what `holds`. */
+const untilSaved = <Seen, E, R>(
+  look: Effect.Effect<Seen, E, R>,
+  holds: (seen: Seen) => boolean,
+  awaited: string,
+) =>
+  untilHolds({
+    awaited,
+    look,
+    holds,
+    between: Effect.yieldNow,
+    looks: 10_000,
+    told: (last) => Effect.succeed(JSON.stringify(last, null, 2) ?? "nothing"),
+  });
 
 const unconfirmedIn = ({ items }: { readonly items: ReadonlyArray<SessionItem> }) =>
   items.filter(({ content }) => content._tag === "AnswerUnconfirmed");
@@ -108,7 +114,13 @@ const untilItem = (
   sessionId: SessionId,
   id: SessionItemId,
   is: (item: SessionItem) => boolean,
-) => until(Effect.map(itemAt(client, sessionId, id), (item) => item !== undefined && is(item)));
+) =>
+  untilWhole(
+    client,
+    sessionId,
+    ({ items }) => items.some((item) => item.id === id && is(item)),
+    `the Session Item ${id} as ${String(is)}`,
+  );
 
 const receiptsIn = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
@@ -245,19 +257,21 @@ const stoppedByTheUserThenTheHost = Effect.fnUntraced(function* (
     Effect.provideContext(services),
   );
   const itemIs = (id: SessionItemId, is: (item: SessionItem) => boolean) =>
-    until(Effect.map(records.item(sessionId, id), Option.exists(is)));
+    untilSaved(records.item(sessionId, id), Option.exists(is), `the item ${id} as ${String(is)}`);
   yield* say(sessionId, asks);
   yield* itemIs(request, isOpen);
   yield* say(other, takenAtTheGate);
-  yield* until(Effect.sync(() => fixture.starts.length === 2));
+  yield* until(() => fixture.starts.length === 2);
   fixture.holdTheStop();
   yield* sending.stop({ requestId: newRequestId(), sessionId });
 
   const noSession = SessionId.make("none");
   const stopping = yield* Effect.forkChild(stop);
   // A Host that does not stop refuses it as sent to no Session of its own.
-  yield* until(
-    Effect.map(Effect.exit(say(noSession, "Hello.")), (sent) => refusalOf(sent) === "hostStopping"),
+  yield* untilSaved(
+    Effect.map(Effect.exit(say(noSession, "Hello.")), refusalOf),
+    (refusal) => refusal === "hostStopping",
+    "the refusal of a message because the Host stops",
   );
   const letTheHostStop = joinMovingClock(stopping, "1 second");
   return { dataFolder, fixture, itemIs, letTheHostStop, records, sending, sessionId, stopping };
@@ -282,7 +296,11 @@ describe("a request taken by the Host", () => {
       yield* Deferred.succeed(answered, undefined);
       const from = { answered, sentBy: "window", queuedAs: null };
       yield* sending.send({ sessionId, itemId: presenting, text: presentsAPlan, ...from });
-      yield* until(Effect.map(records.item(sessionId, planRequestId), Option.exists(isOpen)));
+      yield* untilSaved(
+        records.item(sessionId, planRequestId),
+        Option.exists(isOpen),
+        "the open plan",
+      );
       fixture.holdTheStop();
       const message = { sessionId, itemId: newMessageId(), text: "Hello." };
       const approve = {
@@ -293,7 +311,7 @@ describe("a request taken by the Host", () => {
       };
 
       const stopping = yield* Effect.forkChild(stop);
-      yield* until(Effect.sync(() => fixture.seen.inputs.includes("StopTurn")));
+      yield* until(() => fixture.seen.inputs.includes("StopTurn"));
       const sent = yield* Effect.exit(sending.send({ ...message, ...from }));
       const approved = yield* Effect.exit(
         sending.answer({ ...approve, hostAnswered: from.answered }),
@@ -350,11 +368,11 @@ describe("a request taken by the Host", () => {
           hostAnswered,
         });
         yield* sending.answer(answer(questionId, [blue, new PickedOptions({ labels: ["a.txt"] })]));
-        yield* until(Effect.map(records.openTurnOf(sessionId), Option.isNone));
+        yield* untilSaved(records.openTurnOf(sessionId), Option.isNone, "the end of the Turn");
         const second = answer(otherQuestionId, [blue]);
 
         const answering = yield* Effect.forkChild(Effect.exit(sending.answer(second)));
-        yield* until(Effect.sync(() => fixture.seen.asked.length === 1));
+        yield* until(() => fixture.seen.asked.length === 1);
         yield* stop;
         const refused = yield* Fiber.join(answering);
         const saved = inDatabase(dataFolder, (db) => ({
@@ -400,7 +418,7 @@ describe("a request taken by the Host", () => {
         const { dataFolder, fixture, letTheHostStop, records, sessionId, stopping } =
           yield* stoppedByTheUserThenTheHost(asksAQuestionInATask, subagentsQuestionId);
         yield* Queue.offer(fixture.control, "stopEnds");
-        yield* until(Effect.map(records.openTurnOf(sessionId), Option.isNone));
+        yield* untilSaved(records.openTurnOf(sessionId), Option.isNone, "the end of the Turn");
         const stillStopping = stopping.pollUnsafe() === undefined;
         yield* letTheHostStop;
 
@@ -456,15 +474,15 @@ describe("a request taken by the Host", () => {
         );
         const openTurn = records.openTurnOf(sessionId);
         for (const [index, text] of says.entries()) {
-          yield* until(Effect.map(openTurn, Option.isNone));
+          yield* untilSaved(openTurn, Option.isNone, "the end of the Turn");
           yield* say(sessionId, text);
-          yield* until(
-            Effect.sync(() => fixture.seen.opened + fixture.seen.startTurns.length > index),
-          );
+          yield* until(() => fixture.seen.opened + fixture.seen.startTurns.length > index);
         }
         yield* Queue.offerAll(fixture.control, asked);
-        yield* until(
-          Effect.map(records.item(sessionId, subagentsQuestionId), Option.exists(isOpen)),
+        yield* untilSaved(
+          records.item(sessionId, subagentsQuestionId),
+          Option.exists(isOpen),
+          "the open question",
         );
         yield* sending.stop({ requestId: newRequestId(), sessionId });
         yield* Deferred.await(closing);
@@ -539,9 +557,13 @@ describe("a request taken by the Host", () => {
         yield* Deferred.succeed(hostAnswered, undefined);
         const stream = notingItsPermits(say(sessionId, asks));
         yield* stream.run;
-        yield* until(Effect.map(records.item(sessionId, itemId), Option.exists(isOpen)));
+        yield* untilSaved(
+          records.item(sessionId, itemId),
+          Option.exists(isOpen),
+          "the open question",
+        );
         yield* say(other, worksOnThenReads);
-        yield* until(Effect.sync(() => fixture.starts.length === 2));
+        yield* until(() => fixture.starts.length === 2);
         const requestId = newRequestId();
         const request = { requestId, sessionId, itemId };
 
@@ -551,16 +573,16 @@ describe("a request taken by the Host", () => {
         yield* say(other, "Read this later.");
         yield* Deferred.await(handing);
         yield* Queue.offer(fixture.control, "ends");
-        yield* until(Effect.sync(() => fixture.seen.open === 1 && stream.permits().length > 0));
+        yield* until(() => fixture.seen.open === 1 && stream.permits().length > 0);
         const theStop = notingItsPermits(stop);
         const stopping = yield* Effect.forkChild(theStop.run);
-        yield* until(Effect.sync(() => theStop.permits().length > 0));
+        yield* until(() => theStop.permits().length > 0);
         const theAnswer = notingItsPermits(
           Effect.exit(sending.answer({ ...request, answer, hostAnswered })),
         );
         const answering = yield* Effect.forkChild(theAnswer.run);
         const [taking] = theStop.permits();
-        yield* until(Effect.sync(() => theAnswer.permits().some((permit) => permit === taking)));
+        yield* until(() => theAnswer.permits().some((permit) => permit === taking));
         const waitedFor = [stream, theStop, theAnswer].map(({ permits }) => permits());
         yield* Deferred.succeed(goesOn, undefined);
         const refused = yield* Fiber.join(answering);
@@ -638,7 +660,7 @@ describe("a request taken by the Host", () => {
         client.AnswerRequest({ ...answer, requestId: forSession, answer: new AllowForSession({}) }),
       );
       yield* Queue.offer(fixture.control, "offersNoAllowForSession");
-      yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
+      yield* until(() => fixture.seen.emittedReportTags.length > emittedBefore);
       yield* onItsWay(client, Effect.void);
       // The answer's look for its Receipt goes ahead, and the read before the withdrawal's save.
       yield* holding.letOneThrough;
@@ -730,7 +752,7 @@ describe("a request taken by the Host", () => {
 
         const holding = yield* database.hold;
         yield* Queue.offer(fixture.control, "recordsADenial");
-        yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
+        yield* until(() => fixture.seen.emittedReportTags.length > emittedBefore);
         const comparing = yield* onItsWay(
           client,
           client.AnswerRequest({ ...answer, answer: new Allow({}) }),
@@ -766,7 +788,7 @@ describe("a request taken by the Host", () => {
     );
     yield* Effect.forEach(Array.from({ length: steps }), () => holding.letOneThrough);
     yield* Queue.offer(fixture.control, "givesTheRequestUp");
-    yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
+    yield* until(() => fixture.seen.emittedReportTags.length > emittedBefore);
     yield* onItsWay(client, Effect.void);
     yield* holding.letGo;
     const answered = yield* Fiber.join(answering);
@@ -800,7 +822,11 @@ describe("a request taken by the Host", () => {
         Effect.gen(function* () {
           const { answered, client, fixture, sessionId } = yield* answeredAsItIsGivenUp(steps);
           const unconfirmed = Effect.map(wholeOf(client, sessionId), unconfirmedIn);
-          yield* until(Effect.map(unconfirmed, (lines) => lines.length > 0));
+          yield* untilSaved(
+            unconfirmed,
+            (lines) => lines.length > 0,
+            "the answer left unconfirmed",
+          );
           const request = yield* itemAt(client, sessionId, turnRequestId);
 
           assert.isTrue(Exit.isSuccess(answered));
@@ -826,9 +852,7 @@ describe("a request taken by the Host", () => {
         fixture.takeAnswersClosingNothing();
         const emittedBefore = fixture.seen.emittedReportTags.length;
         const emitted = (reports: number) =>
-          until(
-            Effect.sync(() => fixture.seen.emittedReportTags.length === emittedBefore + reports),
-          );
+          until(() => fixture.seen.emittedReportTags.length === emittedBefore + reports);
 
         const holding = yield* database.hold;
         const answering = yield* onItsWay(
@@ -894,14 +918,12 @@ describe("a request taken by the Host", () => {
         yield* holding.letOneThrough;
         yield* holding.letOneThrough;
         yield* Queue.offer(fixture.control, planRequest(new Approve({})));
-        yield* until(Effect.sync(() => fixture.seen.emittedReportTags.length > emittedBefore));
+        yield* until(() => fixture.seen.emittedReportTags.length > emittedBefore);
         yield* onItsWay(client, Effect.void);
         const answeredMeanwhile = answering.pollUnsafe() !== undefined;
         yield* holding.letGo;
         const answered = yield* Fiber.join(answering);
-        yield* until(
-          Effect.map(wholeOf(client, sessionId), (whole) => unconfirmedIn(whole).length > 0),
-        );
+        yield* untilWhole(client, sessionId, (whole) => unconfirmedIn(whole).length > 0);
         const whole = yield* wholeOf(client, sessionId);
         const request = whole.items.find(({ id }) => id === planRequestId);
         const content = request?.content;

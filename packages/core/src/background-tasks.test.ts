@@ -34,9 +34,10 @@ import {
   SlashCommand,
   thinkingLevelOption,
 } from "./shapes.ts";
-import type { Capability, SessionRow, SettingsOfSession, WholeSession } from "./shapes.ts";
+import type { Capability, SessionRow, WholeSession } from "./shapes.ts";
 import { samePicks } from "./sending/next-turn.ts";
-import { settingsOf, untilDeclared } from "./test-support/settings.ts";
+import { settingsOf, untilDeclared, untilSettings } from "./test-support/settings.ts";
+import { untilWhole, wholeOf } from "./test-support/waits.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const folder = "/Users/someone/code/app";
@@ -338,46 +339,12 @@ const hostWith = (harness: Effect.Success<ReturnType<typeof taskingHarness>>) =>
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
-  );
-
 const rowOf = (client: HostClient, sessionId: SessionId) =>
   Effect.map(client.OpenList().pipe(Stream.runHead), (head): SessionRow | undefined =>
     Option.isSome(head) && head.value._tag === "WholeList"
       ? head.value.projects.flatMap(({ sessions }) => sessions).find((row) => row.id === sessionId)
       : undefined,
   );
-
-const until = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  done: (whole: WholeSession) => boolean,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    if (done(whole)) {
-      return whole;
-    }
-  }
-  return assert.fail("The Session did not come to the state awaited.");
-});
-
-const untilSettings = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  done: (settings: SettingsOfSession) => boolean,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    if (done(yield* settingsOf(client, sessionId))) {
-      return;
-    }
-  }
-  return assert.fail("The Session's settings did not come to the state awaited.");
-});
 
 const ended = (turns: number) => (whole: WholeSession) =>
   whole.turns.length === turns && whole.turns.every((turn) => turn.end !== null);
@@ -415,13 +382,13 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
         yield* Queue.offer(harness.control, "commandEnds");
-        const running = yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+        const running = yield* untilWhole(client, sessionId, (whole) => whole.turns.length === 2);
         const rowWhileItRuns = yield* rowOf(client, sessionId);
 
         yield* client.StopTurn({ sessionId });
-        const whole = yield* until(client, sessionId, ended(2));
+        const whole = yield* untilWhole(client, sessionId, ended(2));
 
         const [first, second] = whole.turns;
         assert.deepStrictEqual(second?.harnessStarted?.task, harness.task());
@@ -451,12 +418,12 @@ describe("Background Tasks behind the Host's connection", () => {
       const client = yield* connect(yield* hostWith(harness));
       const sessionId = yield* newSession(client);
       yield* send(client, sessionId, startsACommand);
-      yield* until(client, sessionId, ended(1));
+      yield* untilWhole(client, sessionId, ended(1));
       yield* Queue.offer(harness.control, "commandEnds");
-      yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+      yield* untilWhole(client, sessionId, (whole) => whole.turns.length === 2);
 
       const itemId = yield* send(client, sessionId, "And one more thing.");
-      const whole = yield* until(client, sessionId, ended(2));
+      const whole = yield* untilWhole(client, sessionId, ended(2));
 
       const second = whole.turns[1];
       assert.strictEqual(second?.end?.reason, "completed");
@@ -475,10 +442,10 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
 
         yield* send(client, sessionId, "/compact keep it short");
-        const whole = yield* until(client, sessionId, ended(2));
+        const whole = yield* untilWhole(client, sessionId, ended(2));
 
         assert.include(harness.noted, "StartTurn /compact keep it short");
         assert.isNull(taskOf(whole)?.closing);
@@ -494,10 +461,10 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
 
         const itemId = yield* send(client, sessionId, overtaken);
-        const whole = yield* until(client, sessionId, ended(2));
+        const whole = yield* untilWhole(client, sessionId, ended(2));
 
         const next = whole.turns[1];
         assert.isNull(next?.harnessStarted ?? null);
@@ -522,10 +489,14 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
 
         yield* Queue.offer(harness.control, "streamEnds");
-        const whole = yield* until(client, sessionId, (held) => taskOf(held)?.closing !== null);
+        const whole = yield* untilWhole(
+          client,
+          sessionId,
+          (held) => taskOf(held)?.closing !== null,
+        );
 
         assert.strictEqual(taskOf(whole)?.closing, "cancelled");
         assert.strictEqual((yield* rowOf(client, sessionId))?.state, "idle");
@@ -540,10 +511,10 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsTwoCommands);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
 
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
-        const whole = yield* until(
+        const whole = yield* untilWhole(
           client,
           sessionId,
           (held) => closingOf(held, harness.task()) !== null,
@@ -564,12 +535,12 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsTwoCommands);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
 
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
         yield* client.StopAllBackgroundTasks({ sessionId });
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
-        const whole = yield* until(client, sessionId, (held) =>
+        const whole = yield* untilWhole(client, sessionId, (held) =>
           [harness.task(), harness.second()].every((task) => closingOf(held, task) !== null),
         );
 
@@ -590,16 +561,16 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
         yield* send(client, sessionId, runsUntilStopped);
-        yield* until(client, sessionId, (held) =>
+        yield* untilWhole(client, sessionId, (held) =>
           held.items.some(
             (item) => item.content._tag === "AnswerText" && item.content.text === runsUntilStopped,
           ),
         );
 
         yield* client.StopTurn({ sessionId });
-        const whole = yield* until(
+        const whole = yield* untilWhole(
           client,
           sessionId,
           (held) => ended(2)(held) && taskOf(held)?.closing !== null,
@@ -607,7 +578,7 @@ describe("Background Tasks behind the Host's connection", () => {
         const row = yield* rowOf(client, sessionId);
         const notedAtTheStop = [...harness.noted];
         yield* send(client, sessionId, "Hello.");
-        const after = yield* until(client, sessionId, ended(3));
+        const after = yield* untilWhole(client, sessionId, ended(3));
 
         assert.strictEqual(whole.turns[1]?.end?.reason, "interrupted");
         assert.strictEqual(taskOf(whole)?.closing, "interrupted");
@@ -627,15 +598,19 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
         yield* send(client, sessionId, runsUntilStopped);
-        yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+        yield* untilWhole(client, sessionId, (whole) => whole.turns.length === 2);
         harness.reportsLateWorkAfterTheStop();
 
         yield* client.StopTurn({ sessionId });
-        yield* until(client, sessionId, (held) => ended(2)(held) && taskOf(held)?.closing !== null);
+        yield* untilWhole(
+          client,
+          sessionId,
+          (held) => ended(2)(held) && taskOf(held)?.closing !== null,
+        );
         yield* send(client, sessionId, "Hello.");
-        const whole = yield* until(client, sessionId, ended(3));
+        const whole = yield* untilWhole(client, sessionId, ended(3));
 
         assert.deepStrictEqual(
           whole.turns.map((turn) => [turn.end?.reason, turn.harnessStarted]),
@@ -663,12 +638,12 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsTwoCommands);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
         yield* Queue.offer(harness.control, "commandEnds");
-        yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+        yield* untilWhole(client, sessionId, (whole) => whole.turns.length === 2);
 
         yield* client.StopTurn({ sessionId });
-        const whole = yield* until(
+        const whole = yield* untilWhole(
           client,
           sessionId,
           (held) => ended(2)(held) && closingOf(held, harness.second()) !== null,
@@ -692,12 +667,12 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsTwoCommands);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
         yield* send(client, sessionId, runsUntilStopped);
-        yield* until(client, sessionId, (whole) => whole.turns.length === 2);
+        yield* untilWhole(client, sessionId, (whole) => whole.turns.length === 2);
 
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
-        const whole = yield* until(
+        const whole = yield* untilWhole(
           client,
           sessionId,
           (held) => closingOf(held, harness.task()) !== null,
@@ -722,7 +697,7 @@ describe("Background Tasks behind the Host's connection", () => {
         const sessionId = yield* newSession(client);
         yield* untilDeclared(client, sessionId);
         yield* send(client, sessionId, startsACommand);
-        const first = yield* until(client, sessionId, ended(1));
+        const first = yield* untilWhole(client, sessionId, ended(1));
         const task = present(taskOf(first)).id;
 
         const picks = { [modelOption]: "big", [thinkingLevelOption]: "high" };
@@ -736,9 +711,9 @@ describe("Background Tasks behind the Host's connection", () => {
         const whileOpen = yield* wholeOf(client, sessionId);
         const notedAtTheRefusal = [...harness.noted];
         yield* client.StopAllBackgroundTasks({ sessionId });
-        yield* until(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
+        yield* untilWhole(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
         yield* client.SendMessage({ sessionId, itemId, text: "Go on." });
-        const after = yield* until(client, sessionId, ended(2));
+        const after = yield* untilWhole(client, sessionId, ended(2));
 
         assert.strictEqual(saved.permissionMode, "askForApproval");
         assert.deepStrictEqual(saved.picks, picks);
@@ -774,7 +749,7 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        const first = yield* until(client, sessionId, ended(1));
+        const first = yield* untilWhole(client, sessionId, ended(1));
         const task = present(taskOf(first)).id;
 
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
@@ -782,13 +757,13 @@ describe("Background Tasks behind the Host's connection", () => {
         const sending = yield* Effect.forkChild(
           client.SendMessage({ sessionId, itemId, text: "Go on." }),
         );
-        yield* until(client, sessionId, () => harness.asked.length === 1);
+        yield* untilWhole(client, sessionId, () => harness.asked.length === 1);
         yield* client.StopAllBackgroundTasks({ sessionId });
-        yield* until(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
+        yield* untilWhole(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
         const stillAsking = sending.pollUnsafe() === undefined;
         yield* Queue.offerAll(answers, [false, false]);
         yield* Fiber.join(sending);
-        const whole = yield* until(client, sessionId, ended(2));
+        const whole = yield* untilWhole(client, sessionId, ended(2));
 
         assert.isTrue(stillAsking);
         assert.strictEqual(harness.asked.length, 2);
@@ -820,7 +795,7 @@ describe("Background Tasks behind the Host's connection", () => {
           const client = yield* connect(yield* hostWith(harness));
           const sessionId = yield* newSession(client);
           yield* send(client, sessionId, startsACommand);
-          yield* until(client, sessionId, ended(1));
+          yield* untilWhole(client, sessionId, ended(1));
 
           const itemId = SessionItemId.make(randomUUID());
           const sending = yield* Effect.forkChild(
@@ -851,19 +826,19 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        const first = yield* until(client, sessionId, ended(1));
+        const first = yield* untilWhole(client, sessionId, ended(1));
         const task = present(taskOf(first)).id;
 
         const itemId = SessionItemId.make(randomUUID());
         const sending = yield* Effect.forkChild(
           client.SendMessage({ sessionId, itemId, text: "Go on." }),
         );
-        yield* until(client, sessionId, () => harness.asked.length === 1);
+        yield* untilWhole(client, sessionId, () => harness.asked.length === 1);
         yield* client.StopAllBackgroundTasks({ sessionId });
-        yield* until(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
+        yield* untilWhole(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
         yield* Queue.offerAll(answers, [true, false]);
         yield* Fiber.join(sending);
-        const whole = yield* until(client, sessionId, ended(2));
+        const whole = yield* untilWhole(client, sessionId, ended(2));
 
         assert.strictEqual(harness.asked.length, 2);
         assert.strictEqual(
@@ -885,20 +860,20 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, "Hello.");
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
 
         const itemId = SessionItemId.make(randomUUID());
         const sending = yield* Effect.forkChild(
           client.SendMessage({ sessionId, itemId, text: "Go on." }),
         );
-        yield* until(client, sessionId, () => harness.asked.length === 1);
+        yield* untilWhole(client, sessionId, () => harness.asked.length === 1);
         yield* Queue.offer(harness.control, "heldWithNoTask");
         yield* untilSettings(client, sessionId, ({ declared }) =>
           declared.slashCommands.some((command) => command.name === heldMarker),
         );
         yield* Queue.offerAll(answers, [false, true]);
         yield* Fiber.join(sending);
-        const whole = yield* until(client, sessionId, ended(2));
+        const whole = yield* untilWhole(client, sessionId, ended(2));
 
         assert.strictEqual(harness.asked.length, 2);
         assert.include(harness.noted, "StartTurn Go on.");
@@ -919,13 +894,13 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
 
         yield* send(client, sessionId, "Nothing changed.");
-        yield* until(client, sessionId, ended(2));
+        yield* untilWhole(client, sessionId, ended(2));
         yield* client.ChangeSessionSettings({ sessionId, plan: true });
         yield* send(client, sessionId, "Plan first.");
-        const whole = yield* until(client, sessionId, ended(3));
+        const whole = yield* untilWhole(client, sessionId, ended(3));
 
         assert.deepStrictEqual(harness.startedIn, [
           "fullAccess",
@@ -945,7 +920,7 @@ describe("Background Tasks behind the Host's connection", () => {
         const client = yield* connect(yield* hostWith(harness));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, startsACommand);
-        yield* until(client, sessionId, ended(1));
+        yield* untilWhole(client, sessionId, ended(1));
         const rowAfterTheTurn = yield* rowOf(client, sessionId);
 
         yield* Queue.offer(harness.control, "commandEnds");

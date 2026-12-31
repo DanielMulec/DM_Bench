@@ -1,4 +1,3 @@
-import { assert } from "@effect/vitest";
 import {
   Clock,
   Deferred,
@@ -6,7 +5,6 @@ import {
   Effect,
   Exit,
   Fiber,
-  Option,
   Queue,
   Redacted,
   Schema,
@@ -53,6 +51,15 @@ import {
 } from "../shapes.ts";
 import type { ItemClosing, SessionId, TurnEndReason, WholeSession } from "../shapes.ts";
 import { text } from "../texts.ts";
+
+export {
+  untilDoneOnTheClock,
+  untilEnded,
+  untilSeen,
+  untilTurns,
+  untilWhole,
+  wholeOf,
+} from "./waits.ts";
 
 export const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -762,63 +769,6 @@ export const hostWith = (fixture: { readonly module: HostModule }) =>
 export const connect = ({ url }: Pick<RunningHost, "url">) =>
   TestClock.withLive(connectToHost({ url, access }));
 
-export const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
-  );
-
-export const untilWhole = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  holds: (whole: WholeSession) => boolean,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    if (holds(whole)) {
-      return whole;
-    }
-  }
-  return assert.fail("The Session did not come to stand as waited for.");
-});
-
-export const untilEnded = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  turns: number,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole: WholeSession = yield* wholeOf(client, sessionId);
-    if (whole.turns.length === turns && whole.turns.every((turn) => turn.end !== null)) {
-      return whole;
-    }
-  }
-  return assert.fail(`The Session did not hold ${turns} ended Turns.`);
-});
-
-export const untilTurns = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  turns: number,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    if ((yield* wholeOf(client, sessionId)).turns.length === turns) {
-      return;
-    }
-  }
-  return assert.fail(`The Session did not hold ${turns} Turns.`);
-});
-
-export const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
-  for (let asked = 0; !done(); asked += 1) {
-    if (asked === 1000) {
-      return assert.fail("What was waited for did not happen.");
-    }
-    yield* client.DescribeHost();
-  }
-});
-
 export const newSession = Effect.fnUntraced(function* (client: HostClient) {
   const project = yield* client.ProjectForFolder({ folder: "/Users/someone/code/app" });
   const { id } = yield* client.StartSession({ projectId: project.id });
@@ -831,21 +781,6 @@ export const send = (client: HostClient, sessionId: SessionId, text: string) =>
     yield* client.SendMessage({ sessionId, itemId, text });
     return itemId;
   });
-
-/** Moves the clock `by` at a time until it is `done`, with the Host's work done at each. */
-export const untilDoneOnTheClock = Effect.fnUntraced(function* (
-  client: HostClient,
-  done: () => boolean,
-  by: Duration.Input = "100 millis",
-) {
-  for (let step = 0; !done(); step += 1) {
-    if (step === 1000) {
-      return assert.fail("What was waited for did not happen.");
-    }
-    yield* TestClock.adjust(by);
-    yield* client.DescribeHost();
-  }
-});
 
 /** The clock up to `millis` after the Host's start, where the Host started at 0. */
 export const toMillis = (millis: number) =>

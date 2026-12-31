@@ -10,6 +10,7 @@ import { Receipts } from "../receipts.ts";
 import { inDatabase, newMessageId } from "../test-support/client-requests.ts";
 import { startedSession } from "../test-support/host-services.ts";
 import { throwawayDataFolder } from "../test-support/warm-streams.ts";
+import { until } from "../test-support/waits.ts";
 import { handingOver } from "./hand-over.ts";
 import { leaveTheList, owedAnew, owedMessage } from "./owed-message.ts";
 import type { SessionItemId } from "../shapes.ts";
@@ -93,14 +94,7 @@ const handOvers = Effect.gen(function* () {
       }),
       pieceOf: (owed: OwedMessage) => pieceOf(owed).saved,
       taking,
-      untilNothingIsOwed: Effect.gen(function* () {
-        for (let asked = 0; owedIn(dataFolder) > 0; asked += 1) {
-          if (asked === 10_000) {
-            return assert.fail("The list still holds a hand-over.");
-          }
-          yield* Effect.yieldNow;
-        }
-      }),
+      untilNothingIsOwed: until(() => owedIn(dataFolder) === 0),
     };
   }).pipe(Effect.provideContext(services));
 });

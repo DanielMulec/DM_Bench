@@ -10,7 +10,9 @@ import type { HarnessAnswer, HarnessReport, TurnStart } from "./harness-contract
 import { startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
 import { AnswerText, SessionItemId, SlashCommand } from "./shapes.ts";
-import type { SessionId, WholeSession } from "./shapes.ts";
+import type { SessionId } from "./shapes.ts";
+import { untilSettings } from "./test-support/settings.ts";
+import { untilEnded, wholeOf } from "./test-support/waits.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -114,27 +116,6 @@ const startSession = Effect.fnUntraced(function* (client: HostClient) {
 const send = (client: HostClient, sessionId: SessionId, text: string) =>
   client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text });
 
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
-  );
-
-const untilEnded = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  turns: number,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole: WholeSession = yield* wholeOf(client, sessionId);
-    if (whole.turns.length === turns && whole.turns.every((turn) => turn.end !== null)) {
-      return whole;
-    }
-  }
-  return assert.fail(`The Session did not hold ${turns} ended Turns.`);
-});
-
 const listedTitle = (client: HostClient, sessionId: SessionId) =>
   client.OpenList().pipe(
     Stream.runHead,
@@ -147,17 +128,11 @@ const listedTitle = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
-const untilDeclared = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const settings = yield* client
-      .OpenSessionSettings({ sessionId })
-      .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
-    if (settings.declared.slashCommands.length > 0) {
-      return settings.declared.slashCommands;
-    }
-  }
-  return assert.fail("The Harness's Slash Commands were not declared.");
-});
+const untilDeclared = (client: HostClient, sessionId: SessionId) =>
+  Effect.map(
+    untilSettings(client, sessionId, ({ declared }) => declared.slashCommands.length > 0),
+    ({ declared }) => declared.slashCommands,
+  );
 
 const refusalOf = (client: HostClient, sessionId: SessionId, text: string) =>
   send(client, sessionId, text).pipe(

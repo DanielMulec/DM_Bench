@@ -23,16 +23,8 @@ import {
   takenInSilence,
   warmAdapterFixture,
 } from "../test-support/warm-streams.ts";
+import { until } from "../test-support/waits.ts";
 import { continuationPieces, oweContinuationOf } from "./continuation-pieces.ts";
-
-const until = Effect.fnUntraced(function* (done: () => boolean) {
-  for (let asked = 0; !done(); asked += 1) {
-    if (asked === 10_000) {
-      return assert.fail("What was waited for did not happen.");
-    }
-    yield* Effect.yieldNow;
-  }
-});
 
 /**
  * Notes which Sessions' continuations are parked in the line for a place, and which are ended before they

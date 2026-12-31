@@ -59,6 +59,7 @@ import {
   untilEnded,
   untilSeen,
   untilTurns,
+  untilWhole,
   warmAdapterFixture,
   wholeOf,
   worksOn,
@@ -101,20 +102,6 @@ const unconfirmedIn = (whole: WholeSession) =>
   whole.items.flatMap(({ content }) =>
     content._tag === "AnswerUnconfirmed" ? [content.request] : [],
   );
-
-const untilWhole = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  is: (whole: WholeSession) => boolean,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    if (is(whole)) {
-      return whole;
-    }
-  }
-  return assert.fail("The Session did not come to stand as waited for.");
-});
 
 const untilOpen = (client: HostClient, sessionId: SessionId, id: SessionItemId) =>
   untilWhole(client, sessionId, ({ items }) =>
@@ -1241,14 +1228,8 @@ const sessionIn = Effect.fnUntraced(function* (client: HostClient, folder: strin
 });
 
 /** Asks the Host until something outside this process is there, which can take a while. */
-const untilThere = Effect.fnUntraced(function* (client: HostClient, there: () => boolean) {
-  for (let asked = 0; !there(); asked += 1) {
-    if (asked === 100_000) {
-      return assert.fail("What was waited for did not happen.");
-    }
-    yield* client.DescribeHost();
-  }
-});
+const untilThere = (client: HostClient, there: () => boolean) =>
+  untilSeen(client, there, String(there), 100_000);
 
 /** As `untilEnded`, of the one Turn there is, whose Snapshots a real `git` takes. */
 const untilTheTurnEnded = (client: HostClient, dataFolder: string) =>

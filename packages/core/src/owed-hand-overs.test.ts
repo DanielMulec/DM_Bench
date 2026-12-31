@@ -77,19 +77,13 @@ const endsReported = (fixture: WarmAdapterFixture) =>
 const handedTexts = (fixture: WarmAdapterFixture) =>
   fixture.starts.map(({ message }) => message.text);
 
-const untilClosing = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  id: SessionItemId,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    if (closingOf(whole, id) !== null) {
-      return whole;
-    }
-  }
-  return assert.fail("The message did not close.");
-});
+const untilClosing = (client: HostClient, sessionId: SessionId, id: SessionItemId) =>
+  untilWhole(
+    client,
+    sessionId,
+    (whole) => closingOf(whole, id) !== null,
+    `the closing of the message ${id}`,
+  );
 
 /** A Session with one ended Turn, on a stream that takes no other and is a second in ending. */
 const sessionWhoseNextTurnWaits = Effect.fnUntraced(function* (client: HostClient) {

@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, FileSystem, Option, Redacted, Scope, Stream } from "effect";
+import { Effect, Exit, FileSystem, Redacted, Scope, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -13,7 +13,8 @@ import type { HarnessReport, StreamInput, TurnStart } from "./harness-contract.t
 import { startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
 import { AnswerText, SessionItemId, Todo, TodoList } from "./shapes.ts";
-import type { SessionId, WholeSession } from "./shapes.ts";
+import type { SessionId } from "./shapes.ts";
+import { untilEnded, untilSeen, untilWhole, wholeOf } from "./test-support/waits.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -160,36 +161,6 @@ const hostWith = (harness: ReturnType<typeof holdingHarness>) =>
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
-  );
-
-const untilEnded = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  turns: number,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole: WholeSession = yield* wholeOf(client, sessionId);
-    if (whole.turns.length === turns && whole.turns.every((turn) => turn.end !== null)) {
-      return whole;
-    }
-  }
-  return assert.fail(`The Session did not hold ${turns} ended Turns.`);
-});
-
-const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
-  for (let asked = 0; !done(); asked += 1) {
-    if (asked === 1000) {
-      return assert.fail("What was waited for did not happen.");
-    }
-    yield* client.DescribeHost();
-  }
-});
-
 // The test's own `git`, which reads neither the user's nor the system's settings.
 const gitIn = (folder: string, ...args: ReadonlyArray<string>) =>
   execFileSync("git", args, {
@@ -219,20 +190,16 @@ const repository = Effect.gen(function* () {
   return folder;
 }).pipe(Effect.provide(NodeFileSystem.layer));
 
-const untilChanges = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  place: number,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    const turn = whole.turns[place];
-    if (turn?.changes !== null && turn?.changes !== undefined) {
-      return turn;
-    }
-  }
-  return assert.fail(`The Turn at ${place} got no list of changes.`);
-});
+const untilChanges = (client: HostClient, sessionId: SessionId, place: number) =>
+  Effect.map(
+    untilWhole(
+      client,
+      sessionId,
+      ({ turns }) => (turns[place]?.changes ?? null) !== null,
+      `the list of changes of the Turn at ${place}`,
+    ),
+    ({ turns }) => turns[place] ?? assert.fail(`There is no Turn at ${place}.`),
+  );
 
 const newSession = Effect.fnUntraced(function* (
   client: HostClient,

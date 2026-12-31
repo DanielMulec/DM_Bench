@@ -1,19 +1,18 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem, Option, Queue, Redacted, Stream } from "effect";
+import { Effect, FileSystem, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { connectToHost } from "./client/connection.ts";
-import type { HostClient } from "./client/connection.ts";
 import { nameLimit } from "./conversation-names.ts";
 import type { HarnessReport, StreamInput, TurnStart } from "./harness-contract.ts";
 import { databaseFileName, startHost } from "./host.ts";
 import type { RunningHost } from "./host.ts";
 import { AnswerText, SessionItemId } from "./shapes.ts";
-import type { SessionId, WholeSession } from "./shapes.ts";
+import { untilEnded, untilSeen } from "./test-support/waits.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -104,32 +103,6 @@ const namesWrittenIn = (dataFolder: string): ReadonlyArray<string | null> => {
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
-  );
-
-const untilSeen = Effect.fnUntraced(function* (client: HostClient, done: () => boolean) {
-  for (let asked = 0; !done(); asked += 1) {
-    if (asked === 1000) {
-      return assert.fail("What was waited for did not happen.");
-    }
-    yield* client.DescribeHost();
-  }
-});
-
-const untilEnded = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole: WholeSession = yield* wholeOf(client, sessionId);
-    if (whole.turns.length === 1 && whole.turns[0]?.end !== null) {
-      return whole;
-    }
-  }
-  return assert.fail("The Session's Turn did not end.");
-});
-
 describe("a name handed to an open stream", () => {
   it.effect(
     "is answered by the answer that names its own hand-over: a late answer to an earlier hand-over of the same name, given up at its limit, answers nothing",
@@ -145,7 +118,7 @@ describe("a name handed to an open stream", () => {
           itemId: SessionItemId.make(randomUUID()),
           text: "Hello.",
         });
-        yield* untilEnded(client, sessionId);
+        yield* untilEnded(client, sessionId, 1);
 
         yield* client.RenameSession({ sessionId, title: "A" });
         yield* untilSeen(client, () => harness.handed.length === 1);

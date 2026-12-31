@@ -58,6 +58,7 @@ import {
   wholeOf,
   worksOn,
 } from "./test-support/warm-streams.ts";
+import { untilHolds, untilWhole } from "./test-support/waits.ts";
 
 // A PNG's first bytes, then bytes of no meaning, as a test's image.
 const png = () => {
@@ -67,20 +68,22 @@ const png = () => {
 };
 
 /** Waits until a delete of the Session has begun: a change of its settings is refused as gone. */
-const untilDeleting = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const changed = yield* Effect.exit(client.ChangeSessionSettings({ sessionId }));
-    const refused = Exit.isFailure(changed) ? Cause.findErrorOption(changed.cause) : Option.none();
-    if (
-      Option.isSome(refused) &&
-      refused.value._tag === "SettingsRefused" &&
-      refused.value.reason === "sessionNotFound"
-    ) {
-      return;
-    }
-  }
-  return assert.fail("No delete of the Session began.");
-});
+const untilDeleting = (client: HostClient, sessionId: SessionId) =>
+  untilHolds({
+    awaited: "the start of the Session's delete",
+    look: Effect.exit(client.ChangeSessionSettings({ sessionId })),
+    holds: (changed) => {
+      const refused = Exit.isFailure(changed)
+        ? Cause.findErrorOption(changed.cause)
+        : Option.none();
+      return (
+        Option.isSome(refused) &&
+        refused.value._tag === "SettingsRefused" &&
+        refused.value.reason === "sessionNotFound"
+      );
+    },
+    told: (last) => Effect.succeed(`the change of its settings: ${String(last)}`),
+  });
 
 const refusalOf = (sent: Exit.Exit<unknown, { readonly _tag: string }>) => {
   const refused = Exit.isFailure(sent) ? Cause.findErrorOption(sent.cause) : Option.none();
@@ -98,18 +101,14 @@ const closingOf = (whole: WholeSession, id: SessionItemId) =>
   whole.items.find((item) => item.id === id)?.closing;
 
 /** Waits until the Session's second Turn has ended and its Background Task is closed. */
-const untilStoppedWithTheTask = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    if ((whole.turns[1]?.end ?? null) !== null && (closingOf(whole, taskId) ?? null) !== null) {
-      return whole;
-    }
-  }
-  return assert.fail("The stopped Turn and its Background Task did not both close.");
-});
+const untilStoppedWithTheTask = (client: HostClient, sessionId: SessionId) =>
+  untilWhole(
+    client,
+    sessionId,
+    (whole) =>
+      (whole.turns[1]?.end ?? null) !== null && (closingOf(whole, taskId) ?? null) !== null,
+    "the end of the second Turn and the closing of the Background Task",
+  );
 
 /**
  * A Session whose first Turn left a Background Task open, which holds the stream, and whose second
@@ -130,20 +129,13 @@ const stopHeldWithATask = Effect.fnUntraced(function* (
   return sessionId;
 });
 
-const untilRequestIs = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  closing: "completed" | null,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    const found = whole.items.find((item) => item.id === requestId);
-    if (found !== undefined && found.closing === closing) {
-      return;
-    }
-  }
-  return assert.fail("The Harness Request did not come to the state awaited.");
-});
+const untilRequestIs = (client: HostClient, sessionId: SessionId, closing: "completed" | null) =>
+  untilWhole(
+    client,
+    sessionId,
+    (whole) => closingOf(whole, requestId) === closing,
+    `the Harness Request ${closing === null ? "open" : closing}`,
+  );
 
 describe("a Session's stream between its Turns", () => {
   it.effect(

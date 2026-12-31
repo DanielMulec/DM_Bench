@@ -1,7 +1,8 @@
-import { assert } from "@effect/vitest";
 import { Effect, Fiber, Scheduler } from "effect";
 import { StatementSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
+
+import { until } from "./waits.ts";
 
 type AnyFiber = Fiber.Fiber<unknown, unknown>;
 
@@ -30,15 +31,15 @@ class SlowingScheduler extends Scheduler.MixedScheduler {
     next?.();
   }
 
-  readonly stepUntil = Effect.fnUntraced(function* (this: SlowingScheduler, done: () => boolean) {
-    for (let step = 0; !done(); step += 1) {
-      if (step === 1000) {
-        return assert.fail("What was waited for did not happen.");
-      }
-      this.#step();
-      yield* Effect.yieldNow;
-    }
-  });
+  readonly stepUntil = (done: () => boolean) =>
+    until(
+      done,
+      String(done),
+      Effect.andThen(
+        Effect.sync(() => this.#step()),
+        Effect.yieldNow,
+      ),
+    );
 
   atFullSpeed(): void {
     this.#slowed = undefined;

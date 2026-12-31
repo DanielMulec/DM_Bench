@@ -13,6 +13,8 @@ import type { SessionId, SessionItemId } from "../shapes.ts";
 import { servicesOn, startedSession } from "./host-services.ts";
 import type { Around } from "./host-services.ts";
 
+export { until } from "./waits.ts";
+
 type Exited = Extract<RpcMessage.FromServerEncoded, { readonly _tag: "Exit" }>;
 
 interface Answered {
@@ -180,13 +182,4 @@ export const servedRequests = Effect.fnUntraced(function* (
         ),
     stopTaken: Deferred.await(stopTaken),
   };
-});
-
-export const until = Effect.fnUntraced(function* (done: () => boolean) {
-  for (let step = 0; !done(); step += 1) {
-    if (step === 10_000) {
-      return assert.fail("What was waited for did not happen.");
-    }
-    yield* Effect.yieldNow;
-  }
 });

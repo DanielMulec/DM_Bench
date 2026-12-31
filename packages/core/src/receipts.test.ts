@@ -52,6 +52,7 @@ import {
   wholeOf,
   worksOn,
 } from "./test-support/warm-streams.ts";
+import { untilHolds, untilWhole } from "./test-support/waits.ts";
 import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 
 const twice = <A, E>(ask: () => Effect.Effect<A, E>) =>
@@ -97,20 +98,18 @@ const refuseATurnWithNoMode = (dataFolder: string) =>
              BEGIN SELECT RAISE(ABORT, 'No Turn loses its mode.'); END`),
   );
 
-const untilItem = Effect.fnUntraced(function* (
+const untilItem = (
   client: HostClient,
   sessionId: SessionId,
   item: SessionItemId,
   is: (item: SessionItem) => boolean,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    if (whole.items.some((found) => found.id === item && is(found))) {
-      return whole;
-    }
-  }
-  return assert.fail("The Session Item did not come to stand as waited for.");
-});
+) =>
+  untilWhole(
+    client,
+    sessionId,
+    ({ items }) => items.some((found) => found.id === item && is(found)),
+    `the Session Item ${item} as ${String(is)}`,
+  );
 
 const untilOpen = (client: HostClient, sessionId: SessionId, item: SessionItemId) =>
   untilItem(client, sessionId, item, ({ closing }) => closing === null);
@@ -1061,18 +1060,19 @@ const clientThatLeaves = Effect.fnUntraced(function* (host: RunningHost) {
 });
 
 /** Renames under the id until the Host no longer refuses it as another request's. */
-const untilFree = Effect.fnUntraced(function* (
+const untilFree = (
   client: HostClient,
   rename: { readonly requestId: ClientRequestId; sessionId: SessionId; title: string },
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const renamed = yield* Effect.exit(client.RenameSession(rename));
-    if (refusalOf(renamed) !== "RequestIdUsed") {
-      return assert.isTrue(Exit.isSuccess(renamed));
-    }
-  }
-  return assert.fail("The id did not become free.");
-});
+) =>
+  Effect.map(
+    untilHolds({
+      awaited: `a Host that takes the id ${rename.requestId} again`,
+      look: Effect.exit(client.RenameSession(rename)),
+      holds: (renamed) => refusalOf(renamed) !== "RequestIdUsed",
+      told: () => Effect.succeed("the id refused as another request's"),
+    }),
+    (renamed) => assert.isTrue(Exit.isSuccess(renamed)),
+  );
 
 describe("a Session whose delete is under way", () => {
   it.effect("keeps no refusal the delete alone caused, so a Host that ends first takes it", () =>

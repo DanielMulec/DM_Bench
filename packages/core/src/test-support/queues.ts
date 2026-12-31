@@ -74,7 +74,7 @@ export const following = Effect.fnUntraced(function* (client: HostClient, sessio
     told,
     until: (holds: (shown: Shown) => boolean) =>
       Effect.map(
-        untilSeen(client, () => told.some(holds)),
+        untilSeen(client, () => told.some(holds), String(holds)),
         () => told.find(holds) ?? assert.fail("The Session did not come to stand so."),
       ),
   };

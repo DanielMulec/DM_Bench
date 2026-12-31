@@ -16,8 +16,9 @@ import type { HarnessAdapter, HarnessReport, StreamInput, TurnStart } from "./ha
 import { coreMigrations, databaseFileName, startHost } from "./host.ts";
 import type { HostModule, RunningHost } from "./host.ts";
 import { AnswerText, accessHeader, SessionItemId } from "./shapes.ts";
-import type { ImageId, SessionId, StoredImage, WholeSession } from "./shapes.ts";
+import type { ImageId, SessionId, StoredImage } from "./shapes.ts";
 import { filesFolderName } from "./stored-images.ts";
+import { untilHolds, untilWhole, wholeOf } from "./test-support/waits.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
@@ -182,23 +183,14 @@ const startSession = Effect.fnUntraced(function* (client: HostClient) {
   return (yield* client.StartSession({ projectId: project.id })).id;
 });
 
-const wholeOf = (client: HostClient, sessionId: SessionId) =>
-  client.OpenSession({ sessionId }).pipe(
-    Stream.runHead,
-    Effect.map(Option.getOrThrow),
-    Effect.map((update) => (update._tag === "WholeSession" ? update : assert.fail(update._tag))),
+const untilEnded = (client: HostClient, sessionId: SessionId) =>
+  untilWhole(
+    client,
+    sessionId,
+    ({ turns }) => turns.length > 0 && turns.every((turn) => turn.end !== null),
+    "the end of every Turn in the Session",
+    TestClock.adjust("10 millis"),
   );
-
-const untilEnded = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole: WholeSession = yield* wholeOf(client, sessionId);
-    if (whole.turns.length > 0 && whole.turns.every((turn) => turn.end !== null)) {
-      return whole;
-    }
-    yield* TestClock.adjust("10 millis");
-  }
-  return assert.fail("The Session's Turn did not end.");
-});
 
 const titleOf = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const head = yield* client.OpenList().pipe(Stream.runHead);
@@ -759,21 +751,19 @@ describe("the images of a message, checked again on their bytes as it is sent", 
 const listedIds = (dataFolder: string) => listedIn(dataFolder).map((row) => String(row["id"]));
 
 // The image's listing goes after its file.
-const untilRemoved = Effect.fnUntraced(function* (
-  host: RunningHost,
-  dataFolder: string,
-  id: ImageId,
-) {
-  for (let asked = 0; asked < 500; asked += 1) {
-    const read = yield* Effect.flip(imagesOf(host).read(id)).pipe(Effect.option);
-    const notFound =
-      Option.isSome(read) && read.value._tag === "Refused" && read.value.reason === "notFound";
-    if (notFound && !listedIds(dataFolder).includes(id)) {
-      return;
-    }
-  }
-  assert.fail("The Host did not remove the image.");
-});
+const untilRemoved = (host: RunningHost, dataFolder: string, id: ImageId) => {
+  const look = Effect.map(Effect.option(Effect.flip(imagesOf(host).read(id))), (failed) => ({
+    refusal: Option.isSome(failed) && failed.value._tag === "Refused" ? failed.value.reason : null,
+    listed: listedIds(dataFolder),
+  }));
+  return untilHolds({
+    awaited: `the removal of the image ${id} and of its listing`,
+    look,
+    holds: ({ listed, refusal }) => refusal === "notFound" && !listed.includes(id),
+    looks: 500,
+    told: (last) => Effect.succeed(JSON.stringify(last)),
+  });
+};
 
 describe("removing stored files", () => {
   it.effect(

@@ -20,6 +20,7 @@ import {
   untilEnded,
   untilSeen,
   untilTurns,
+  untilWhole,
   warmAdapterFixture,
   wholeOf,
   worksOn,
@@ -40,20 +41,6 @@ const settingsRevisionOf = (client: HostClient, sessionId: SessionId) =>
 
 const turnRuns = (whole: WholeSession) => whole.turns.some((turn) => turn.end === null);
 
-const until = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  holds: (whole: WholeSession) => boolean,
-) {
-  for (let asked = 0; asked < 1000; asked += 1) {
-    const whole = yield* wholeOf(client, sessionId);
-    if (holds(whole)) {
-      return whole;
-    }
-  }
-  return assert.fail("The Session did not come to the state awaited.");
-});
-
 const refusalOf = (client: HostClient, sessionId: SessionId, text: string) =>
   Effect.map(
     Effect.flip(client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text })),
@@ -72,13 +59,13 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const client = yield* connect(yield* hostWith(fixture));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, presentsAPlan);
-        yield* until(client, sessionId, (whole) =>
+        yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === planRequestId && item.closing === null),
         );
 
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
         yield* client.AnswerRequest({ sessionId, itemId: planRequestId, answer: new Approve({}) });
-        const approved = yield* until(
+        const approved = yield* untilWhole(
           client,
           sessionId,
           (whole) =>
@@ -164,14 +151,18 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const client = yield* connect(yield* hostWith(fixture));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, worksOn);
-        yield* until(client, sessionId, turnRuns);
+        yield* untilWhole(client, sessionId, turnRuns);
 
         yield* Queue.offerAll(fixture.control, [
           "endsItsTurn",
           "takesAskForApproval",
           "startsATurn",
         ]);
-        yield* until(client, sessionId, (whole) => whole.turns.length === 2 && turnRuns(whole));
+        yield* untilWhole(
+          client,
+          sessionId,
+          (whole) => whole.turns.length === 2 && turnRuns(whole),
+        );
         yield* Queue.offerAll(fixture.control, ["takesAskForApproval", "endsItsTurn"]);
         const whole = yield* untilEnded(client, sessionId, 2);
 
@@ -192,7 +183,7 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const client = yield* connect(yield* hostWith(fixture));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, presentsAPlanTakenLate);
-        yield* until(client, sessionId, (whole) =>
+        yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === latePlanRequestId && item.closing === null),
         );
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
@@ -201,7 +192,7 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
           itemId: latePlanRequestId,
           answer: new Approve({}),
         });
-        yield* until(client, sessionId, (whole) =>
+        yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === latePlanRequestId && item.closing !== null),
         );
 
@@ -224,7 +215,7 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const client = yield* connect(yield* hostWith(fixture));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, presentsAPlanTakenLate);
-        yield* until(client, sessionId, (whole) =>
+        yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === latePlanRequestId && item.closing === null),
         );
 
@@ -234,11 +225,15 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
           itemId: latePlanRequestId,
           answer: new Approve({}),
         });
-        const approved = yield* until(client, sessionId, (whole) =>
+        const approved = yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === latePlanRequestId && item.closing !== null),
         );
         yield* Queue.offerAll(fixture.control, ["endsItsTurn", "startsATurn"]);
-        yield* until(client, sessionId, (whole) => whole.turns.length === 2 && turnRuns(whole));
+        yield* untilWhole(
+          client,
+          sessionId,
+          (whole) => whole.turns.length === 2 && turnRuns(whole),
+        );
         yield* Queue.offerAll(fixture.control, ["takesAskForApproval", "endsItsTurn"]);
         const whole = yield* untilEnded(client, sessionId, 2);
 
@@ -261,7 +256,7 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const { client } = yield* hostOfItsOwn(fixture, dataFolder);
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, presentsAPlanTakenLate);
-        yield* until(client, sessionId, (whole) =>
+        yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === latePlanRequestId && item.closing === null),
         );
         yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
@@ -270,7 +265,7 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
           itemId: latePlanRequestId,
           answer: new Approve({}),
         });
-        const approved = yield* until(client, sessionId, (whole) =>
+        const approved = yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === latePlanRequestId && item.closing !== null),
         );
         assert.isTrue(turnRuns(approved));
@@ -298,12 +293,12 @@ describe("the Permission Mode a running Turn runs in, at the Host's connection",
         const client = yield* connect(yield* hostWith(fixture));
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, presentsAPlan);
-        yield* until(client, sessionId, (whole) =>
+        yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === planRequestId && item.closing === null),
         );
 
         yield* client.AnswerRequest({ sessionId, itemId: planRequestId, answer: new Approve({}) });
-        const approved = yield* until(client, sessionId, (whole) =>
+        const approved = yield* untilWhole(client, sessionId, (whole) =>
           whole.items.some((item) => item.id === planRequestId && item.closing !== null),
         );
         yield* Queue.offer(fixture.control, "endsItsTurn");
