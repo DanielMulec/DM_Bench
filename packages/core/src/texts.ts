@@ -93,6 +93,8 @@ const english = {
   "session.queue.queued": "Queued",
   "session.queue.paused": "Paused",
   "session.queue.waiting": "{count} waiting",
+  "session.queue.clearAll": "Clear all",
+  "session.queue.resume": "Resume",
   "session.queue.saving": "Saving…",
   "session.queue.showWhole": "Show the whole message",
   "session.queue.showLess": "Show less",
@@ -117,6 +119,10 @@ const english = {
   "session.queue.moveUp": "Move up",
   "session.queue.moveDown": "Move down",
   "session.queue.notice.alreadySent": "Nothing changed: that message had already been sent.",
+  "session.queue.notice.someAlreadySent":
+    "Not every message was removed: at least one had already been sent.",
+  "session.queue.notice.clearedEditKept":
+    "The message you were editing was removed. Your edit is in the message box.",
   "session.queue.notice.waitsInFront": "That message moved to the front of the queue.",
   "session.queue.notice.waitsInPausedFront":
     "That message moved to the front of the queue, which is paused.",
@@ -210,8 +216,7 @@ const english = {
     "/{command} is not available in DM Bench yet. A new Session gives a fresh conversation.",
   "session.notSent.unreachable":
     "Not sent: DM Bench cannot reach its Host. Send the message again when it is back.",
-  "session.message.notTaken":
-    "The Harness did not take this message before its Turn ended. Send it again to have it answered.",
+  "session.message.notSent": "Not sent",
   "session.notStopped.unreachable":
     "Not stopped: DM Bench cannot reach its Host. Stop the Turn again when it is back.",
   "session.permissionMode": "Permission Mode",
@@ -234,6 +239,8 @@ const english = {
   "session.option.default": "Default",
   "session.settingsRefused.sessionNotFound": "Not changed: the Host no longer has this Session.",
   "session.settingsRefused.notDeclared": "Not changed: the Harness does not offer that choice.",
+  "session.queue.notResumed.unreachable":
+    "Not resumed: DM Bench cannot reach its Host. Resume the queue when it is back.",
   "session.notChanged.unreachable":
     "Not changed: DM Bench cannot reach its Host. Change it again when it is back.",
   "session.request": "Request",

@@ -1,21 +1,14 @@
 import { text } from "@dm-bench/core/texts";
-import type { ItemClosing } from "@dm-bench/core/shapes";
 import { startsWithSlashCommand } from "@dm-bench/core/shapes";
 import { Bubble as BubbleShape, BubbleContent } from "@dm-bench/ui/bubble";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import type { ReactNode } from "react";
 
-type BubbleState = "sending" | "saved" | "notTaken";
+/** Only `notSent` says anything of a message's delivery; one in doubt says nothing, as in Orca (#99). */
+type BubbleState = "sending" | "saved" | "notSent";
 
 /**
- * Only a message that provably never reached the Harness says so. One whose hand-over is in doubt
- * says nothing, as in Orca (#99), nor does one that DM Bench's stop cut: its Turn says that.
- */
-export const bubbleStateOf = (closing: ItemClosing | null): BubbleState =>
-  closing === "interrupted" ? "notTaken" : "saved";
-
-/**
- * A message of the user's; one never taken by the Harness says so in place of `sentInto`. A
+ * A message of the user's, with a line under it where it was not sent or went into a Turn. A
  * message that begins with a Slash Command is set in the monospace font, and one without text, or
  * with whitespace alone, has no bubble, only its `images`.
  */
@@ -37,7 +30,7 @@ export const Bubble = ({
   readonly sentInto?: string | undefined;
   readonly children: string;
 }) => {
-  const caption = state === "notTaken" ? text("session.message.notTaken") : sentInto;
+  const caption = state === "notSent" ? text("session.message.notSent") : sentInto;
   return (
     <Message
       align="end"
@@ -51,7 +44,7 @@ export const Bubble = ({
         {children.trim() === "" ? null : (
           <BubbleShape
             align="end"
-            variant={state === "notTaken" ? "outline" : "muted"}
+            variant={state === "notSent" ? "outline" : "muted"}
             className="group-data-[state=sending]/message:opacity-70"
           >
             <BubbleContent

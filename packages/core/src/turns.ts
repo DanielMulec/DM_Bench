@@ -94,9 +94,9 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const messageUntaken = () => items.some((item) => messages.holdsTheEnd(item));
 
   const closeTurn = ({ message, reason, stopReason, usage }: TurnEnding, at: number) => {
-    items.closeAtTheEnd(Predicate.not(isTaskOrItsWork(items.byId)), !stopping);
+    items.closeAtTheEnd(Predicate.not(isTaskOrItsWork(items.byId)));
     if (reason === "failed") {
-      items.holdTheQueue();
+      items.failAtTheEnd(stopReason);
     }
     turn = {
       ...turn,
@@ -344,7 +344,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     yield* saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
-          const before = items.neverRead(message, !stopping);
+          const before = items.neverRead(message);
           if (before === null && !messages.is(message, "neverRead")) {
             return Effect.void;
           }

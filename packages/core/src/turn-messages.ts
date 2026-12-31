@@ -12,11 +12,11 @@ const isOpenMessage = (item: ItemWrite) =>
 
 /** The user's messages of one Turn: the one it started with, if any, and those sent into it. */
 export class TurnMessages {
-  readonly #first: SessionItemId | null;
+  readonly first: SessionItemId | null;
   readonly #states = new Map<SessionItemId, HandOverState>();
 
   constructor(first: SessionItemId | null) {
-    this.#first = first;
+    this.first = first;
     if (first !== null) {
       this.set(first, "owed");
     }
@@ -44,19 +44,19 @@ export class TurnMessages {
 
   /** Whether the Harness may still take the message, sent into the Turn, which holds its end up. */
   holdsTheEnd(item: ItemWrite): boolean {
-    return isOpenMessage(item) && item.id !== this.#first && !this.is(item.id, "neverRead");
+    return isOpenMessage(item) && item.id !== this.first && !this.is(item.id, "neverRead");
   }
 
   /** Whether a message sent into the Turn is open and possibly handed over. */
   isInDoubt(item: ItemWrite): boolean {
-    return isOpenMessage(item) && item.id !== this.#first && this.is(item.id, "handed");
+    return isOpenMessage(item) && item.id !== this.first && this.is(item.id, "handed");
   }
 
-  // A message in doubt stays an ordinary one, as in Orca; `interrupted` says it was not taken (#101).
+  // A message in doubt stays an ordinary one, as in Orca; `interrupted` sends it back to the queue (#101).
   /** How an open Session Item of the Turn closes as the Turn ends. */
   closingAtTheEnd(item: ItemWrite): ItemClosing {
     return item.content._tag !== "UserMessage" ||
-      (item.id !== this.#first && this.neverHanded(item.id))
+      (item.id !== this.first && this.neverHanded(item.id))
       ? "interrupted"
       : "cancelled";
   }

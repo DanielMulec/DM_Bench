@@ -26,7 +26,7 @@ export type FailedRequest =
   | { readonly _tag: "NotStopped"; readonly why: NotCarriedOut }
   | { readonly _tag: "TaskNotStopped"; readonly why: NotCarriedOut }
   | { readonly _tag: "NotChanged"; readonly why: NotChanged }
-  | { readonly _tag: "QueueNotChanged"; readonly why: QueueNotChanged };
+  | { readonly _tag: "QueueNotChanged" | "QueueNotResumed"; readonly why: QueueNotChanged };
 
 /** What a request failed with, or that it never came to an answer. */
 export const failureOrNotReached = <E>(
@@ -45,6 +45,7 @@ const unreachableTexts = {
   TaskNotStopped: "session.backgroundTasks.notStopped.unreachable",
   NotChanged: "session.notChanged.unreachable",
   QueueNotChanged: "session.notChanged.unreachable",
+  QueueNotResumed: "session.queue.notResumed.unreachable",
 } as const;
 
 // A Turn whose mode is not known, as after a plan approved in a mode not taken, is not said to run
@@ -94,6 +95,7 @@ const refusalText = (failed: FailedRequest): string | undefined => {
     case "NotChanged":
       return text(`session.settingsRefused.${failed.why.reason}`);
     case "QueueNotChanged":
+    case "QueueNotResumed":
       return queueNotChangedText(failed.why.reason);
     case "NotStopped":
     case "TaskNotStopped":

@@ -195,15 +195,22 @@ const workedLineOf = (container: HTMLElement) =>
     button.textContent.startsWith(text("session.workedFor", { duration: "" }).trim()),
   );
 
-describe("a message sent into a Turn that the user stopped", () => {
-  it("says that the Harness did not take it where it provably never got it", async () => {
-    const message = new UserMessage({ text: "And this.", sentBy: "window" });
-    const unread = itemOf("a-message", 1, message, "interrupted");
-    const container = draw(completedTurn, harness, { work: [unread] });
+describe("a message sent into a Turn", () => {
+  it.each([null, "completed", "interrupted", "cancelled"] as const)(
+    "says that it was sent while the Harness worked, and nothing of its delivery, closed as %s",
+    async (closing) => {
+      const message = new UserMessage({ text: "And this.", sentBy: "window" });
+      const container = draw(completedTurn, harness, {
+        work: [itemOf("a-message", 1, message, closing)],
+      });
 
-    await expect.poll(() => container.textContent).toContain(text("session.message.notTaken"));
-    expect(container.querySelector("[data-state=notTaken]")).not.toBeNull();
-  });
+      const caption = text("session.message.sentWhileWorking", { harness: harness.name });
+      await expect
+        .poll(() => container.querySelector("[data-item-id=a-message]")?.textContent)
+        .toBe(`And this.${caption}`);
+      expect(container.querySelector("[data-state=saved]")).not.toBeNull();
+    },
+  );
 });
 
 describe("the fold of a Turn's work", () => {

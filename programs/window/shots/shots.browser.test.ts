@@ -2111,6 +2111,15 @@ describe("the queue above the message box, in Light and Dark", () => {
     await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
     await userEvent.hover(window.getByRole("banner"));
     await shoot(opened, "123-queue-paused");
+    await headOfQueue(opened).click();
+    await expect
+      .element(queueOf(opened).getByRole("button", { name: text("session.queue.resume") }))
+      .toBeEnabled();
+    await expect
+      .element(queueOf(opened).getByRole("button", { name: text("session.queue.clearAll") }))
+      .toBeEnabled();
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "140-queue-paused-folded");
   });
 
   it("with a row's controls, by pointer and by keyboard, with one being edited, and after the edited one was sent", async () => {
@@ -2289,6 +2298,30 @@ describe("the queue above the message box, in Light and Dark", () => {
     await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
     await userEvent.hover(window.getByRole("banner"));
     await shoot(opened, "131-queued-message-not-sent");
+  });
+
+  it("paused, below a Queued Message whose Turn could not start as the Harness is missing", async () => {
+    const { host, id } = await sessionAtWork();
+    await queueTo(host, id, [{ text: "Then run the linter." }, ...linedUp.slice(1)]);
+    await askHost(host, (client) => client.StopTurn({ sessionId: id }));
+    await playUntil(host, id, turnEnded);
+    await commands.stopHost(host.url);
+    const again = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      harnessMissing: true,
+    });
+    const opened = openWindow(await addressOf(again, id));
+    const { window } = opened;
+    await queueOf(opened)
+      .getByRole("button", { name: text("session.queue.resume") })
+      .click();
+    await playUntil(again, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
+    await expect.element(window.getByText(text("session.message.notSent"))).toBeVisible();
+    await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
+    await userEvent.hover(window.getByRole("banner"));
+    await shoot(opened, "141-queued-message-turn-not-started");
   });
 });
 

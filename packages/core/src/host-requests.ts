@@ -39,6 +39,7 @@ export const hostHandlers = HostRpcs.toLayer(
       EditQueuedMessage: (edit) => sending.editQueued(edit),
       RemoveQueuedMessage: (asked) => sending.removeQueued(asked),
       MoveQueuedMessage: (asked) => sending.moveQueued(asked),
+      ResumeQueue: (asked) => sending.resumeQueue(asked),
       StopTurn: (asked) => sending.stop(asked),
       StopBackgroundTask: (asked) => sending.stopTask(asked),
       StopAllBackgroundTasks: (asked) => sending.stopAllTasks(asked),

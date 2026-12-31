@@ -58,7 +58,7 @@ import type { Asked } from "./sending/next-turn.ts";
 import { readImagesOfMessage, storedOf } from "./sending/images.ts";
 import type { ImageOfMessage } from "./sending/images.ts";
 import type { SentMessage } from "./sending/message.ts";
-import { editQueued, moveQueued, removeQueued } from "./sending/queue-changes.ts";
+import { editQueued, moveQueued, removeQueued, resumeQueue } from "./sending/queue-changes.ts";
 import { inStepsUnderItsId, makeSendLane } from "./sending/send-lane.ts";
 import { sendQueuedNow } from "./sending/send-now.ts";
 import type { SendNow } from "./sending/send-now.ts";
@@ -106,6 +106,10 @@ export class Sending extends Context.Service<
     readonly moveQueued: (
       asked: QueuedMove,
     ) => Effect.Effect<QueueChangeOutcome, SessionNotFound | RequestIdUsed>;
+    /** Releases the Session's held queue; one that is not held stays as it is. */
+    readonly resumeQueue: (
+      asked: SessionRequest,
+    ) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
     /**
      * Stops the Session's running Turn, also one that is still starting, once that is saved. As it
      * ends, the Session's open Background Tasks close as interrupted, and its stream ends, held or
@@ -325,6 +329,7 @@ export class Sending extends Context.Service<
         editQueued: (edit) => editQueued(state, edit),
         removeQueued: (asked) => removeQueued(state, asked),
         moveQueued: (asked) => moveQueued(state, asked),
+        resumeQueue: (asked) => resumeQueue(state, asked),
         stop: (asked) => stopTurn(state, asked),
         stopTask: (asked) => stopTask(state, asked),
         stopAllTasks: (asked) => stopAllTasks(state, asked),

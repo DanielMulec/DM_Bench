@@ -505,9 +505,9 @@ describe("a sent message that the Host has not answered", () => {
     const lastOf = (one: PendingMessage) => shownSession(oneTurn, [one]).at(-1);
 
     expect(turnRunning(oneTurn, [sending])).toBe(true);
-    expect(lastOf(sending)).toMatchObject({ id: "sent", sending: true });
+    expect(lastOf(sending)).toMatchObject({ id: "sent", state: "sending" });
     expect(turnRunning(oneTurn, [unanswered])).toBe(false);
-    expect(lastOf(unanswered)).toMatchObject({ id: "sent", sending: false, closing: null });
+    expect(lastOf(unanswered)).toMatchObject({ id: "sent", state: "saved" });
   });
 
   it("keeps its place before what is saved after it, those on their way last", () => {

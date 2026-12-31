@@ -1,7 +1,12 @@
 import type { ItemWrite, QueueChange } from "./session-records/changes.ts";
 import { UserMessage } from "./shapes.ts";
-import type { ItemClosing, SessionItemId } from "./shapes.ts";
+import type { ItemClosing, SessionItemId, StopReason } from "./shapes.ts";
 import { TurnMessages } from "./turn-messages.ts";
+
+const marked = (
+  { images, queuedAs, sentBy, text }: UserMessage,
+  mark: { readonly backInQueue: true } | { readonly notSent: true },
+) => new UserMessage({ images, queuedAs, sentBy, text, ...mark });
 
 /** The Session Items of one Turn as they stand, and what of them the next save takes. */
 export class RecordedItems {
@@ -9,6 +14,7 @@ export class RecordedItems {
   readonly #changed = new Set<SessionItemId>();
   readonly #confirmed = new Set<SessionItemId>();
   #queue: ReadonlyArray<QueueChange> = [];
+  #turnFailed = false;
   readonly messages: TurnMessages;
 
   /** `first` is the message the Turn started with, as saved, or null for none. */
@@ -48,11 +54,11 @@ export class RecordedItems {
   }
 
   /**
-   * Notes that the Harness never read a message, which its closing then says, also after the Turn's
-   * end, as `closeAtTheEnd` closes it. How far its hand-over had come before; null, and nothing is
-   * noted, once that is settled.
+   * Notes that the Harness never read a message, which then stands as the Turn's end would have left it,
+   * also after that end. How far its hand-over had come before; null, and nothing is noted, once that
+   * is settled.
    */
-  neverRead(id: SessionItemId, goesBack: boolean): "owed" | "handed" | null {
+  neverRead(id: SessionItemId): "owed" | "handed" | null {
     const before = this.messages.is(id, "handed") ? "handed" : "owed";
     if (!this.messages.is(id, before)) {
       return null;
@@ -60,7 +66,10 @@ export class RecordedItems {
     this.messages.set(id, "neverRead");
     const item = this.#items.get(id);
     if (item?.closing === "cancelled" && this.messages.closingAtTheEnd(item) === "interrupted") {
-      this.#closeAsItEnds(item, goesBack);
+      this.#closeAsItEnds(item);
+    }
+    if (this.#turnFailed) {
+      this.#tellUnsentStart();
     }
     return before;
   }
@@ -74,32 +83,49 @@ export class RecordedItems {
   }
 
   /**
-   * Closes what the Turn's end closes, messages as `TurnMessages` says. With `goesBack`, as where no
-   * stop was handed to the Turn, a message sent into it and never handed over goes back to the queue.
+   * Closes what the Turn's end closes, messages as `TurnMessages` says: one sent into the Turn and
+   * never handed over goes back to the queue.
    */
-  closeAtTheEnd(closes: (item: ItemWrite) => boolean, goesBack: boolean): void {
+  closeAtTheEnd(closes: (item: ItemWrite) => boolean): void {
     for (const item of this.#items.values()) {
       if (item.closing === null && closes(item)) {
-        this.#closeAsItEnds(item, goesBack);
+        this.#closeAsItEnds(item);
       }
     }
   }
 
-  #closeAsItEnds(item: ItemWrite, goesBack: boolean): void {
+  #closeAsItEnds(item: ItemWrite): void {
     const closing = this.messages.closingAtTheEnd(item);
     const { content } = item;
-    if (content._tag !== "UserMessage" || closing !== "interrupted" || !goesBack) {
+    if (content._tag !== "UserMessage" || closing !== "interrupted") {
       this.change({ ...item, closing });
       return;
     }
-    const { images, queuedAs, sentBy, text } = content;
-    const waits = new UserMessage({ images, queuedAs, sentBy, text, backInQueue: true });
-    this.change({ ...item, closing, content: waits });
+    this.change({ ...item, closing, content: marked(content, { backInQueue: true }) });
     this.#queue = [...this.#queue, { _tag: "BackFromItsTurn", item: item.id }];
   }
 
-  holdTheQueue(): void {
+  /**
+   * Follows the Turn's failed end, once `closeAtTheEnd` has closed it: the queue is held, and a Queued
+   * Message the Turn started with is told as not sent where it provably never reached the Harness.
+   */
+  failAtTheEnd(stopReason: StopReason | null): void {
+    this.#turnFailed = true;
     this.#queue = [...this.#queue, { _tag: "Held", byWaitingForTasks: null }];
+    this.#tellUnsentStart(stopReason?._tag === "NotSignedIn");
+  }
+
+  #tellUnsentStart(noModelGotIt = false): void {
+    const { first } = this.messages;
+    const start = first === null ? undefined : this.#items.get(first);
+    if (first === null || start?.content._tag !== "UserMessage") {
+      return;
+    }
+    const { notSent, queuedAs } = start.content;
+    const isUnsent = noModelGotIt || this.messages.neverHanded(first);
+    if (queuedAs !== null && !notSent && isUnsent) {
+      this.change({ ...start, content: marked(start.content, { notSent: true }) });
+    }
   }
 
   some(is: (item: ItemWrite) => boolean): boolean {

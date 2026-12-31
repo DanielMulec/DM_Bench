@@ -29,7 +29,7 @@ import { isAllowedForSession, isDecision } from "../client.ts";
 import type { WorkRow } from "../client.ts";
 import { AnswerText } from "./answer-text.tsx";
 import { CompactionLine } from "./compaction-line.tsx";
-import { Bubble, bubbleStateOf } from "./bubble.tsx";
+import { Bubble } from "./bubble.tsx";
 import { MessageImages } from "./message-images.tsx";
 import { DecisionView } from "./decision.tsx";
 import { itemData } from "./item-data.ts";
@@ -378,7 +378,7 @@ export const SentInto = ({
   item.content._tag === "UserMessage" ? (
     <Bubble
       id={item.id}
-      state={bubbleStateOf(item.closing)}
+      state="saved"
       sentInto={caption}
       images={<MessageImages images={item.content.images} />}
     >

@@ -746,7 +746,7 @@ describe("a message sent into a running Turn", () => {
   );
 
   it.effect(
-    "that Claude Code had not read when the user stopped the Turn closes as not taken, unread to the Turn's end",
+    "that Claude Code had not read when the user stopped the Turn waits in the held queue, unread to the Turn's end",
     () =>
       Effect.gen(function* () {
         const stopping = readingOneMessage(replayRecording(plainAnswer), () => [
@@ -765,64 +765,69 @@ describe("a message sent into a running Turn", () => {
           [first, further].map((id) => closingOf(whole, id)),
           ["cancelled", "interrupted"],
         );
+        assert.deepStrictEqual(
+          [whole.queue.held, whole.queue.messages.map(({ text }) => text)],
+          [true, ["And this."]],
+        );
         assert.deepStrictEqual(stopping.read, ["First."]);
       }),
   );
 
-  for (const { closing, name, readsBefore } of [
+  for (const { closing, name, readsBefore, waiting } of [
     {
-      name: "had not read when the user stopped the Turn was not taken",
+      name: "had not read when the user stopped the Turn waits in the queue and is handed over once, as a fresh message releases it",
       readsBefore: ["First."],
       closing: "interrupted",
+      waiting: ["And this.", "Queued."],
     },
     {
-      name: "had read and not confirmed when the user stopped the Turn stays in doubt",
+      name: "had read and not confirmed when the user stopped the Turn stays in doubt, and neither waits in the queue nor is handed over again as a fresh message releases it",
       readsBefore: ["First.", "And this."],
       closing: "cancelled",
+      waiting: ["Queued."],
     },
   ] as const) {
-    it.effect(
-      `that Claude Code ${name}, and neither waits in the queue nor is handed over again as a fresh message releases it`,
-      () =>
-        Effect.gen(function* () {
-          let queries = 0;
-          const stopped = readingOneMessage(replayRecording(plainAnswer), (id) => {
-            queries += 1;
-            return [queries === 1 ? initOf(plainAnswer) : resultThat("completed", [id])];
-          });
-          const sdk = endingItsTurnOnceInterrupted(stopped.sdk);
-          const { client, sessionId } = yield* sessionOn(sdk, plainAnswer);
-          const first = yield* send(client, sessionId, "First.");
-          const further = yield* send(client, sessionId, "And this.");
-          const itemId = SessionItemId.make(randomUUID());
-          yield* client.SendMessage({ sessionId, itemId, text: "Queued.", queue: true });
-          if (readsBefore.length > 1) {
-            yield* stopped.goesOn;
-          }
-          yield* untilStill(client, sessionId, () => stopped.read.length === readsBefore.length);
+    it.effect(`that Claude Code ${name}`, () =>
+      Effect.gen(function* () {
+        const [next] = waiting;
+        let queries = 0;
+        const stopped = readingOneMessage(replayRecording(plainAnswer), (id) => {
+          queries += 1;
+          return [queries === 1 ? initOf(plainAnswer) : resultThat("completed", [id])];
+        });
+        const sdk = endingItsTurnOnceInterrupted(stopped.sdk);
+        const { client, sessionId } = yield* sessionOn(sdk, plainAnswer);
+        const first = yield* send(client, sessionId, "First.");
+        const further = yield* send(client, sessionId, "And this.");
+        const itemId = SessionItemId.make(randomUUID());
+        yield* client.SendMessage({ sessionId, itemId, text: "Queued.", queue: true });
+        if (readsBefore.length > 1) {
+          yield* stopped.goesOn;
+        }
+        yield* untilStill(client, sessionId, () => stopped.read.length === readsBefore.length);
 
-          yield* client.StopTurn({ sessionId });
-          const whole = yield* playUntil(client, sessionId, turnsEnded(1));
-          const readByTheStop = [...stopped.read];
-          yield* send(client, sessionId, "Fresh.");
-          const after = yield* playUntil(client, sessionId, () => stopped.read.includes("Queued."));
+        yield* client.StopTurn({ sessionId });
+        const whole = yield* playUntil(client, sessionId, turnsEnded(1));
+        const readByTheStop = [...stopped.read];
+        yield* send(client, sessionId, "Fresh.");
+        const after = yield* playUntil(client, sessionId, () => stopped.read.includes(next));
 
-          assert.strictEqual(endOf(whole)?.reason, "interrupted");
-          assert.deepStrictEqual(
-            [first, further].map((id) => closingOf(whole, id)),
-            ["cancelled", closing],
-          );
-          assert.deepStrictEqual(readByTheStop, [...readsBefore]);
-          assert.deepStrictEqual(
-            [whole, after].map(({ queue }) => [queue.held, queue.messages.map(({ text }) => text)]),
-            [
-              [true, ["Queued."]],
-              [false, []],
-            ],
-          );
-          assert.deepStrictEqual(stopped.read, [...readsBefore, "Fresh.", "Queued."]);
-          assert.strictEqual(closingOf(after, further), closing);
-        }),
+        assert.strictEqual(endOf(whole)?.reason, "interrupted");
+        assert.deepStrictEqual(
+          [first, further].map((id) => closingOf(whole, id)),
+          ["cancelled", closing],
+        );
+        assert.deepStrictEqual(readByTheStop, [...readsBefore]);
+        assert.deepStrictEqual(
+          [whole, after].map(({ queue }) => [queue.held, queue.messages.map(({ text }) => text)]),
+          [
+            [true, [...waiting]],
+            [false, waiting.slice(1)],
+          ],
+        );
+        assert.deepStrictEqual(stopped.read, [...readsBefore, "Fresh.", next]);
+        assert.strictEqual(closingOf(after, further), closing);
+      }),
     );
   }
 

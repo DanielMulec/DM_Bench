@@ -181,6 +181,8 @@ export default defineConfig({
           "modules/session-view/src/client/session-atoms.ts",
           "modules/session-view/src/client/attached-images.ts",
           "modules/session-view/src/client/queue-actions.ts",
+          "modules/session-view/src/client/queue-claims.ts",
+          "modules/session-view/src/client/queue-edits.ts",
           "modules/session-view/src/client/sending.ts",
           "modules/session-view/src/client/unsent-message.ts",
           "modules/session-view/src/client/written-message.ts",

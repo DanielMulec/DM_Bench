@@ -210,7 +210,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 41;
+export const connectionVersion = 42;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -330,6 +330,14 @@ export const HostRpcs = RpcGroup.make(
   Rpc.make("MoveQueuedMessage", {
     payload: { requestId, sessionId: SessionId, messageId: QueuedMessageId, move: QueueMove },
     success: QueueChangeOutcome,
+    error: Schema.Union([SessionNotFound, RequestIdUsed]),
+  }),
+  /**
+   * Releases the Session's held queue, whose next Queued Message then goes out as from any other. A
+   * queue that is not held stays as it is.
+   */
+  Rpc.make("ResumeQueue", {
+    payload: { requestId, sessionId: SessionId },
     error: Schema.Union([SessionNotFound, RequestIdUsed]),
   }),
   /**

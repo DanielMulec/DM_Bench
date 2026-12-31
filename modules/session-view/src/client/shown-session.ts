@@ -126,9 +126,8 @@ interface ShownMessage {
   readonly id: SessionItemId;
   readonly text: string;
   readonly images: ReadonlyArray<StoredImage>;
-  readonly sending: boolean;
-  /** How its Session Item closed, or null while it is open or on its way. */
-  readonly closing: SessionItem["closing"];
+  /** `notSent`: it was queued, and its Turn failed before it reached the Harness. */
+  readonly state: "sending" | "saved" | "notSent";
 }
 
 export type ShownEntry = ShownMessage | ShownTurn;
@@ -406,8 +405,7 @@ const shownUnsaved = (message: PendingMessage): ShownMessage => ({
   id: message.id,
   text: message.text,
   images: message.images,
-  sending: message.unanswered === undefined,
-  closing: null,
+  state: message.unanswered === undefined ? "sending" : "saved",
 });
 
 const amongTheSaved = (
@@ -456,8 +454,7 @@ export const shownSession = (
         id: item.id,
         text: item.content.text,
         images: item.content.images,
-        sending: false,
-        closing: item.closing,
+        state: item.content.notSent ? "notSent" : "saved",
       });
     }
     if (item.turnId !== null) {

@@ -10,6 +10,7 @@ import { sendNowDoesOf } from "../client.ts";
 import type { QueueNotChanged, QueueNotice, SessionAtoms, ShownQueued } from "../client.ts";
 import { failureOrNotReached } from "./failed-requests.ts";
 import type { FailedRequest } from "./failed-requests.ts";
+import type { WholeQueue } from "./queue-dock.tsx";
 import type { QueueActions } from "./queue-row.tsx";
 
 interface QueueInTheView {
@@ -60,12 +61,18 @@ export const useQueue = (
   const saveEdit = useAtomSet(atoms.saveEdit, { mode: "promiseExit" });
   const remove = useAtomSet(atoms.remove, { mode: "promiseExit" });
   const move = useAtomSet(atoms.move, { mode: "promiseExit" });
+  const underWay = useAtomValue(atoms.wide)?.action;
+  const clearAll = useAtomSet(atoms.clearAll, { mode: "promiseExit" });
+  const resume = useAtomSet(atoms.resume, { mode: "promiseExit" });
 
-  const change = async (changing: () => Promise<Exit.Exit<void, QueueNotChanged>>) => {
+  const change = async (
+    changing: () => Promise<Exit.Exit<unknown, QueueNotChanged>>,
+    otherwise: "QueueNotChanged" | "QueueNotResumed" = "QueueNotChanged",
+  ) => {
     onFailed(undefined);
     const changed = await changing();
     if (Exit.isFailure(changed)) {
-      onFailed({ _tag: "QueueNotChanged", why: failureOrNotReached(changed) });
+      onFailed({ _tag: otherwise, why: failureOrNotReached(changed) });
     }
   };
 
@@ -95,6 +102,18 @@ export const useQueue = (
     onMove: (id, to) => void change(() => move({ id, to })),
   };
 
+  const whole: WholeQueue = {
+    underWay,
+    onClearAll: () => {
+      field.current?.focus();
+      void change(clearAll);
+    },
+    onResume: () => {
+      field.current?.focus();
+      void change(resume, "QueueNotResumed");
+    },
+  };
+
   const first = record?.queue.messages[0];
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (covered || first === undefined || !isSendFirstKey(event)) {
@@ -116,6 +135,7 @@ export const useQueue = (
 
   return {
     actions,
+    whole,
     editing,
     notices: notice === undefined ? [] : [noticeText(notice, record?.queue.held === true)],
     clearNotice: () => setNotice(undefined),

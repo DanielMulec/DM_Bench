@@ -37,6 +37,11 @@ export class UserMessage extends Schema.TaggedClass<
     Schema.withDecodingDefaultKey(Effect.succeed(false)),
     Schema.withConstructorDefault(Effect.succeed(false)),
   ),
+  /** Whether it waited as a Queued Message, and its Turn failed before it reached the Harness. */
+  notSent: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    Schema.withConstructorDefault(Effect.succeed(false)),
+  ),
 }) {}
 
 /** The text of a Harness's answer, as far as it has arrived. */

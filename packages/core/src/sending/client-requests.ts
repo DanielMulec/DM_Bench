@@ -71,6 +71,7 @@ const sendNow = requestKind("SendQueuedNow", SendNowOutcome, SendRefused);
 const queueEdit = requestKind("EditQueuedMessage", QueueChangeOutcome, SendRefused);
 const queueRemoval = requestKind("RemoveQueuedMessage", QueueChangeOutcome, SessionNotFound);
 const queueMove = requestKind("MoveQueuedMessage", QueueChangeOutcome, SessionNotFound);
+const queueResume = requestKind("ResumeQueue", Schema.Void, SessionNotFound);
 const stop = requestKind("StopTurn", Schema.Void, Schema.Never);
 const taskStop = requestKind("StopBackgroundTask", Schema.Void, Schema.Never);
 const allTasksStop = requestKind("StopAllBackgroundTasks", Schema.Void, Schema.Never);
@@ -140,6 +141,13 @@ export const queueRemovalRequest = (asked: QueuedMessageRequest) =>
 
 export const queueMoveRequest = (asked: QueuedMove) =>
   queueRequest(queueMove, asked, { move: asked.move }, () => true);
+
+export const queueResumeRequest = (
+  asked: SessionRequest,
+): ClientRequest<void, SessionNotFound> => ({
+  ...withoutContent(queueResume)(asked),
+  liftable: () => true,
+});
 
 export const stopRequest = withoutContent(stop);
 

@@ -183,7 +183,7 @@ describe("a sent message and the hand-over the Host owes it", () => {
   );
 
   it.effect(
-    "a message sent into a Turn that the user stops before it was handed over is handed to nothing, and says that the Harness did not take it",
+    "a message sent into a Turn that the user stops before it was handed over is handed to nothing, and waits in the held queue",
     () =>
       Effect.gen(function* () {
         const fixture = waitingFixture();
@@ -197,7 +197,8 @@ describe("a sent message and the hand-over the Host owes it", () => {
         const whole = yield* untilEnded(client, sessionId, 2);
 
         assert.deepStrictEqual(endsOf(whole), ["completed", "interrupted"]);
-        assert.strictEqual(closingOf(whole, further), "interrupted");
+        assert.isTrue(backInTheQueue(further)(whole));
+        assert.isTrue(whole.queue.held);
         assert.deepStrictEqual(fixture.seen.sentInto, []);
       }),
   );
@@ -751,7 +752,7 @@ describe("a completed end held up for a message the Harness is still to take", (
 
         assert.deepStrictEqual(endsOf(open), [null]);
         assert.deepStrictEqual(endsOf(whole), ["interrupted"]);
-        assert.strictEqual(closingOf(whole, further), "interrupted");
+        assert.isTrue(backInTheQueue(further)(whole));
         assert.strictEqual(knownOf(dataFolder, further), "never handed over");
       }),
   );
@@ -803,7 +804,7 @@ describe("a completed end held up for a message the Harness is still to take", (
         const whole = yield* untilEnded(client, sessionId, 1);
 
         assert.deepStrictEqual(endsOf(whole), ["interrupted"]);
-        assert.strictEqual(closingOf(whole, further), "interrupted");
+        assert.isTrue(backInTheQueue(further)(whole));
         assert.deepStrictEqual(fixture.seen.sentInto, []);
       }),
   );

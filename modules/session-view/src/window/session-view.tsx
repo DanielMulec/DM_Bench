@@ -37,7 +37,7 @@ import { ImageDropArea, useImageIntake } from "./image-intake.tsx";
 import { refusedFileText } from "./image-texts.ts";
 import { BackgroundDock } from "./background-dock.tsx";
 import { BoxNotices } from "./box-notices.tsx";
-import { Bubble, bubbleStateOf } from "./bubble.tsx";
+import { Bubble } from "./bubble.tsx";
 import { MessageBox } from "./message-box.tsx";
 import { MessageImageReader, MessageImages } from "./message-images.tsx";
 import { QueueDock } from "./queue-dock.tsx";
@@ -62,11 +62,7 @@ const Entry = ({
   readonly onShowChanges: (at: PanelOpening) => void;
 }) =>
   entry._tag === "Message" ? (
-    <Bubble
-      id={entry.id}
-      state={entry.sending ? "sending" : bubbleStateOf(entry.closing)}
-      images={<MessageImages images={entry.images} />}
-    >
+    <Bubble id={entry.id} state={entry.state} images={<MessageImages images={entry.images} />}>
       {entry.text}
     </Bubble>
   ) : (
@@ -261,6 +257,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         />
         <QueueDock
           actions={queue.actions}
+          whole={queue.whole}
           queue={shownQueue(record, pending)}
           open={queueOpen}
           onOpen={setQueueOpen}

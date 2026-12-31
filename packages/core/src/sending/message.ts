@@ -39,13 +39,14 @@ export const savedInTurn = (
   { itemId, queuedAs, sentBy, text }: Pick<Message, "itemId" | "queuedAs" | "sentBy" | "text">,
   images: ReadonlyArray<StoredImage>,
   turnId: TurnId,
+  notSent = false,
 ): ItemWrite => ({
   id: itemId,
   rawId: null,
   turnId,
   closing: null,
   subagent: null,
-  content: new UserMessage({ text, sentBy, images, queuedAs }),
+  content: new UserMessage({ text, sentBy, images, queuedAs, notSent }),
 });
 
 /** A message with its images as read, as it is saved into the Turn and as it is handed over. */

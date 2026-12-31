@@ -4,8 +4,18 @@ import type { ClientRequest, KeepReceipt } from "../receipts.ts";
 import type { QueueChange } from "../session-records/changes.ts";
 import { SessionNotFound } from "../shapes.ts";
 import type { QueueChangeOutcome, SendRefused } from "../shapes.ts";
-import { queueEditRequest, queueMoveRequest, queueRemovalRequest } from "./client-requests.ts";
-import type { QueuedEdit, QueuedMessageRequest, QueuedMove } from "./client-requests.ts";
+import {
+  queueEditRequest,
+  queueMoveRequest,
+  queueRemovalRequest,
+  queueResumeRequest,
+} from "./client-requests.ts";
+import type {
+  QueuedEdit,
+  QueuedMessageRequest,
+  QueuedMove,
+  SessionRequest,
+} from "./client-requests.ts";
 import { ImagesRefused, readImagesOfMessage, storedOf } from "./images.ts";
 import type { ImagesRead } from "./queue.ts";
 import { refuse, refuseHeldBack, refuseSessionGone } from "./refusals.ts";
@@ -30,25 +40,33 @@ const changeIfItWaits = Effect.fnUntraced(function* <E>(
   return "changed";
 });
 
+const onceInALivingSession = <A>(
+  state: SendingState,
+  { sessionId }: SessionRequest,
+  request: ClientRequest<A, SessionNotFound>,
+  carryOut: (keep: KeepReceipt<A>) => Effect.Effect<A>,
+) =>
+  state.inSendLane(
+    sessionId,
+    state.receipts.once(request, (keep) =>
+      state.taking.withPermit(
+        Effect.uninterruptible(
+          Effect.flatMap(sessionHere(state, sessionId), (here) =>
+            Option.isNone(here) ? new SessionNotFound({ sessionId }) : carryOut(keep),
+          ),
+        ),
+      ),
+    ),
+  );
+
 const changeQueued = (
   state: SendingState,
   asked: QueuedMessageRequest,
   request: ClientRequest<QueueChangeOutcome, SessionNotFound>,
   change: QueueChange,
 ) =>
-  state.inSendLane(
-    asked.sessionId,
-    state.receipts.once(request, (keep) =>
-      state.taking.withPermit(
-        Effect.uninterruptible(
-          Effect.flatMap(sessionHere(state, asked.sessionId), (here) =>
-            Option.isNone(here)
-              ? new SessionNotFound({ sessionId: asked.sessionId })
-              : changeIfItWaits(state, asked, Effect.succeed(change), keep),
-          ),
-        ),
-      ),
-    ),
+  onceInALivingSession(state, asked, request, (keep) =>
+    changeIfItWaits(state, asked, Effect.succeed(change), keep),
   );
 
 export const removeQueued = (state: SendingState, asked: QueuedMessageRequest) =>
@@ -63,6 +81,13 @@ export const moveQueued = (state: SendingState, asked: QueuedMove) =>
     message: asked.messageId,
     to: asked.move,
   });
+
+export const resumeQueue = (state: SendingState, asked: SessionRequest) =>
+  onceInALivingSession(state, asked, queueResumeRequest(asked), (keep) =>
+    state.records
+      .save(asked.sessionId, { queue: [{ _tag: "Released" }] }, { keep: () => keep() })
+      .pipe(Effect.asVoid, Effect.orDie),
+  );
 
 const checkedEdit = Effect.fnUntraced(function* (
   state: SendingState,

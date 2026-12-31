@@ -523,6 +523,7 @@ describe("a message with images", () => {
           images: [first, second].map(({ id, size, type }) => ({ id, type, size })),
           queuedAs: null,
           backInQueue: false,
+          notSent: false,
         });
         assert.deepStrictEqual(
           harness.started.map(({ images, text: said }) => [

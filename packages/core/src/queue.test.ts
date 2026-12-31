@@ -835,7 +835,10 @@ describe("a Queued Message that no Harness can be handed any more", () => {
           assert.deepStrictEqual(whole.turns[1]?.end?.notSent, notSent);
           assert.isNull(whole.turns[1]?.end?.message);
           assert.deepStrictEqual({ ...failed, id: null }, { id: null, text, queuedAs: queued });
-          assert.deepStrictEqual(whole.items.find(({ id }) => id === itemId)?.closing, "cancelled");
+          const { closing, content } =
+            whole.items.find(({ id }) => id === itemId) ?? assert.fail("The message is gone.");
+          assert.strictEqual(closing, "cancelled");
+          assert.isTrue(content._tag === "UserMessage" && content.notSent);
           assert.deepStrictEqual(waitingIn(whole), { held: true, texts: ["Behind it."] });
           assert.deepStrictEqual(handed, { asked: 0, started: [] });
           assert.strictEqual(knownOf(dataFolder, itemId), "never handed over");
