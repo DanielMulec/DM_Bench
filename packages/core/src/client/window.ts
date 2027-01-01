@@ -48,13 +48,18 @@ import {
   tellingLimit,
 } from "./window-notifying.ts";
 import type { QueuedNotification, Sighting } from "./window-notifying.ts";
-import { connecting, openAtStart, problemOf, sameOpen } from "./window-state.ts";
+import { connecting, onceReachedAgain, openAtStart, problemOf, sameOpen } from "./window-state.ts";
 import type { Failure, Problem, SettingsAt, WindowState } from "./window-state.ts";
 
 export interface Connected extends HostLink {
   readonly hostId: HostId;
   readonly images: HostImages;
 }
+
+const logWhyUnreachable = (failure: Failure) =>
+  failure._tag === "RpcClientError"
+    ? Effect.logWarning("The Host could not be reached", failure.message)
+    : Effect.void;
 
 /**
  * The Window's state and what the frame of the interface does with it. A system notification
@@ -245,6 +250,11 @@ export class WindowClient extends Context.Service<
         const link = yield* linkToHost(hostAddress);
         const { client } = link;
         const images = hostImagesOf(hostAddress);
+        yield* SubscriptionRef.changes(link.connectionOpen).pipe(
+          Stream.filter(Boolean),
+          Stream.runForEach(() => SubscriptionRef.update(state, onceReachedAgain)),
+          Effect.forkScoped,
+        );
         const { harness, id: hostId } = yield* client.DescribeHost();
         const atStart = [
           ...Option.toArray(yield* address.read),
@@ -271,7 +281,10 @@ export class WindowClient extends Context.Service<
         );
       }).pipe(
         Effect.catch((error) =>
-          SubscriptionRef.set(state, { _tag: "Unreachable", problem: problemOf(error) }),
+          Effect.andThen(
+            SubscriptionRef.set(state, { _tag: "Unreachable", problem: problemOf(error) }),
+            logWhyUnreachable(error),
+          ),
         ),
       );
       yield* Effect.forkScoped(connect);
@@ -332,7 +345,8 @@ export class WindowClient extends Context.Service<
         SubscriptionRef.update(state, (current) =>
           current._tag === "Connected" ? { ...current, refusal: Option.some(problem) } : current,
         );
-      const refused = (failure: Failure) => refusedFor(problemOf(failure));
+      const refused = (failure: Failure) =>
+        Effect.andThen(refusedFor(problemOf(failure)), logWhyUnreachable(failure));
 
       const asked = <E extends Failure>(effect: Effect.Effect<void, E>) =>
         oneAtATime.withPermit(Effect.catch(effect, refused));

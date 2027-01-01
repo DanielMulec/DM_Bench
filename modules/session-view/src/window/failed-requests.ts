@@ -6,6 +6,8 @@ import type {
   SendRefusal,
   SessionItem,
   SessionItemId,
+  SessionSettings,
+  SettingsChange,
   SettingsOfSession,
   StoredImage,
   Turn,
@@ -54,7 +56,7 @@ export type FailedRequest =
   | { readonly _tag: "NotSent"; readonly why: NotSent }
   | { readonly _tag: "NotAnswered"; readonly why: NotAnswered; readonly itemId: SessionItemId }
   | (UndoneStop & { readonly why: NotCarriedOut })
-  | { readonly _tag: "NotChanged"; readonly why: NotChanged }
+  | { readonly _tag: "NotChanged"; readonly why: NotChanged; readonly asked: SettingsChange }
   | {
       readonly _tag: "QueueNotChanged";
       readonly why: QueueNotChanged;
@@ -65,11 +67,9 @@ export type FailedRequest =
 
 export const failureOrNotReached = <E>(
   exit: Exit.Failure<unknown, E>,
-): E | { readonly _tag: "NotReached"; readonly detail: string } => {
+): E | { readonly _tag: "NotReached" } => {
   const failure = exit.cause.reasons.find((reason) => reason._tag === "Fail");
-  return failure?._tag === "Fail"
-    ? failure.error
-    : { _tag: "NotReached", detail: String(exit.cause) };
+  return failure?._tag === "Fail" ? failure.error : { _tag: "NotReached" };
 };
 
 const unreachableTexts = {
@@ -180,8 +180,16 @@ const isUnchanged = (
   }
 };
 
+const isSetTo = (
+  { permissionMode, picks, plan }: SessionSettings,
+  asked: SettingsChange,
+): boolean =>
+  permissionMode === (asked.permissionMode ?? permissionMode) &&
+  plan === (asked.plan ?? plan) &&
+  Object.entries(asked.picks ?? {}).every(([option, value]) => (picks[option] ?? null) === value);
+
 const isUndone = (
-  failed: Exclude<FailedRequest, { readonly _tag: "NotSent" | "QueueNotResumed" }>,
+  failed: Exclude<FailedRequest, { readonly _tag: "NotChanged" | "NotSent" | "QueueNotResumed" }>,
   { items, queue, turns }: Held,
 ): boolean => {
   const isOpen = (itemId: SessionItemId) =>
@@ -202,23 +210,11 @@ const isUndone = (
       return refused || isOpen(failed.itemId);
     case "QueueNotChanged":
       return failed.asked === undefined || isUnchanged(failed.asked, refused, queue.messages);
-    case "NotChanged":
-      return true;
   }
 };
 
-export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean => {
-  if (failed.why._tag === "NotAllAnswered") {
-    const { ids } = failed.why;
-    return now.record?.queue.messages.some(({ id }) => ids.includes(id)) ?? true;
-  }
-  if (failed._tag === "QueueNotResumed") {
-    return now.record?.queue.held ?? true;
-  }
-  if (failed._tag !== "NotSent") {
-    return now.record === undefined || isUndone(failed, now.record);
-  }
-  const refusedFor = failed.why._tag === "Refused" ? failed.why.refusedFor : undefined;
+const isStillNotSent = (why: NotSent, now: RefusalGrounds): boolean => {
+  const refusedFor = why._tag === "Refused" ? why.refusedFor : undefined;
   const itemOf = (id: SessionItemId) => now.record?.items.find((item) => item.id === id);
   const mayBeOpen = (id: SessionItemId) => (itemOf(id)?.closing ?? null) === null;
   switch (refusedFor?._tag) {
@@ -238,6 +234,23 @@ export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean 
       return refusedFor.itemIds.some(mayBeOpen);
     case "OpenRequest":
       return mayBeOpen(refusedFor.itemId);
+  }
+};
+
+export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean => {
+  if (failed.why._tag === "NotAllAnswered") {
+    const { ids } = failed.why;
+    return now.record?.queue.messages.some(({ id }) => ids.includes(id)) ?? true;
+  }
+  switch (failed._tag) {
+    case "NotSent":
+      return isStillNotSent(failed.why, now);
+    case "NotChanged":
+      return now.settings === undefined || !isSetTo(now.settings.settings, failed.asked);
+    case "QueueNotResumed":
+      return now.record?.queue.held ?? true;
+    default:
+      return now.record === undefined || isUndone(failed, now.record);
   }
 };
 

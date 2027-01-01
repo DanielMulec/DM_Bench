@@ -17,7 +17,7 @@ const english = {
   "problem.renameRefused.titleEmpty": "Not renamed: a Session's title cannot be empty.",
   "problem.renameRefused.sessionNotFound": "Not renamed: the Host no longer has this Session.",
   "problem.notCopied": "Not copied: the clipboard could not be written.",
-  "problem.hostUnreachable": "DM Bench cannot reach its Host: {detail}",
+  "problem.hostUnreachable": "DM Bench cannot reach its Host.",
   "frame.sidebar": "Projects and Sessions",
   "frame.newSessionIn": "New Session in {project}",
   "frame.untitled": "New Session",

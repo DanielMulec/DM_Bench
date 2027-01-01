@@ -31,6 +31,7 @@ import {
   messageIntoTurn,
   permissionAllowed,
   slashCommands,
+  slashCompact,
   stoppedTurn,
 } from "../../test-support/recordings.ts";
 import {
@@ -178,6 +179,47 @@ describe("the controls on a row of the queue", () => {
     await expect.element(stopButtonIn(window)).toBeVisible();
     expect((await savedSession(host, sessionId()))?.turns.map(({ end }) => end)).toEqual([null]);
   });
+
+  it.each([
+    { how: "another Client removes it", runs: false },
+    { how: "its own Turn starts", runs: true },
+  ])(
+    "the line that a Slash Command moved to the front goes once $how, though another message still waits",
+    async ({ runs }) => {
+      const { all, host, playUntil, sessionId, window } = await sessionAtWork(slashCompact);
+      const [, compact = "", last = ""] = await commands.recordedMessages(slashCompact);
+      await queueByHost(host, sessionId(), [last, compact]);
+      await byPointer.use(window, compact, "sendNow");
+      await expect.poll(() => linesIn(all)).toEqual([compact, last]);
+      await expect.element(noticeIn(window, "waitsInFront")).toBeVisible();
+
+      await (runs
+        ? playUntil((saved) => saved.turns.length === 2)
+        : removedMeanwhile({ host, sessionId }, compact));
+
+      await expect.poll(() => linesIn(all)).toEqual([last]);
+      await expect.element(noticeIn(window, "waitsInFront")).not.toBeInTheDocument();
+    },
+  );
+
+  it.each(
+    waysToUse.flatMap(({ use, way }) =>
+      (["sendNow", "remove"] as const).map((control) => ({ control, use, way })),
+    ),
+  )(
+    "$control $way hands the focus to the message box, whose text stays, as its row goes",
+    async ({ control, use }) => {
+      const { all, host, sessionId, window } = await sessionAtWork(messageIntoTurn);
+      await queueByHost(host, sessionId(), ["One.", "Two."]);
+      await messageBoxIn(window).fill("Mine");
+
+      await use(window, "One.", control);
+
+      await expect.poll(() => linesIn(all)).toEqual(["Two."]);
+      await expect.element(messageBoxIn(window)).toHaveFocus();
+      await expect.element(messageBoxIn(window)).toHaveValue("Mine");
+    },
+  );
 
   it("Send now on a Slash Command while the queue is paused says that the queue is paused", async () => {
     const { all, host, playUntil, sessionId, window } = await sessionAtWork(stoppedTurn);
@@ -335,6 +377,7 @@ describe("⌘⇧Enter", () => {
     await userEvent.keyboard(sendFirstKeys);
 
     await expect.poll(() => linesIn(all)).toEqual(["Last."]);
+    await expect.element(queueHeadIn(window, "queued")).toHaveFocus();
     expect(requestsNamed("SendQueuedNow")).toHaveLength(2);
     await expect.poll(() => draftsKeptOf(sessionId())).toHaveLength(1);
   });

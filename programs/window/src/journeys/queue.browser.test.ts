@@ -12,6 +12,7 @@ import {
   queueByHost,
   savedSession,
 } from "../../test-support/asking-the-host.ts";
+import { untilDeclared } from "../../test-support/declarations.ts";
 import type { RunningHost } from "../../test-support/hosts.ts";
 import { imageFilesOf, pickFiles, thumbnailsIn } from "../../test-support/images-on-the-page.ts";
 import {
@@ -43,6 +44,7 @@ import {
   foldersOwnCommand,
   imageDescribed,
   messageIntoTurn,
+  pickedModel,
   slashCommands,
   stoppedTurn,
   todoListLong,
@@ -1132,6 +1134,41 @@ describe("the caption Not sent", () => {
 
     await sendIn(window, "A message of its own.");
     await expect.poll(captioned).toEqual([...both, ["saved", false]]);
+  });
+});
+
+describe("Resume where the Harness is no longer installed", () => {
+  it("says so of a Queued Message with a Model picked, and not that the Model is not offered", async () => {
+    const { host, playUntil, sessionId, window } = await sessionInWindow({
+      recording: stoppedTurn,
+      startUpFrom: pickedModel,
+    });
+    const id = sessionId();
+    await untilDeclared(host, id);
+    const [first = ""] = await commands.recordedMessages(stoppedTurn);
+    await sendIn(window, first);
+    await playUntil(answerArriving);
+    const { picks } = await commands.recordedSettings(pickedModel);
+    await askHost(host, (client) => client.ChangeSessionSettings({ sessionId: id, picks }));
+    await queueByHost(host, id, ["On the picked one."]);
+    await stopButtonIn(window).click();
+    await playUntil(turnEnded);
+    const hostId = await hostIdOf(host);
+    await commands.stopHost(host.url);
+    const missing = await startHost({ dataFolder: host.dataFolder, harnessMissing: true });
+    const again = openWindow(addressOf(hostId, id));
+
+    await wholeQueueIn(again.window, "resume").click();
+    const saved = await playUntilIn(
+      missing,
+      () => id,
+    )((now) => now.turns.length === 2 && allTurnsEnded(now));
+
+    expect(picks).toHaveProperty("model");
+    expect(saved.turns.map(({ end }) => end?.notSent)).toEqual([null, null]);
+    await expect
+      .poll(() => noticesIn(again.all).map(({ stop }) => stop))
+      .toEqual(["HarnessMissing"]);
   });
 });
 

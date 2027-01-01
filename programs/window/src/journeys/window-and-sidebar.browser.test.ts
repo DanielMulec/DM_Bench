@@ -275,7 +275,7 @@ describe("the Window", () => {
     expect(address()).toBe(addressOf(await hostIdOf(host), latest?.id ?? ""));
   });
 
-  it("says that the Host cannot be reached, and why, when the Host refuses the Window's access", async () => {
+  it("says that the Host cannot be reached when the Host refuses the Window's access", async () => {
     const host = await startHost();
     shell.host = { ...host, access: "not-the-windows-access" };
 
@@ -283,7 +283,7 @@ describe("the Window", () => {
 
     await expect
       .element(window.getByRole("status"))
-      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+      .toHaveTextContent(text("problem.hostUnreachable"));
   });
 });
 
@@ -834,7 +834,7 @@ describe("renaming a Session", () => {
 
     await expect
       .element(window.getByRole("alert"))
-      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+      .toHaveTextContent(text("problem.hostUnreachable"));
     expect(rowIn(all, sessionId())?.title).toBe("Tea notes");
     await expect.element(headIn(window)).toHaveTextContent("Tea notes");
   });
@@ -1256,7 +1256,7 @@ describe("deleting a Session", () => {
 
     await expect
       .element(window.getByRole("alert"))
-      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+      .toHaveTextContent(text("problem.hostUnreachable"));
     expect(rowIn(all, sessionId())).toEqual({ title: "Tea notes", open: true });
     await expect.element(headIn(window)).toHaveTextContent("Tea notes");
   });

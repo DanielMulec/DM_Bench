@@ -1,13 +1,19 @@
 export type NotCarriedOut =
-  | { readonly _tag: "AccessRefused" | "RequestIdUsed"; readonly detail: string }
-  | { readonly _tag: "NotReached"; readonly detail: string };
+  | { readonly _tag: "AccessRefused"; readonly detail: string }
+  | { readonly _tag: "NotReached" | "RequestIdUsed" };
 
 export interface SharedRequestFailure {
   readonly _tag: "AccessRefused" | "RequestIdUsed" | "RpcClientError";
   readonly message: string;
 }
 
-export const notCarriedOutOf = (failure: SharedRequestFailure): NotCarriedOut => ({
-  _tag: failure._tag === "RpcClientError" ? "NotReached" : failure._tag,
-  detail: failure.message,
-});
+export const notCarriedOutOf = ({ _tag, message }: SharedRequestFailure): NotCarriedOut => {
+  switch (_tag) {
+    case "AccessRefused":
+      return { _tag, detail: message };
+    case "RequestIdUsed":
+      return { _tag };
+    case "RpcClientError":
+      return { _tag: "NotReached" };
+  }
+};

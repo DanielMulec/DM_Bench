@@ -5,6 +5,7 @@ import { commands, userEvent } from "vite-plus/test/browser";
 import type { FrameLocator } from "vite-plus/test/browser";
 
 import { hostIdOf, startSessions } from "../../test-support/asking-the-host.ts";
+import { loseConnection } from "../../test-support/lost-connections.ts";
 import type { FileChanges } from "../../test-support/repositories.ts";
 import { answerArriving } from "../../test-support/saved-sessions.ts";
 import {
@@ -500,6 +501,21 @@ describe("the Changes control and the pick of Turns", () => {
 
     await expect.poll(() => panelIn(window).query()).toBeNull();
     await expect.element(control).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("the control opens the changes of a Turn that ran after the connection was lost and came back", async () => {
+    const { all, window } = await turnChangingFiles(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n" } },
+      { beforeTheMessage: loseConnection },
+    );
+    await expect.element(changesCardIn(window, "1 file changed")).toBeVisible();
+
+    await expect.element(changesControlIn(window)).toBeEnabled();
+    await changesControlIn(window).click();
+
+    await expect.element(panelIn(window)).toBeVisible();
+    await expect.poll(() => panelPartsOf(all)).toEqual(["a.txt true"]);
   });
 
   it("the control is disabled in a Session without changes, and disabled with its reason on hover in a folder that is no Git repository", async () => {

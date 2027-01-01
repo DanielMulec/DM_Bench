@@ -207,7 +207,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       const changed = await setSettings(change);
       setSettingsChangesUnderway((count) => count - 1);
       if (Exit.isFailure(changed)) {
-        setFailed({ _tag: "NotChanged", why: failureOrNotReached(changed) });
+        setFailed({ _tag: "NotChanged", why: failureOrNotReached(changed), asked: change });
       }
     };
 

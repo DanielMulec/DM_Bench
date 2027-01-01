@@ -122,7 +122,11 @@ export const whyNotRunnable = (
   { permissionMode, picks, plan }: SessionSettings,
   now: Declarations,
 ): NotSentWithDetail | undefined =>
-  whyUndeclared({ permissionMode, plan, picks }, now.declaredFor(picks), "the message's");
+  whyUndeclared(
+    { permissionMode, plan, picks: now.answerKept ? picks : {} },
+    now.declaredFor(picks),
+    "the message's",
+  );
 
 const checkAndSave = Effect.fnUntraced(function* (
   state: SendingState,

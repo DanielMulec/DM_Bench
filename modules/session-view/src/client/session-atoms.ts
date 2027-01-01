@@ -1,5 +1,11 @@
-import { followSession, messageBoxDraft, sessionKey, WindowClient } from "@dm-bench/core/client";
-import type { SessionRef } from "@dm-bench/core/client";
+import {
+  followSession,
+  messageBoxDraft,
+  sessionKey,
+  whileConnectionLost,
+  WindowClient,
+} from "@dm-bench/core/client";
+import type { HostClient, SessionRef } from "@dm-bench/core/client";
 import type {
   AnswerRefusal,
   RequestAnswer,
@@ -70,6 +76,14 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       ),
     ),
   );
+  const followed = <A, E>(open: (client: HostClient) => Stream.Stream<A, E>) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(connection, ({ client }) =>
+          open(client).pipe(Stream.retry(whileConnectionLost)),
+        ),
+      ),
+    );
   const messageBox = makeWrittenMessage(runtime, { ...ref, draft: messageBoxDraft });
   const { notSent, pending, send } = makeSendingAtoms(runtime, messageBox, record);
   const queue = makeQueueAtoms(runtime, { messageBox, notSent, pending, record });
@@ -137,13 +151,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  const settings = runtime.atom(
-    Stream.unwrap(
-      Effect.map(connection, ({ client }) =>
-        client.OpenSessionSettings({ sessionId: ref.sessionId }),
-      ),
-    ),
-  );
+  const settings = followed((client) => client.OpenSessionSettings({ sessionId: ref.sessionId }));
   const changeSettings = Atom.keepAlive(
     runtime.fn(
       (change: SettingsChange) =>
@@ -155,11 +163,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
-  const changedTurns = runtime.atom(
-    Stream.unwrap(
-      Effect.map(connection, ({ client }) => client.OpenChangedTurns({ sessionId: ref.sessionId })),
-    ),
-  );
+  const changedTurns = followed((client) => client.OpenChangedTurns({ sessionId: ref.sessionId }));
   const panel = Atom.keepAlive(Atom.make<PanelAt | null>(null));
   const todoListOpen = Atom.keepAlive(Atom.make(false));
   const queueOpen = Atom.keepAlive(Atom.make(true));

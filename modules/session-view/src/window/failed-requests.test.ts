@@ -10,7 +10,12 @@ import {
   TurnEnd,
   TurnId,
 } from "@dm-bench/core/shapes";
-import type { PermissionMode, SendRefusal, RefusedFor } from "@dm-bench/core/shapes";
+import type {
+  PermissionMode,
+  RefusedFor,
+  SendRefusal,
+  SettingsChange,
+} from "@dm-bench/core/shapes";
 
 import { failedRequestText, stillHolds } from "./failed-requests.ts";
 import type { FailedRequest, QueuedChange, RefusalGrounds } from "./failed-requests.ts";
@@ -25,7 +30,7 @@ const queuedId = (number: number) =>
 
 const imageId = (number: number) => ImageId.make(`00000000-0000-4000-9000-00000000000${number}`);
 
-const notReached = { _tag: "NotReached", detail: "gone" } as const;
+const notReached = { _tag: "NotReached" } as const;
 const nothingHeld: RefusalGrounds = { record: undefined, settings: undefined };
 
 const refusedFor = (
@@ -268,7 +273,7 @@ describe("how long the session view says why a message was not sent", () => {
     const ids = [queuedId(1), queuedId(2)];
     const failed: FailedRequest = {
       _tag: "QueueNotChanged",
-      why: { _tag: "NotAllAnswered", detail: "gone", ids },
+      why: { _tag: "NotAllAnswered", ids },
       asked: undefined,
     };
 
@@ -284,7 +289,7 @@ describe("how long the session view says why a message was not sent", () => {
   it("says that a Resume did not go through until the Window holds the queue released", () => {
     const failed: FailedRequest = {
       _tag: "QueueNotResumed",
-      why: { _tag: "NotReached", detail: "gone" },
+      why: notReached,
     };
 
     expect(failedRequestText(failed)).toBe(text("session.queue.notResumed.unreachable"));
@@ -297,24 +302,18 @@ describe("how long the session view says why a message was not sent", () => {
     const quiet = holding({});
     expect(stillHolds(refusedFor("imageTooLarge", undefined), quiet)).toBe(true);
     expect(stillHolds(refusedFor("hostStopping", undefined), quiet)).toBe(true);
-    expect(
-      stillHolds({ _tag: "NotSent", why: { _tag: "NotReached", detail: "gone" } }, quiet),
-    ).toBe(true);
-    expect(stillHolds({ _tag: "NotChanged", why: notReached }, quiet)).toBe(true);
+    expect(stillHolds({ _tag: "NotSent", why: notReached }, quiet)).toBe(true);
   });
 
-  it("says that the Host refused a Client Request whose id was used before, without that id", () => {
-    const detail = "The id 00000000-0000-4000-8000-000000000009 was used before.";
-
+  it("says that the Host refused a Client Request whose id was used before", () => {
     expect(
       failedRequestText({
         _tag: "NotStopped",
-        why: { _tag: "RequestIdUsed", detail },
+        why: { _tag: "RequestIdUsed" },
         turnId: turn,
         request: null,
       }),
     ).toBe(text("problem.requestIdUsed"));
-    expect(text("problem.requestIdUsed", { detail })).not.toContain(detail);
   });
 });
 
@@ -394,6 +393,86 @@ describe("how long the session view says that a Stop or an answer was not carrie
     };
 
     expect(stillHolds(failed, holding({ items: [{ id: task, closed: true }] }))).toBe(true);
+  });
+});
+
+const notChanged = (
+  asked: SettingsChange,
+  why: Extract<FailedRequest, { readonly _tag: "NotChanged" }>["why"] = notReached,
+): FailedRequest => ({ _tag: "NotChanged", why, asked });
+const setTo = (settings: Partial<SessionSettings> = {}): RefusalGrounds => ({
+  record: undefined,
+  settings: {
+    settings: new SessionSettings({
+      permissionMode: "askForApproval",
+      plan: false,
+      picks: {},
+      ...settings,
+    }),
+    revision: 1,
+  },
+});
+
+describe("how long the session view says that a Session's settings were not changed", () => {
+  it.each<{
+    readonly what: string;
+    readonly asked: SettingsChange;
+    readonly not: Partial<SessionSettings>;
+    readonly done: Partial<SessionSettings>;
+  }>([
+    {
+      what: "a Permission Mode",
+      asked: { permissionMode: "acceptEdits" },
+      not: { plan: true },
+      done: { permissionMode: "acceptEdits" },
+    },
+    {
+      what: "Plan on",
+      asked: { plan: true },
+      not: { permissionMode: "acceptEdits" },
+      done: { plan: true },
+    },
+    { what: "Plan off", asked: { plan: false }, not: { plan: true }, done: {} },
+    {
+      what: "a Model",
+      asked: { picks: { model: "big" } },
+      not: { picks: { model: "small" } },
+      done: { picks: { model: "big", thinkingLevel: "low" } },
+    },
+    {
+      what: "a Model on Default",
+      asked: { picks: { model: null } },
+      not: { picks: { model: "big" } },
+      done: { picks: { thinkingLevel: "low" } },
+    },
+    {
+      what: "several at once",
+      asked: { plan: true, picks: { model: "big", thinkingLevel: null } },
+      not: { plan: true, picks: { model: "big", thinkingLevel: "low" } },
+      done: { plan: true, picks: { model: "big" } },
+    },
+  ])(
+    "says so of $what until the Window holds settings that have it, whatever else they hold",
+    ({ asked, done, not }) => {
+      const failed = notChanged(asked);
+
+      expect(failedRequestText(failed)).toBe(text("session.notChanged.unreachable"));
+      expect(stillHolds(failed, nothingHeld)).toBe(true);
+      expect(stillHolds(failed, setTo(not))).toBe(true);
+      expect(stillHolds(failed, setTo(done))).toBe(false);
+    },
+  );
+
+  it("says why the Host refused a change until another Client's change gave the settings what was asked for", () => {
+    const failed = notChanged(
+      { picks: { model: "big" } },
+      { _tag: "Refused", reason: "notDeclared" },
+    );
+
+    expect(failedRequestText(failed)).toBe(text("session.settingsRefused.notDeclared"));
+    expect(stillHolds(failed, setTo())).toBe(true);
+    expect(stillHolds(failed, setTo({ plan: true }))).toBe(true);
+    expect(stillHolds(failed, setTo({ picks: { model: "big" } }))).toBe(false);
   });
 });
 

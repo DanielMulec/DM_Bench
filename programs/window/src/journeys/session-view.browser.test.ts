@@ -16,7 +16,12 @@ import {
 import { settingsTold, untilDeclared } from "../../test-support/declarations.ts";
 import type { RunningHost } from "../../test-support/hosts.ts";
 import { expectEnterSays, queueIn, queuedRowsIn } from "../../test-support/queue-on-the-page.ts";
-import { continuedTurn, stoppedTurn, subagent } from "../../test-support/recordings.ts";
+import {
+  continuedTurn,
+  pickedModel,
+  stoppedTurn,
+  subagent,
+} from "../../test-support/recordings.ts";
 import {
   allTurnsEnded,
   answerArriving,
@@ -917,8 +922,6 @@ describe("the Permission Mode and Plan in the message box", () => {
     await expect.element(planSwitchIn(window)).not.toBeChecked();
   });
 });
-
-const pickedModel = "picked-model";
 
 const modelIn = (window: FrameLocator) => pickerIn(window, text("session.model"));
 

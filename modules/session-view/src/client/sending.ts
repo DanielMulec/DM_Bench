@@ -24,10 +24,7 @@ export type NotSent =
     }
   | NotCarriedOut;
 
-export const notReached: NotSent = {
-  _tag: "NotReached",
-  detail: "The message was not put on the connection to the Host.",
-};
+export const notReached: NotSent = { _tag: "NotReached" };
 
 export const notSentOf = (
   failure:

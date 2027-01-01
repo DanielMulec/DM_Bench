@@ -10,6 +10,7 @@ import {
   hostHolds,
   queueByHost,
   savedSession,
+  settingsOfSession,
   titleAtHost,
 } from "../../test-support/asking-the-host.ts";
 import {
@@ -61,8 +62,10 @@ import {
   confirmDelete,
   deleteInMenu,
   messageBoxIn,
+  modePicked,
   permissionModeIn,
   pickIn,
+  planSwitchIn,
   regionIn,
   renameInMenu,
   requestCardIn,
@@ -645,6 +648,44 @@ describe("a message on its way to the queue", () => {
   });
 });
 
+describe("the controls for a Session's settings after the connection was lost and came back", () => {
+  it("show the user's own change and another Client's, also after a second loss", async () => {
+    const { host, sessionId, window } = await sessionInWindow();
+    for (const plan of [true, false]) {
+      await loseConnection();
+      await planSwitchIn(window).click();
+
+      await expect.poll(async () => (await settingsOfSession(host, sessionId()))?.plan).toBe(plan);
+      await expect.element(planSwitchIn(window)).toHaveAttribute("aria-checked", String(plan));
+    }
+
+    await askHost(host, (client) =>
+      client.ChangeSessionSettings({ sessionId: sessionId(), permissionMode: "approveForMe" }),
+    );
+
+    await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("approveForMe"));
+  });
+});
+
+describe("the frame's alert that the Host cannot be reached", () => {
+  it("says so in DM Bench's words alone, and goes by itself once the page is connected again", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow();
+    await renamedByHost(host, all, sessionId(), "Tea notes");
+    await cutOff();
+    await renameInMenu(window, "Tea notes");
+    await expect.element(titleFieldIn(window, "Tea notes")).toHaveFocus();
+    await userEvent.keyboard("Coffee notes{Enter}");
+    await expect
+      .element(window.getByRole("alert"))
+      .toHaveTextContent("DM Bench cannot reach its Host.");
+
+    shell.unreachable = false;
+
+    await expect.element(window.getByRole("alert"), { timeout: 10_000 }).not.toBeInTheDocument();
+    expect(await titleAtHost(host, sessionId())).toBe("Tea notes");
+  });
+});
+
 describe("a request other than a message whose connection is lost before its answer", () => {
   it("a rename is not asked again", async () => {
     const { all, host, sessionId, window } = await sessionInWindow();
@@ -753,6 +794,22 @@ describe("a request other than a message whose connection is lost before its ans
     });
     await expect.poll(() => requestCardIn(window).query()).toBeNull();
     expect(timesAsked("AnswerRequest")).toBe(1);
+  });
+
+  it("a change of the Session's settings the Host saved is said not to be until the page is connected again", async () => {
+    const { host, sessionId, window } = await sessionInWindow();
+    const before = timesAsked("ChangeSessionSettings");
+    loseItsAnswer("ChangeSessionSettings");
+
+    await planSwitchIn(window).click();
+
+    await expectAlertUntilConnected(
+      window,
+      "session.notChanged.unreachable",
+      async () => (await settingsOfSession(host, sessionId()))?.plan === true,
+    );
+    await expect.element(planSwitchIn(window)).toBeChecked();
+    expect(timesAsked("ChangeSessionSettings")).toBe(before + 1);
   });
 
   it("a change of the Session's settings is not asked again", async () => {

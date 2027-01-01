@@ -57,6 +57,20 @@ export const makeQueueAtoms = (
     claims;
   const edits = makeQueueEdits(runtime, { messageBox, record }, claims);
   const { beginEdit, cancelEdit, closeEditOnceSettled, editing, editOf, saveEdit } = edits;
+  let movedToTheFront: QueuedMessageId | undefined;
+
+  const tellNoMoreOfOneGone = (registry: AtomRegistry.AtomRegistry) => {
+    if (registry.get(notice) !== "waitsInFront") {
+      movedToTheFront = undefined;
+    }
+    if (
+      movedToTheFront !== undefined &&
+      !waitsIn(heldRecordOf(registry, record), movedToTheFront)
+    ) {
+      movedToTheFront = undefined;
+      registry.set(notice, undefined);
+    }
+  };
 
   const untilSentAndLost = (
     registry: AtomRegistry.AtomRegistry,
@@ -115,7 +129,9 @@ export const makeQueueAtoms = (
               ),
             );
             if (told !== undefined) {
+              movedToTheFront = id;
               registry.set(notice, told);
+              tellNoMoreOfOneGone(registry);
             }
           }),
         ),
@@ -201,9 +217,7 @@ export const makeQueueAtoms = (
     yield* Effect.mapError(
       Effect.forEach(removals, Effect.fromResult, { discard: true }),
       (failure): QueueNotChanged =>
-        failure._tag === "RpcClientError"
-          ? { _tag: "NotAllAnswered", detail: failure.message, ids }
-          : notChangedOf(failure),
+        failure._tag === "RpcClientError" ? { _tag: "NotAllAnswered", ids } : notChangedOf(failure),
     );
   });
 
@@ -259,6 +273,7 @@ export const makeQueueAtoms = (
             registry.set(pending, unsaved);
           }
           settleLostRemovals(registry);
+          tellNoMoreOfOneGone(registry);
         },
         { immediate: true },
       );

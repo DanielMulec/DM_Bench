@@ -153,7 +153,15 @@ export const twoSessionsInWindow = async (options?: HostOptions) => {
 export const turnChangingFiles = async (
   files: Readonly<Record<string, string>>,
   changes: FileChanges,
-  { width = "100%", recording }: { readonly width?: string; readonly recording?: string } = {},
+  {
+    beforeTheMessage = async () => {},
+    recording,
+    width = "100%",
+  }: {
+    readonly beforeTheMessage?: () => Promise<void>;
+    readonly recording?: string;
+    readonly width?: string;
+  } = {},
 ) => {
   const folder = await commands.makeRepository(files);
   const host = await startHost(recording === undefined ? {} : { recording });
@@ -162,6 +170,7 @@ export const turnChangingFiles = async (
   const opened = openWindow(addressOf(await hostIdOf(host), sessionId()), 900, { width });
   await expect.element(messageBoxIn(opened.window)).toBeVisible();
   await setAsRecorded(host, sessionId(), opened.window, recording);
+  await beforeTheMessage();
   await sendIn(opened.window, await commands.recordedMessage(recording));
   await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
   await commands.changeRepository(folder, changes);

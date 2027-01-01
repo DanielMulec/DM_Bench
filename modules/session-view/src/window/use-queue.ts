@@ -87,14 +87,19 @@ export const useQueue = (
     return waiting[to === "up" ? at - 1 : at + 1]?.id;
   };
 
+  const sendAtOnce = (id: QueuedMessageId) => {
+    onFailed(undefined);
+    sendNow(id);
+  };
+
   const actions: QueueActions = {
     busy,
     editing,
     requestOpen,
     sendNowDoes: (message) => sendNowDoesOf(message, { harness, record, stopAsked }),
     onSendNow: (id) => {
-      onFailed(undefined);
-      sendNow(id);
+      field.current?.focus();
+      sendAtOnce(id);
     },
     onEdit: (message) => {
       onFailed(undefined);
@@ -109,7 +114,10 @@ export const useQueue = (
       cancelEdit();
       field.current?.focus();
     },
-    onRemove: (id) => void change({ _tag: "Remove", id }, () => remove(id)),
+    onRemove: (id) => {
+      field.current?.focus();
+      void change({ _tag: "Remove", id }, () => remove(id));
+    },
     onMove: (id, to) =>
       void change({ _tag: "Move", id, to, neighbourId: neighbourOf(id, to) }, () =>
         move({ id, to }),
@@ -139,7 +147,7 @@ export const useQueue = (
       first.id !== editing &&
       sendNowDoesOf(first, { harness, record, stopAsked }) !== "waitsForTheStop";
     if (canGo && !event.repeat) {
-      actions.onSendNow(first.id);
+      sendAtOnce(first.id);
     }
   });
   // oxlint-disable-next-line dm-bench/no-use-effect -- listens for the key wherever in the page the focus is

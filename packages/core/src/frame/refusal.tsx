@@ -28,7 +28,7 @@ export const problemText = (problem: Problem): string => {
     case "NotCopied":
       return text("problem.notCopied");
     case "HostUnreachable":
-      return text("problem.hostUnreachable", { detail: problem.detail });
+      return text("problem.hostUnreachable");
   }
 };
 

@@ -16,7 +16,7 @@ export type Problem =
   | { readonly _tag: "ProjectGone" }
   | { readonly _tag: "RenameRefused"; readonly reason: RenameRefusal }
   | { readonly _tag: "NotCopied" }
-  | { readonly _tag: "HostUnreachable"; readonly detail: string };
+  | { readonly _tag: "HostUnreachable" };
 
 export type SettingsAt =
   | { readonly _tag: "Bench" }
@@ -42,6 +42,12 @@ export type WindowState =
     };
 
 export const connecting: WindowState = { _tag: "Connecting" };
+
+export const onceReachedAgain = (state: WindowState): WindowState =>
+  state._tag === "Connected" &&
+  Option.exists(state.refusal, ({ _tag }) => _tag === "HostUnreachable")
+    ? { ...state, refusal: Option.none() }
+    : state;
 
 export interface OpenSession {
   readonly session: HeldSession;
@@ -106,6 +112,6 @@ export const problemOf = (failure: Failure): Problem => {
     case "RequestIdUsed":
       return { _tag: "RequestIdUsed" };
     case "RpcClientError":
-      return { _tag: "HostUnreachable", detail: failure.message };
+      return { _tag: "HostUnreachable" };
   }
 };

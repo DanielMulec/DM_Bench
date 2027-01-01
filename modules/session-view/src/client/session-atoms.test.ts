@@ -1,6 +1,8 @@
 import { nothingUnsent, WindowClient } from "@dm-bench/core/client";
 import type { UnsentDraft } from "@dm-bench/core/client";
 import {
+  ChangedTurns,
+  HarnessDeclarations,
   HostId,
   ImageId,
   ProjectId,
@@ -11,6 +13,8 @@ import {
   SessionItem,
   SessionItemId,
   SessionQueue,
+  SessionSettings,
+  SettingsOfSession,
   StoredImage,
   Turn,
   TurnConversation,
@@ -32,7 +36,7 @@ import {
   Stream,
   SubscriptionRef,
 } from "effect";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
@@ -84,6 +88,30 @@ const messageItem = (id: string, queuedAs: QueuedMessageId | null = null) =>
     content: new UserMessage({ text: "Hello", sentBy: "window", queuedAs }),
   });
 
+const followedStream = <A>() => {
+  const openings: Array<Queue.Queue<A, RpcClientError.RpcClientError>> = [];
+  let openNow = 0;
+  return {
+    openings,
+    openNow: () => openNow,
+    lose: () =>
+      Effect.runPromise(Queue.fail(openings.at(-1) ?? expect.fail("Nothing is open."), lost)),
+    stream: Stream.unwrap(
+      Effect.gen(function* () {
+        const told = yield* Queue.unbounded<A, RpcClientError.RpcClientError>();
+        openings.push(told);
+        openNow += 1;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            openNow -= 1;
+          }),
+        );
+        return Stream.fromQueue(told);
+      }),
+    ),
+  };
+};
+
 const windowReading = () => {
   const kept = Deferred.makeUnsafe<UnsentDraft>();
   const cleared: Array<string> = [];
@@ -97,6 +125,8 @@ const windowReading = () => {
   const sentNow: Effect.Effect<SendNowOutcome, SendRefused> = Effect.succeed("sent");
   const answer = { next: answeredMessage, stop: answered, resume: answered, now: sentNow };
   const resumed: Array<{ readonly requestId: string }> = [];
+  const settings = followedStream<SettingsOfSession>();
+  const changedTurns = followedStream<ChangedTurns>();
   const window: WindowClient["Service"] = Object.assign(Object.create(null), {
     unsent: {
       kept: () => Deferred.await(kept),
@@ -119,6 +149,8 @@ const windowReading = () => {
             return "changed" as const;
           }),
         OpenSession: () => Stream.fromQueue(updates),
+        OpenSessionSettings: () => settings.stream,
+        OpenChangedTurns: () => changedTurns.stream,
         StopTurn: () => answer.stop,
         ResumeQueue: (asked: { readonly requestId: string }) =>
           Effect.suspend(() => {
@@ -132,6 +164,7 @@ const windowReading = () => {
   });
   return {
     answer,
+    changedTurns,
     cleared,
     connectionOpen,
     edits,
@@ -139,6 +172,7 @@ const windowReading = () => {
     layer: Layer.succeed(WindowClient)(window),
     resumed,
     sent,
+    settings,
     updates,
   };
 };
@@ -329,6 +363,160 @@ describe("Send now that the Host refuses", () => {
 
     await expect.poll(() => registry.get(atoms.queue.notice)).toBe(told);
     expect(registry.get(atoms.notSent)).toBeUndefined();
+  });
+});
+
+const settingsAt = (revision: number) =>
+  new SettingsOfSession({
+    settings: new SessionSettings({ permissionMode: "askForApproval", plan: false }),
+    declared: new HarnessDeclarations({ permissionModes: [], plan: true }),
+    revision,
+  });
+
+const changedIn = (notARepository: boolean) => new ChangedTurns({ turns: [], notARepository });
+
+const settingsAndChangesFollowed = async () => {
+  const window = onAClock();
+  const { atoms, changedTurns, registry, settings } = window;
+  const closes = {
+    settings: registry.mount(atoms.settings),
+    changedTurns: registry.mount(atoms.changedTurns),
+  };
+  await expect.poll(() => [settings.openings.length, changedTurns.openings.length]).toEqual([1, 1]);
+  const loseBoth = async () => {
+    await settings.lose();
+    await changedTurns.lose();
+    await expect.poll(() => [settings.openNow(), changedTurns.openNow()]).toEqual([0, 0]);
+  };
+  const shown = () => ({
+    settings: AsyncResult.getOrElse(registry.get(atoms.settings), () => undefined),
+    changedTurns: AsyncResult.getOrElse(registry.get(atoms.changedTurns), () => undefined),
+  });
+  return { ...window, closes, loseBoth, shown };
+};
+
+describe("what a Session is set to and its Turns that changed files", () => {
+  it("stay as last told while the connection is lost, and are followed again, each once, when it is back", async () => {
+    const { changedTurns, loseBoth, pass, settings, shown } = await settingsAndChangesFollowed();
+    const first = { settings: settingsAt(1), changedTurns: changedIn(false) };
+    Queue.offerUnsafe(settings.openings[0] ?? expect.fail(), first.settings);
+    Queue.offerUnsafe(changedTurns.openings[0] ?? expect.fail(), first.changedTurns);
+    await expect.poll(shown).toEqual(first);
+
+    for (const times of [2, 3]) {
+      await loseBoth();
+      expect(shown()).toEqual(first);
+      await expect
+        .poll(async () => {
+          await pass(1);
+          return [settings.openings.length, changedTurns.openings.length];
+        })
+        .toEqual([times, times]);
+      expect([settings.openNow(), changedTurns.openNow()]).toEqual([1, 1]);
+    }
+
+    const later = { settings: settingsAt(2), changedTurns: changedIn(true) };
+    Queue.offerUnsafe(settings.openings[2] ?? expect.fail(), later.settings);
+    Queue.offerUnsafe(changedTurns.openings[2] ?? expect.fail(), later.changedTurns);
+    await expect.poll(shown).toEqual(later);
+  });
+
+  it.each(["settings", "changedTurns"] as const)(
+    "are not opened again where the view let go of its %s while the connection was lost, and closed where it does while they are open",
+    async (left) => {
+      const { closes, loseBoth, pass, ...window } = await settingsAndChangesFollowed();
+      const other = left === "settings" ? "changedTurns" : "settings";
+      await loseBoth();
+
+      closes[left]();
+      await expect.poll(() => window.registry.getNodes().has(window.atoms[left])).toBe(false);
+      await expect
+        .poll(async () => {
+          await pass(1);
+          return window[other].openings.length;
+        })
+        .toBe(2);
+
+      expect(window[left].openings).toHaveLength(1);
+      closes[other]();
+      await expect.poll(window[other].openNow).toBe(0);
+      await pass(5);
+      expect(window[other].openings).toHaveLength(2);
+    },
+  );
+});
+
+const behindIt = QueuedMessageId.make("00000000-0000-4000-8000-000000000004");
+
+const holdingQueue = (
+  waiting: ReadonlyArray<QueuedMessageId>,
+  items: ReadonlyArray<SessionItem> = [],
+) =>
+  sessionHolding({
+    items,
+    queue: new SessionQueue({ held: false, messages: waiting.map(queuedMessage) }),
+  });
+
+const waitingInTheView = async () => {
+  const window = onAClock();
+  const { answer, atoms, registry, updates } = window;
+  answer.now = Effect.succeed("waitsInFront");
+  registry.mount(atoms.queue.followQueue);
+  registry.mount(atoms.queue.sendNow);
+  registry.mount(atoms.record);
+  const holds = async (...held: Parameters<typeof holdingQueue>) => {
+    const whole = holdingQueue(...held);
+    Queue.offerUnsafe(updates, whole);
+    await expect
+      .poll(() => AsyncResult.getOrElse(registry.get(atoms.record), () => undefined)?.queue)
+      .toBe(whole.queue);
+  };
+  await holds([behindIt, queued]);
+  return { ...window, holds, told: () => registry.get(atoms.queue.notice) };
+};
+
+describe("the notice that a Queued Message moved to the front", () => {
+  it.each([
+    { how: "ran", waiting: [behindIt], items: [messageItem("by-the-host", queued)] },
+    { how: "was removed", waiting: [behindIt], items: [] },
+    { how: "was the last one to leave", waiting: [], items: [] },
+  ])("stays while that message waits, and goes once it $how", async ({ items, waiting }) => {
+    const { atoms, holds, registry, told } = await waitingInTheView();
+    registry.set(atoms.queue.sendNow, queued);
+    await expect.poll(told).toBe("waitsInFront");
+
+    await holds([queued, behindIt]);
+    expect(told()).toBe("waitsInFront");
+    await holds([queued]);
+    expect(told()).toBe("waitsInFront");
+    await holds(waiting, items);
+
+    expect(told()).toBeUndefined();
+  });
+
+  it("is not told where the message left the queue before the Host's answer came", async () => {
+    const { answer, atoms, holds, registry, told } = await waitingInTheView();
+    const answers = Deferred.makeUnsafe<void>();
+    answer.now = Effect.as(Deferred.await(answers), "waitsInFront");
+    registry.set(atoms.queue.sendNow, queued);
+    await expect.poll(() => registry.get(atoms.queue.busy).has(queued)).toBe(true);
+    await holds([behindIt]);
+
+    Deferred.doneUnsafe(answers, Effect.void);
+
+    await expect.poll(() => registry.get(atoms.queue.busy).has(queued)).toBe(false);
+    expect(told()).toBeUndefined();
+  });
+
+  it("leaves another notice that took its place as the message goes", async () => {
+    const { atoms, holds, registry, told } = await waitingInTheView();
+    registry.set(atoms.queue.sendNow, queued);
+    await expect.poll(told).toBe("waitsInFront");
+    registry.set(atoms.queue.notice, "alreadySent");
+
+    await holds([behindIt]);
+
+    expect(told()).toBe("alreadySent");
   });
 });
 

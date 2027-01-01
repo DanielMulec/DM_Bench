@@ -38,7 +38,6 @@ export type QueueNotChanged =
   | {
       /** A Clear all, one of whose answers was lost: it came to nothing only while one of `ids` waits. */
       readonly _tag: "NotAllAnswered";
-      readonly detail: string;
       readonly ids: ReadonlyArray<QueuedMessageId>;
     };
 

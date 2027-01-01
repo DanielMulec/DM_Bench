@@ -907,11 +907,11 @@ describe("the next Queued Message after a restart, before the Harness has declar
       notSent: undeclared,
     },
     {
-      name: "fails where it has a Model and the Harness gives no answer",
+      name: "starts its Turn on its Model where the Harness gives no answer",
       text: "On the big one.",
       picks: picksTheBigOne,
       answer: null,
-      notSent: undeclared,
+      notSent: null,
     },
     {
       name: "starts its Turn where it has no picks and the Harness gives no answer",

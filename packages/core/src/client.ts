@@ -3,7 +3,7 @@
  * 0012).
  */
 export { askAgainOnceBack } from "./client/asking-again.ts";
-export { connectToHost, linkToHost } from "./client/connection.ts";
+export { connectToHost, linkToHost, whileConnectionLost } from "./client/connection.ts";
 export type { HostClient } from "./client/connection.ts";
 export { hostImagesOf } from "./client/images.ts";
 export type { ImageFailure } from "./client/images.ts";

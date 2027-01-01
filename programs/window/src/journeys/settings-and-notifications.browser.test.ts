@@ -674,7 +674,7 @@ describe("the switch for notifications", () => {
 
     await expect
       .element(window.getByRole("alert"))
-      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+      .toHaveTextContent(text("problem.hostUnreachable"));
     await expectSwitchShows(window, true);
   });
 });
@@ -916,7 +916,7 @@ describe("the Settings page", () => {
 
     await expect
       .element(window.getByRole("alert"))
-      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+      .toHaveTextContent(text("problem.hostUnreachable"));
     await expectOn(shown, true);
   });
 
@@ -1045,7 +1045,7 @@ describe("the Settings page", () => {
 
     await expect
       .element(window.getByRole("alert"))
-      .toMatchTextContent(text("problem.hostUnreachable", { detail: "" }));
+      .toHaveTextContent(text("problem.hostUnreachable"));
     await expect.element(shown).toHaveTextContent(text("settings.idleTime.30"));
   });
 
