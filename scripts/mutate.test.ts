@@ -1,11 +1,24 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text as textOf } from "node:stream/consumers";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+
+import { guardFile } from "./mutate/guard.ts";
 
 const mutate = join(import.meta.dirname, "mutate.ts");
 const source = "export const limit = 10;\nexport const name = 'limit';\n";
@@ -25,7 +38,7 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-const copiesKept = () => readdirSync(folder).filter((name) => name.startsWith("dm-bench-mutate-"));
+const copiesKept = () => readdirSync(folder).filter((name) => name.includes("dm-bench-mutate-"));
 const sourceNow = () => readFileSync(join(folder, "source.ts"), "utf8");
 const node = (script: string) => [process.execPath, "-e", script];
 const readsSource = 'const text = require("node:fs").readFileSync("source.ts", "utf8");';
@@ -44,16 +57,19 @@ const ignoresSigterm = node(`process.on("SIGTERM", () => {}); ${standsStillOnceB
 const raisesTheLimit = mutation("raises the limit", "limit = 10", "limit = 11");
 const renames = mutation("renames it", "name = 'limit'", "name = 'other'");
 
+const { CI: _ci, DM_BENCH_SOLO_LOCK_HELD: _held, ...outside } = process.env;
+
 const start = (
   mutations: unknown,
   command: ReadonlyArray<string>,
   options: ReadonlyArray<string> = [],
+  environment: Record<string, string> = { DM_BENCH_SOLO_LOCK_HELD: "1" },
 ) => {
   writeFileSync(join(folder, "list.json"), JSON.stringify(mutations));
   const child = spawn(process.execPath, [mutate, "list.json", ...options, "--", ...command], {
     cwd: folder,
     detached: true,
-    env: { ...process.env, DM_BENCH_SOLO_LOCK_HELD: "1", TMPDIR: folder },
+    env: { ...outside, TMPDIR: folder, ...environment },
     stdio: "pipe",
   });
   children.push(child);
@@ -119,6 +135,117 @@ describe("scripts/mutate.ts", { timeout: 60_000 }, () => {
     expect(code).toBe(2);
   });
 
+  it("runs nothing where an old text overlaps itself, or a link leads out of the folder", async () => {
+    const elsewhere = mkdtempSync(join(tmpdir(), "dm-bench-mutate-elsewhere-"));
+    const theirs = join(elsewhere, "theirs.ts");
+    writeFileSync(theirs, source);
+    symlinkSync(theirs, join(folder, "linked.ts"));
+    symlinkSync(elsewhere, join(folder, "linked"));
+    writeFileSync(join(folder, "overlap.ts"), "aaa");
+    const list = [
+      mutation("overlaps", "aa", "b", "overlap.ts"),
+      mutation("is a link", "limit = 10", "limit = 11", "linked.ts"),
+      mutation("is in a linked folder", "limit = 10", "limit = 11", "linked/theirs.ts"),
+    ];
+
+    const { code, errors } = await start(list, testsTheLimit).ended;
+    const theirsNow = readFileSync(theirs, "utf8");
+    rmSync(elsewhere, { recursive: true });
+
+    expect(errors).toContain('"overlaps": the old text is 2 times in overlap.ts, not once');
+    expect(errors).toContain('"is a link": linked.ts is outside this checkout');
+    expect(errors).toContain('"is in a linked folder": linked/theirs.ts is outside this checkout');
+    expect(code).toBe(2);
+    expect(theirsNow).toBe(source);
+  });
+
+  it("breaks the file a link in the folder leads to, and keeps the link and the file's mode", async () => {
+    symlinkSync("source.ts", join(folder, "linked.ts"));
+    chmodSync(join(folder, "source.ts"), 0o755);
+
+    const { code } = await start(
+      [mutation("follows", "limit = 10", "limit = 11", "linked.ts")],
+      testsTheLimit,
+    ).ended;
+
+    expect(code).toBe(0);
+    expect(readFileSync(join(folder, "linked.ts"), "utf8")).toBe(source);
+    expect(statSync(join(folder, "source.ts")).mode % 0o1000).toBe(0o755);
+    expect(readdirSync(folder).toSorted()).toEqual(["linked.ts", "list.json", "source.ts"]);
+  });
+
+  it("makes no mutation whose old text the unbroken run changed", async () => {
+    const doublesTheLimit = node(
+      `require("node:fs").appendFileSync("source.ts", "// limit = 10\\n"); console.error("ran")`,
+    );
+
+    const { code, errors, output } = await start([raisesTheLimit], doublesTheLimit).ended;
+
+    expect(errors.match(/ran/gu)).toHaveLength(1);
+    expect(errors).toContain('"raises the limit": the old text is 2 times in source.ts, not once');
+    expect(output).toContain("ERROR raises the limit (source.ts)");
+    expect(code).toBe(1);
+    expect(sourceNow()).toBe(`${source}// limit = 10\n`);
+  });
+
+  it("makes the same mutation again and again, each in place for the whole of its tests", async () => {
+    const looksTwice = node(
+      `const read = () => require("node:fs").readFileSync("source.ts", "utf8").includes("limit = 10");
+      const first = read(); setTimeout(() => { process.exitCode = !first && !read() ? 1 : 0; }, 300);`,
+    );
+
+    const { code, output } = await start(
+      [raisesTheLimit, raisesTheLimit, raisesTheLimit],
+      looksTwice,
+    ).ended;
+
+    expect(output).toContain("3 of 3 mutations killed.");
+    expect(code).toBe(0);
+    expect(copiesKept()).toEqual([]);
+    expect(sourceNow()).toBe(source);
+  });
+
+  it("runs nothing once it is stopped while it waits for the solo lock", async () => {
+    const lock = join(folder, "lock");
+    const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+    children.push(holder);
+    mkdirSync(lock);
+    writeFileSync(join(lock, "pid"), `${holder.pid}\n`);
+    const { child, ended } = start([raisesTheLimit], node('console.error("the tests ran")'), [], {
+      DM_BENCH_SOLO_LOCK: lock,
+    });
+    await once(child.stderr, "data");
+
+    child.kill("SIGTERM");
+    const { code, errors } = await ended;
+
+    expect(code).toBe(143);
+    expect(errors).toContain("Waiting for the solo lock");
+    expect(errors).not.toContain("the tests ran");
+    expect(readFileSync(join(lock, "pid"), "utf8")).toBe(`${holder.pid}\n`);
+  });
+
+  it("looks at the files only once it has the solo lock", async () => {
+    const lock = join(folder, "lock");
+    const holder = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+    children.push(holder);
+    mkdirSync(lock);
+    writeFileSync(join(lock, "pid"), `${holder.pid}\n`);
+    writeFileSync(join(folder, "source.ts"), source.replace("limit = 10", "limit = 11"));
+    const { child, ended } = start([raisesTheLimit], testsTheLimit, [], {
+      DM_BENCH_SOLO_LOCK: lock,
+    });
+    await once(child.stderr, "data");
+
+    writeFileSync(join(folder, "source.ts"), source);
+    holder.kill("SIGKILL");
+    const { code, output } = await ended;
+
+    expect(output).toContain("KILLED raises the limit (source.ts)");
+    expect(code).toBe(0);
+    expect(existsSync(lock)).toBe(false);
+  });
+
   it("refuses a list of another shape, an empty one, and tests that fail unbroken", async () => {
     const shapeless = await start([{ name: "no file", old: "a", new: "b" }], testsTheLimit).ended;
     const empty = await start([], testsTheLimit).ended;
@@ -157,6 +284,21 @@ describe("scripts/mutate.ts", { timeout: 60_000 }, () => {
     await expect.poll(copiesKept, { timeout: 10_000 }).toEqual([]);
   });
 
+  it("goes no further where it cannot put the file back, which its guard then does", async () => {
+    const locksTheFolder = node(
+      `${readsSource} if (!text.includes("limit = 10")) {
+        console.error("broken"); require("node:fs").mkdirSync(".source.ts." + require("node:fs").readdirSync(".").find((name) => name.startsWith("dm-bench-mutate-")));
+      }`,
+    );
+
+    const { code, errors, output } = await start([raisesTheLimit, renames], locksTheFolder).ended;
+
+    expect(errors.match(/broken/gu)).toHaveLength(1);
+    expect(output).toBe("");
+    expect(code).toBe(1);
+    await expect.poll(sourceNow, { timeout: 10_000 }).toBe(source);
+  });
+
   it("ends tests that do not end by themselves, and counts them as an error", async () => {
     const { code, errors, output } = await start([raisesTheLimit], ignoresSigterm, ["--limit", "1"])
       .ended;
@@ -168,11 +310,58 @@ describe("scripts/mutate.ts", { timeout: 60_000 }, () => {
     expect(sourceNow()).toBe(source);
   });
 
-  it.each(["0", "-1", "soon"])("refuses %j as the limit", async (limit) => {
+  it.each(["0", "-1", "soon", "Infinity", "2147484"])("refuses %j as the limit", async (limit) => {
     const { code, errors } = await start([raisesTheLimit], testsTheLimit, [`--limit=${limit}`])
       .ended;
 
     expect(errors).toContain("--limit is no number of seconds");
     expect(code).toBe(2);
+  });
+});
+
+describe("the guard of a broken file", { timeout: 30_000 }, () => {
+  const [before, broken] = [Buffer.from("before"), Buffer.from("broken")];
+  const restoreGuard = join(import.meta.dirname, "mutate/restore-guard.ts");
+
+  /** Runs a guard whose runner dies at once, with `now` in the file; gives what is there after it. */
+  const afterADeath = async (now: string) => {
+    const kept = join(folder, "dm-bench-mutate-kept");
+    const file = join(folder, "file.ts");
+    mkdirSync(kept);
+    writeFileSync(join(kept, "before"), before);
+    writeFileSync(join(kept, "broken"), broken);
+    writeFileSync(file, now);
+    writeFileSync(join(folder, ".file.ts.dm-bench-mutate-kept"), "half a fi");
+    const guard = spawn(process.execPath, [restoreGuard, file, kept], {
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    children.push(guard);
+    await once(guard, "exit");
+    return { file: readFileSync(file, "utf8"), copies: copiesKept() };
+  };
+
+  it("puts a broken file back, leaves one that is back already, and clears up", async () => {
+    expect(await afterADeath("broken")).toEqual({ file: "before", copies: [] });
+    expect(await afterADeath("before")).toEqual({ file: "before", copies: [] });
+  });
+
+  it("leaves a file it does not know as it is, and keeps the copies then", async () => {
+    expect(await afterADeath("edited")).toEqual({
+      file: "edited",
+      copies: ["dm-bench-mutate-kept"],
+    });
+  });
+
+  it("has ended, with its copies removed, once it is disarmed", async () => {
+    const file = join(folder, "file.ts");
+    writeFileSync(file, broken);
+
+    const guard = await guardFile(file, before, broken);
+    const kept = join(tmpdir(), guard.writer);
+    const guarded = existsSync(kept);
+    await guard.disarm();
+
+    expect([guarded, existsSync(kept)]).toEqual([true, false]);
+    expect(readFileSync(file, "utf8")).toBe("broken");
   });
 });

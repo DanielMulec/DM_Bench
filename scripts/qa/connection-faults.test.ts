@@ -27,8 +27,12 @@ let host: WebSocketRoute | undefined;
 let heard: Array<unknown> = [];
 
 const told = () => page.evaluate<unknown>("globalThis.told");
-const sends = (...messages: ReadonlyArray<object>) =>
-  page.evaluate(`socket.send(${JSON.stringify(JSON.stringify(messages))})`);
+/** Has the page send the messages, and waits until the stand-in has them. */
+const sends = async (...messages: ReadonlyArray<object>) => {
+  const before = heard.length;
+  await page.evaluate(`socket.send(${JSON.stringify(JSON.stringify(messages))})`);
+  await expect.poll(() => heard.slice(before)).toEqual([messages]);
+};
 const answers = (...ids: ReadonlyArray<string>) => host?.send(JSON.stringify(ids.map(reply)));
 
 beforeAll(async () => {
@@ -66,7 +70,6 @@ afterEach(async () => {
 describe("the faults of the Window's connection", () => {
   it("let every message through while none is asked for", async () => {
     await sends(request("1", "OpenList"));
-    await expect.poll(() => heard).toEqual([[request("1", "OpenList")]]);
 
     answers("1", "2");
 
@@ -97,7 +100,7 @@ describe("the faults of the Window's connection", () => {
     await expect.poll(told).toEqual(["2"]);
 
     expect(await faults.release()).toBe(1);
-    expect(await told()).toEqual(["2", "1"]);
+    await expect.poll(told).toEqual(["2", "1"]);
   });
 
   it("drop the open connection, and never hand over what was held on it", async () => {
@@ -139,6 +142,19 @@ describe("the faults of the Window's connection", () => {
     ]);
   });
 
+  it("hold and release once where two snippets asked for them before the page is loaded again", async () => {
+    const again = await faultsOn(page);
+    await again.hold("OpenList");
+    await page.reload();
+    await page.evaluate(connecting);
+    await sends(request("1", "OpenList"));
+    answers("1", "2");
+    await expect.poll(told).toEqual(["2"]);
+
+    expect(await again.release()).toBe(1);
+    await expect.poll(told).toEqual(["2", "1"]);
+  });
+
   it("stay as they are for the next snippet, whose page is not loaded again", async () => {
     await faults.hold("OpenList");
     await sends(request("1", "OpenList"));
@@ -148,6 +164,6 @@ describe("the faults of the Window's connection", () => {
     const again = await faultsOn(page);
 
     expect(await again.release()).toBe(1);
-    expect(await told()).toEqual(["2", "1"]);
+    await expect.poll(told).toEqual(["2", "1"]);
   });
 });

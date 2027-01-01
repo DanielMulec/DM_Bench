@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { smallModel } from "../../src/host.ts";
 import type { Entry } from "../../src/recordings.ts";
-import { claudeCodesOwnFolder } from "../claude-folder.ts";
+import { claudeCodesOwnFolder } from "../own-folders.ts";
 import { cheapestModel } from "../journey.ts";
 import { heldOf } from "../held.ts";
 import { titlesOf } from "../journey-steps.ts";

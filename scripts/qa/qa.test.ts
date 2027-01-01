@@ -1,13 +1,23 @@
 import { harnessNames } from "@dm-bench/lint-rules/harness-names";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { chromium } from "playwright";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
+  builtLastIn,
   describeEnding,
   portIn,
+  shellAndHostIn,
   shellNamedIn,
   startCommand,
   targetOf,
@@ -29,31 +39,54 @@ afterEach(() => {
 const seen = (pid: number, command: string) => ({ pid, command, started: "Thu Jan 1 1970" });
 const root = seen(1, "node development-copy.ts");
 const shell = seen(2, "/x/Electron.app/Contents/MacOS/Electron /x/programs/shell");
-const host = seen(3, "node /x/programs/shell/../host/src/main.ts --port 0");
-const realHost = seen(4, "node /x/programs/host/src/main.ts --port 0");
+const host = seen(3, "/x/Electron /x/programs/host/src/main.ts --port 0");
 
 describe("a QA run's folder", () => {
   it("keeps the copy started last", () => {
     const run = openRunFolder(join(folder, "run"), folder);
     const before = run.started();
 
-    run.noteStarted({ root, log: "a.log", shell: 2 });
+    run.noteStarted({ root, log: "a.log" });
+    run.noteStarted({ root, log: "a.log", shell, host });
 
     expect(before).toBeUndefined();
     expect(openRunFolder(join(folder, "run"), folder).started()).toEqual({
       root,
       log: "a.log",
-      shell: 2,
+      shell,
+      host,
     });
+    expect(readdirSync(join(folder, "run")).toSorted()).toEqual([
+      "data",
+      "logs",
+      "shots",
+      "started.json",
+    ]);
   });
 
-  it("is refused at or in the Installed Copy's Data Folder, also through a link", () => {
-    mkdirSync(join(folder, ".dmbench"));
-    symlinkSync(join(folder, ".dmbench"), join(folder, "link"));
+  it("is refused at or in the Installed Copy's Data Folder, also through a link, with nothing made", () => {
+    const installed = join(folder, ".dmbench");
+    mkdirSync(installed);
+    symlinkSync(installed, join(folder, "link"));
+    mkdirSync(join(folder, "run"));
+    symlinkSync(installed, join(folder, "run", "logs"));
 
-    for (const named of [".dmbench", ".dmbench/qa", "link", "link/qa"]) {
+    for (const named of [".dmbench", ".dmbench/qa", "link", "link/qa/deep", "run"]) {
       expect(() => openRunFolder(join(folder, named), folder), named).toThrow(/Installed Copy/u);
     }
+
+    expect(readdirSync(installed)).toEqual([]);
+    expect(readdirSync(join(folder, "run"))).toEqual(["logs"]);
+  });
+
+  it("is refused where a link in it leads to nothing, or its record is a link", () => {
+    symlinkSync(join(folder, ".dmbench"), join(folder, "link"));
+    mkdirSync(join(folder, "run"));
+    symlinkSync(join(folder, "elsewhere.json"), join(folder, "run", "started.json"));
+
+    expect(() => openRunFolder(join(folder, "link", "qa"), folder)).toThrow(/leads to nothing/u);
+    expect(() => openRunFolder(join(folder, "run"), folder)).toThrow(/record is a link/u);
+    expect(readdirSync(folder).toSorted()).toEqual(["link", "run"]);
   });
 });
 
@@ -73,14 +106,35 @@ describe("a Development Copy for QA", () => {
     ]);
   });
 
-  it.each(["--data-folder=/elsewhere", "--data-folder", "elsewhere"])(
-    "is not started with %j, which could name another Data Folder",
-    (given) => {
-      expect(() => startCommand("/run/data", ["--no-modules", given], () => "")).toThrow(
-        /Data Folder is `data`/u,
-      );
-    },
-  );
+  it.each([
+    "--data-folder=/elsewhere",
+    "--data-folder",
+    "elsewhere",
+    "--visible",
+    "--remote-debugging-port=1",
+    "--no-modules=x",
+  ])("is not started with %j, which could name another Data Folder or show the Window", (given) => {
+    expect(() => startCommand("/run/data", ["--no-modules", given], () => "")).toThrow(
+      /Only --no-modules .*Data Folder is `data`/u,
+    );
+  });
+
+  it("is, as built last, the newest that is not still being built", () => {
+    const copyOf = (name: string, day: number) => {
+      const file = join(folder, name, "DM Bench.app/Contents/MacOS/Electron");
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "");
+      utimesSync(file, day * 86_400, day * 86_400);
+      return file;
+    };
+    copyOf("a.building-12", 4);
+    expect(() => builtLastIn(folder)).toThrow(/No Development Copy is built yet/u);
+    copyOf("a", 1);
+    const newest = copyOf("b", 3);
+    copyOf("c", 2);
+
+    expect(builtLastIn(folder)).toBe(newest);
+  });
 
   it("is found by its printed process and its debugging port", () => {
     writeFileSync(join(folder, "debugging-port"), "4711\n");
@@ -96,14 +150,38 @@ describe("a Development Copy for QA", () => {
   });
 
   it("has its Shell quit, and its Shell or its Host killed", () => {
-    const started = { root, log: "a.log", shell: 2 };
-    const tree = [root, shell, realHost];
+    const started = { root, log: "a.log", shell, host };
+    const tree = [root, shell, host];
 
-    expect(targetOf("quit", started, tree)).toBe(2);
-    expect(targetOf("quit", { root, log: "a.log" }, tree)).toBe(1);
-    expect(targetOf("crash the Shell", started, tree)).toBe(2);
-    expect(targetOf("crash the Host", started, tree)).toBe(4);
-    expect(() => targetOf("crash the Host", started, [root, shell])).toThrow(/no process/u);
+    expect(targetOf("quit", started, tree)).toBe(shell);
+    expect(targetOf("quit", { root, log: "a.log" }, tree)).toBe(root);
+    expect(targetOf("crash the Shell", started, tree)).toBe(shell);
+    expect(targetOf("crash the Host", started, tree)).toBe(host);
+  });
+
+  it("has no process signalled but the ones noted, also not a later one of the same id", () => {
+    const started = { root, log: "a.log", shell, host };
+    const laterOfThatId = { ...shell, started: "Fri Jan 2 1970" };
+    const namesTheHost = seen(5, `grep ${host.command}`);
+
+    expect(targetOf("quit", started, [laterOfThatId, host])).toBeUndefined();
+    expect(() => targetOf("crash the Shell", started, [laterOfThatId, host])).toThrow(
+      /no process/u,
+    );
+    expect(() => targetOf("crash the Host", started, [root, shell, namesTheHost])).toThrow(
+      /no process/u,
+    );
+  });
+
+  it("has for its Host the one its Shell started, and is up only with both", () => {
+    const row = (parent: number, each: typeof root) => ({ ...each, parent, zombie: false });
+    const others = [row(3, seen(5, `grep ${host.command}`)), row(2, seen(6, "node main.ts"))];
+    const rows = [row(0, root), row(1, shell), ...others];
+
+    expect(shellAndHostIn([...rows, row(2, host)], 2)).toEqual({ shell, host });
+    expect(shellAndHostIn(rows, 2)).toBeUndefined();
+    expect(shellAndHostIn([row(2, host)], 2)).toBeUndefined();
+    expect(shellAndHostIn([...rows, { ...row(2, host), zombie: true }], 2)).toBeUndefined();
   });
 
   it("says which processes outlived its end", () => {
@@ -111,6 +189,9 @@ describe("a Development Copy for QA", () => {
 
     expect(told).toContain("1 of the copy's 5 processes were left");
     expect(told).toContain(`left, and killed now: 3 ${host.command}`);
+    expect(
+      describeEnding("quit", { signalled: undefined, processes: 1, seconds: 1, left: [] }),
+    ).toContain("nothing was signalled, as the Shell had ended");
   });
 });
 
@@ -150,7 +231,7 @@ describe("the Window's screenshots and errors", () => {
 describe("what a QA run leaves on the Mac", () => {
   it("is told by the processes and temporary names of a run", () => {
     expect(isOfARun(shell)).toBe(true);
-    expect(isOfARun(realHost)).toBe(true);
+    expect(isOfARun(host)).toBe(true);
     expect(isOfARun({ command: "/Applications/DM Bench.app/Contents/MacOS/DM Bench" })).toBe(true);
     expect(isOfARun({ command: "vim /x/programs/host/src/modules.ts" })).toBe(false);
     for (const name of harnessNames) {

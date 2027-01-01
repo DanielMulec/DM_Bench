@@ -20,11 +20,16 @@ const PYTHON_INLINE = new RegExp(
   "g",
 );
 
+// A Python file started by its own path, without naming Python.
+const RUNS_A_SCRIPT = /(?:^|[;&|(\n])\s*[\w/.-]+\.py\b/;
+
 const pythonIn = (command: string): string[] => {
   const scripts: string[] = [];
+  const shellLines = command.replace(HEREDOC, "$1 $4\n");
+  const runsSome = RUNS_PYTHON.test(shellLines) || RUNS_A_SCRIPT.test(shellLines);
   const withoutHeredocs = command.replace(HEREDOC, (_, before, _quote, _tag, after, text) => {
     const line = `${before} ${after}`;
-    if (RUNS_PYTHON.test(line) || WRITES_PYTHON.test(line)) scripts.push(text);
+    if (RUNS_PYTHON.test(line) || (runsSome && WRITES_PYTHON.test(line))) scripts.push(text);
     return `${line}\n`;
   });
   for (const [, single, double] of withoutHeredocs.matchAll(PYTHON_INLINE))
@@ -147,9 +152,13 @@ const checks = (code: string): boolean =>
   CHECK.test(code.replace(/__name__\s*==/g, "").replace(/\bfor\s+[\w\s,()*]+?\s+in\b/g, ""));
 
 // `text.index(old)` fails where the old text is missing, but only for that one: a script that cuts
-// with it and replaces another text, written out in the call, is still unchecked.
+// with it and replaces another text, written out in the call, is still unchecked. `text.find(old)`
+// gives -1 there, which counts only where the script compares something by size.
+const ORDERS = /(?<![-<>])[<>](?![<>])/;
 const eachWasLookedFor = (code: string, replaced: string[]): boolean => {
-  const lookedFor = methodCalls(code, "index|find").map(({ given }) => given[0]);
+  const lookedFor = methodCalls(code, ORDERS.test(code) ? "index|find" : "index").map(
+    ({ given }) => given[0],
+  );
   return (
     lookedFor.length > 0 &&
     replaced.every((old) => lookedFor.includes(old) || !/^r?"S\d+"$/.test(old))

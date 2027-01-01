@@ -1,14 +1,22 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text as textOf } from "node:stream/consumers";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { describeHolder, isAbove } from "./solo/holder.ts";
-import { acquire, holderOf, release } from "./solo/lock.ts";
+import { acquire, holderOf, nameHolder, release, thisMachine, tryToTake } from "./solo/lock.ts";
 
 const solo = join(import.meta.dirname, "solo.ts");
 const endedPid = 2 ** 30;
@@ -41,6 +49,7 @@ const waiting = (meanwhile: (seconds: number) => void = () => undefined) => {
   let passed = 0;
   return {
     reports,
+    isRunning: thisMachine.isRunning,
     now: () => began + passed,
     sleep: async (millis: number) => {
       passed += millis;
@@ -104,6 +113,93 @@ describe("the solo lock", () => {
 
     expect(seconds).toBeGreaterThanOrEqual(10);
     expect(seconds).toBeLessThan(13);
+    expect(holderOf(lock)).toBe(11);
+  });
+
+  it("is waited for no longer once the wait is stopped, and is not taken then", async () => {
+    heldBy(process.pid);
+    const stopping = new AbortController();
+    const wait = waiting((seconds) => {
+      if (seconds === 3) {
+        release(lock, process.pid);
+        stopping.abort(new Error("stopped"));
+      }
+    });
+
+    await expect(acquire(lock, 11, wait, stopping.signal)).rejects.toThrow("stopped");
+    await expect(acquire(lock, 11, wait, stopping.signal)).rejects.toThrow("stopped");
+
+    expect(existsSync(lock)).toBe(false);
+  });
+});
+
+const { now } = thisMachine;
+const elevenSecondsOn = () => now() + 11_000;
+
+describe("the solo lock among several that wait", () => {
+  const alive = new Set([11, 22, 33]);
+  /** Tries for the lock as `pid`, and does `meanwhile` as it has learnt that a holder ended. */
+  const tries = (pid: number, meanwhile: () => void = () => undefined, clock = now) => {
+    let waits = [meanwhile];
+    return tryToTake(lock, pid, {
+      now: clock,
+      isRunning: (holder) => {
+        if (alive.has(holder)) {
+          return true;
+        }
+        const [does] = waits;
+        waits = [];
+        does?.();
+        return false;
+      },
+    });
+  };
+
+  it("stays with the one that took it over while another still saw the ended holder", () => {
+    heldBy(endedPid);
+    const taken: Record<string, boolean> = {};
+
+    taken["first"] = tries(11, () => {
+      taken["second"] = tries(22);
+      taken["third"] = tries(33);
+    });
+
+    expect(taken).toEqual({ first: false, second: true, third: false });
+    expect(holderOf(lock)).toBe(22);
+    expect(readdirSync(folder)).toEqual(["lock"]);
+  });
+
+  it("is cleared by one at a time, also once the one that cleared it before has died", () => {
+    heldBy(endedPid);
+    mkdirSync(`${lock}.clearing`);
+    writeFileSync(join(`${lock}.clearing`, "pid"), "22\n");
+
+    const whileOneClears = tries(11);
+    writeFileSync(join(`${lock}.clearing`, "pid"), `${endedPid}\n`);
+    const onceThatDied = tries(11);
+
+    expect([whileOneClears, onceThatDied]).toEqual([false, true]);
+    expect(holderOf(lock)).toBe(11);
+    expect(readdirSync(folder)).toEqual(["lock"]);
+  });
+
+  it("is not named by one that stood still between making it and naming itself", () => {
+    mkdirSync(lock);
+
+    const second = tries(22, undefined, elevenSecondsOn);
+    const first = nameHolder(lock, 11);
+    const third = tries(33, undefined, elevenSecondsOn);
+
+    expect([second, first, third]).toEqual([true, false, false]);
+    expect(holderOf(lock)).toBe(22);
+  });
+
+  it("is taken over from a file that names no process, and not from one just made", () => {
+    mkdirSync(lock);
+    writeFileSync(join(lock, "pid"), "");
+
+    expect(tries(11)).toBe(false);
+    expect(tries(11, undefined, elevenSecondsOn)).toBe(true);
     expect(holderOf(lock)).toBe(11);
   });
 });

@@ -12,11 +12,8 @@ import type { OptionPicks } from "@dm-bench/core/shapes";
 import { claudeCodeAdapter } from "../src/host.ts";
 import { isUuid } from "../src/uuid.ts";
 import type { AgentSdk } from "../src/host.ts";
-import {
-  claudeCodesOwnFolder,
-  conversationsFolderOf,
-  throwawayWorkingFolder,
-} from "./claude-folder.ts";
+import { conversationsFolderOf, throwawayWorkingFolder } from "./claude-folder.ts";
+import { claudeCodesOwnFolder } from "./own-folders.ts";
 import {
   awaitStartUp,
   deleteNow,

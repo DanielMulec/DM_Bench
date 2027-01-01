@@ -17,6 +17,12 @@ export const exitCodeOf = (signal: NodeJS.Signals): number => 128 + osConstants.
 
 export const endingSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
+const longestTimerMillis = 2 ** 31 - 1;
+
+/** Whether a timer can wait that long: https://nodejs.org/api/timers.html#settimeoutcallback-delay-args */
+export const isTimerLength = (millis: number): boolean =>
+  millis > 0 && millis <= longestTimerMillis;
+
 const treeBelow = async (pid: number | undefined): Promise<Map<string, SeenProcess>> => {
   const tree = new Map<string, SeenProcess>();
   addDescendants(await readProcesses(), pid, tree);
@@ -24,9 +30,9 @@ const treeBelow = async (pid: number | undefined): Promise<Map<string, SeenProce
 };
 
 /**
- * Runs a command to its end, in this process's group, and gives its exit code as a shell counts it.
- * It is handed each signal that asks this process to end, and a SIGTERM once `limitMillis` passed;
- * after that, or ten seconds later, all that is left of its processes is killed.
+ * Runs a command in this process's group and gives its exit code as a shell counts it. It is handed
+ * each ending signal, and a SIGTERM at `limitMillis`; ten seconds later at most, all of it is killed.
+ * Throws, with nothing started, where no timer can wait for `limitMillis`.
  */
 export const runToEnd = async (
   command: ReadonlyArray<string>,
@@ -35,6 +41,9 @@ export const runToEnd = async (
     ...options
   }: Pick<SpawnOptions, "cwd" | "env" | "stdio"> & { readonly limitMillis?: number } = {},
 ): Promise<number> => {
+  if (limitMillis !== undefined && !isTimerLength(limitMillis)) {
+    throw new RangeError(`No timer can wait for ${limitMillis} ms.`);
+  }
   const [program = "", ...args] = command;
   const child = spawn(program, args, { stdio: "inherit", ...options });
   const over = new AbortController();

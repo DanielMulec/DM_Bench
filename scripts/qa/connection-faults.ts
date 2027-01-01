@@ -31,6 +31,9 @@ interface Message {
 // Playwright gives the page this function's source alone, so it uses nothing from outside itself:
 // https://playwright.dev/docs/api/class-page#page-add-init-script
 const installFaults = (names: { readonly faults: string; readonly held: string }): void => {
+  if (names.faults in globalThis) {
+    return;
+  }
   const Real = globalThis.WebSocket;
   const open = new Set<WebSocket>();
   const cut = new WeakSet<WebSocket>();

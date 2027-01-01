@@ -202,4 +202,5 @@ export {
   harnessFilesNow,
   newHarnessFiles,
   newHarnessFilesOf,
+  removeNewHarnessFilesOf,
 } from "@dm-bench/harness-claude-code/leftovers";

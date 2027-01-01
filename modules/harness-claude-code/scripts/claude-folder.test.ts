@@ -1,16 +1,22 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Cause, Effect, Exit } from "effect";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
-import {
-  claudeCodesOwnFolder,
-  claudeCodesTemporaryFolder,
-  conversationsFolderOf,
-  throwawayWorkingFolder,
-} from "./claude-folder.ts";
+import { conversationsFolderOf, throwawayWorkingFolder } from "./claude-folder.ts";
+import { claudeCodesOwnFolder, claudeCodesTemporaryFolder } from "./own-folders.ts";
 
 /** Has the variable name `folder` until the test ends. */
 const names = (variable: "CLAUDE_CODE_TMPDIR" | "CLAUDE_CONFIG_DIR", folder: string) =>
@@ -46,6 +52,16 @@ const claudeFolderOfItsOwn = Effect.acquireRelease(
 
 const environmentOf = (id: string) => join(claudeCodesOwnFolder("session-env"), id);
 
+/** Has Claude Code's file of a conversation it holds in `workingFolder`, and its environment. */
+const converse = (workingFolder: string, startedIn = realpathSync(workingFolder)) => {
+  const id = randomUUID();
+  const conversations = conversationsFolderOf(workingFolder);
+  mkdirSync(conversations, { recursive: true });
+  mkdirSync(environmentOf(id), { recursive: true });
+  writeFileSync(join(conversations, `${id}.jsonl`), `{}\n${JSON.stringify({ cwd: startedIn })}\n`);
+  return { id, conversations };
+};
+
 describe("a live check's working folder", () => {
   it.effect(
     "goes with the conversations Claude Code kept of it, and leaves those of every other folder",
@@ -58,9 +74,7 @@ describe("a live check's working folder", () => {
         const { conversations, workingFolder } = yield* Effect.scoped(
           Effect.gen(function* () {
             const workingFolder = yield* throwawayWorkingFolder();
-            const conversations = conversationsFolderOf(workingFolder);
-            mkdirSync(conversations);
-            writeFileSync(join(conversations, "a-conversation.jsonl"), "{}\n");
+            const { conversations } = converse(workingFolder);
             return { conversations, workingFolder };
           }),
         );
@@ -73,37 +87,80 @@ describe("a live check's working folder", () => {
       }),
   );
 
-  it.effect(
-    "goes with its temporary files and what was kept of its conversations' environments",
-    () =>
-      Effect.gen(function* () {
-        yield* claudeFolderOfItsOwn;
-        const [withAConversation, withTemporaryFilesAlone, anothers] = [
-          randomUUID(),
-          randomUUID(),
-          randomUUID(),
-        ];
-        const anothersFiles = join(claudeCodesTemporaryFolder(), "-Users-someone-code-app");
-        mkdirSync(join(anothersFiles, anothers), { recursive: true });
-        for (const id of [withAConversation, withTemporaryFilesAlone, anothers]) {
-          mkdirSync(environmentOf(id), { recursive: true });
-        }
+  it.effect("goes with its conversations' temporary files, and leaves what tells no folder", () =>
+    Effect.gen(function* () {
+      yield* claudeFolderOfItsOwn;
+      const [withTemporaryFilesAlone, anothers] = [randomUUID(), randomUUID()];
+      for (const id of [withTemporaryFilesAlone, anothers]) {
+        mkdirSync(environmentOf(id), { recursive: true });
+      }
 
-        const temporaryFiles = yield* Effect.scoped(
+      const files = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { conversations, id } = converse(yield* throwawayWorkingFolder());
+          const files = join(claudeCodesTemporaryFolder(), basename(conversations));
+          mkdirSync(join(files, id, "tasks"), { recursive: true });
+          mkdirSync(join(files, withTemporaryFilesAlone, "tasks"), { recursive: true });
+          return files;
+        }),
+      );
+
+      assert.deepStrictEqual(readdirSync(files), [withTemporaryFilesAlone]);
+      assert.sameMembers(readdirSync(claudeCodesOwnFolder("session-env")), [
+        withTemporaryFilesAlone,
+        anothers,
+      ]);
+    }),
+  );
+
+  it.effect("leaves a conversation of another folder that Claude Code names alike", () =>
+    Effect.gen(function* () {
+      yield* claudeFolderOfItsOwn;
+
+      const { conversations, other } = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const workingFolder = yield* throwawayWorkingFolder();
+          converse(workingFolder);
+          const other = converse(
+            workingFolder,
+            realpathSync(workingFolder).replace("-live-", "/live/"),
+          );
+          return { conversations: other.conversations, other: other.id };
+        }),
+      );
+
+      assert.deepStrictEqual(readdirSync(conversations), [`${other}.jsonl`]);
+      assert.deepStrictEqual(readdirSync(claudeCodesOwnFolder("session-env")), [other]);
+    }),
+  );
+
+  it.effect("goes also where a conversation is gone already, and where one removal fails", () =>
+    Effect.gen(function* () {
+      yield* claudeFolderOfItsOwn;
+      const environments = claudeCodesOwnFolder("session-env");
+      const left: Array<string> = [];
+
+      const ended = yield* Effect.exit(
+        Effect.scoped(
           Effect.gen(function* () {
-            const conversations = conversationsFolderOf(yield* throwawayWorkingFolder());
-            const files = join(claudeCodesTemporaryFolder(), basename(conversations));
-            mkdirSync(conversations, { recursive: true });
-            writeFileSync(join(conversations, `${withAConversation}.jsonl`), "{}\n");
-            mkdirSync(join(files, withTemporaryFilesAlone, "tasks"), { recursive: true });
-            return files;
+            const workingFolder = yield* throwawayWorkingFolder();
+            const { conversations } = converse(workingFolder);
+            symlinkSync(join(workingFolder, "gone"), join(conversations, `${randomUUID()}.jsonl`));
+            left.push(workingFolder);
+            chmodSync(environments, 0o500);
           }),
-        );
+        ),
+      );
+      chmodSync(environments, 0o700);
+      const conversations = readdirSync(claudeCodesOwnFolder("projects")).flatMap((name) =>
+        readdirSync(join(claudeCodesOwnFolder("projects"), name)),
+      );
 
-        assert.isFalse(existsSync(temporaryFiles));
-        assert.deepStrictEqual(readdirSync(claudeCodesOwnFolder("session-env")), [anothers]);
-        assert.isTrue(existsSync(join(anothersFiles, anothers)));
-      }),
+      assert.match(Exit.isFailure(ended) ? Cause.pretty(ended.cause) : "", /EACCES|EPERM/u);
+      assert.isFalse(existsSync(left[0] ?? ""));
+      assert.lengthOf(conversations, 1);
+      assert.lengthOf(readdirSync(environments), 1);
+    }),
   );
 
   it.effect("leaves every environment and temporary file where it kept no conversation", () =>

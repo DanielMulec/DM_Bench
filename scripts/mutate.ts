@@ -1,8 +1,8 @@
 import { argv, cwd, exit, stderr, stdout } from "node:process";
 import { parseArgs } from "node:util";
 
-import { readMutations, tryMutation } from "./mutate/mutations.ts";
-import { endingSignals, exitCodeOf, runToEnd } from "./run-to-end.ts";
+import { problemsOf, readMutations, tryMutation } from "./mutate/mutations.ts";
+import { endingSignals, exitCodeOf, isTimerLength, runToEnd } from "./run-to-end.ts";
 import { holdSoloLock } from "./solo/hold.ts";
 
 const usage = `Proves that tests can fail: breaks a file, runs the tests and puts the file back, for each
@@ -19,11 +19,14 @@ const refuse = (reason: string): never => {
   return exit(2);
 };
 
+const reasonOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
 const attempt = <A>(work: () => A): A => {
   try {
     return work();
   } catch (error) {
-    return refuse(error instanceof Error ? error.message : String(error));
+    return refuse(reasonOf(error));
   }
 };
 
@@ -42,22 +45,38 @@ if (list === undefined || positionals.length > 1 || command.length === 0) {
 }
 
 const root = cwd();
-const mutations = attempt(() => readMutations(list ?? "", root));
+const mutations = attempt(() => readMutations(list ?? ""));
 
 const askedLimit = values.limit === undefined ? undefined : Number(values.limit) * 1000;
-if (askedLimit !== undefined && !(askedLimit > 0)) {
-  refuse(`--limit is no number of seconds: ${values.limit}`);
+if (askedLimit !== undefined && !isTimerLength(askedLimit)) {
+  refuse(`--limit is no number of seconds that a timer can wait: ${values.limit}`);
 }
 const longestUnbrokenMillis = 30 * 60_000;
 
 let stoppedBy: number | undefined;
+const stopping = new AbortController();
 for (const signal of endingSignals) {
   process.on(signal, () => {
     stoppedBy ??= exitCodeOf(signal);
+    stopping.abort();
   });
 }
-const env = await holdSoloLock();
-const runTests = (limitMillis: number) =>
+const exitIfStopped = () => {
+  if (stoppedBy !== undefined) {
+    exit(stoppedBy);
+  }
+};
+const env = await holdSoloLock(stopping.signal).catch((error: unknown) => {
+  exitIfStopped();
+  throw error;
+});
+exitIfStopped();
+const problems = problemsOf(mutations, root);
+if (problems.length > 0) {
+  refuse(problems.join("\n"));
+}
+const runTests = async (limitMillis: number) =>
+  stoppedBy ??
   runToEnd(command, {
     env,
     limitMillis,
@@ -67,9 +86,7 @@ const runTests = (limitMillis: number) =>
 const began = performance.now();
 const unbroken = await runTests(askedLimit ?? longestUnbrokenMillis);
 const limitMillis = askedLimit ?? Math.max(60_000, 5 * (performance.now() - began));
-if (stoppedBy !== undefined) {
-  exit(stoppedBy);
-}
+exitIfStopped();
 if (unbroken !== 0) {
   refuse(
     `The tests fail before any mutation, with ${unbroken}, so a failure would prove nothing: ${command.join(" ")}`,
@@ -78,10 +95,13 @@ if (unbroken !== 0) {
 
 let notKilled = 0;
 for (const mutation of mutations) {
-  const outcome = await tryMutation(mutation, root, () => runTests(limitMillis));
-  if (stoppedBy !== undefined) {
-    exit(stoppedBy);
-  }
+  const outcome = await tryMutation(
+    mutation,
+    root,
+    () => runTests(limitMillis),
+    (problem) => stderr.write(`${problem}\n`),
+  );
+  exitIfStopped();
   notKilled += outcome === "KILLED" ? 0 : 1;
   stdout.write(`${outcome} ${mutation.name} (${mutation.file})\n`);
 }

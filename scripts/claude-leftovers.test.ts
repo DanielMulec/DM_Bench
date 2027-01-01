@@ -1,5 +1,6 @@
 import { harnessFilesIn, harnessFilesNow } from "@dm-bench/host-program/test-modules";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -40,38 +41,55 @@ const leftovers = (...args: ReadonlyArray<string>) => {
 const conversationsOf = (folder: string) =>
   join(root, "harness-files", "projects", folder.replaceAll(/[^a-zA-Z0-9]/gu, "-"));
 
+const converse = (folder: string) => {
+  const conversations = conversationsOf(folder);
+  const file = join(conversations, `${randomUUID()}.jsonl`);
+  mkdirSync(conversations, { recursive: true });
+  writeFileSync(file, `${JSON.stringify({ cwd: folder })}\n`);
+  return { conversations, file };
+};
+
 describe("what a run left in the Harness's own folders", { timeout: 60_000 }, () => {
   it("tells what a run added, and removes only what its working folder named", () => {
-    const own = conversationsOf(join(root, "work"));
-    const others = conversationsOf(join(root, "elsewhere"));
     const before = leftovers("before", state);
     const untouched = leftovers("after", state, "--fail-on-new");
-    for (const folder of [own, others]) {
-      mkdirSync(folder, { recursive: true });
-    }
+    const { conversations: own, file } = converse(join(root, "work"));
+    const { conversations: others } = converse(join(root, "elsewhere"));
+    const unknown = join(root, "harness-files", "plans", "unknown.md");
+    mkdirSync(join(unknown, ".."));
+    writeFileSync(unknown, "");
 
     const after = leftovers("after", state);
     const failing = leftovers("after", state, "--fail-on-new");
+    const ownThere = leftovers("after", state, "--folder", join(root, "work"), "--fail-on-new");
     const removed = leftovers("remove", state, "--folder", join(root, "work"));
     const ownLeft = leftovers("after", state, "--folder", join(root, "work"), "--fail-on-new");
 
     expect(before).toEqual({ status: 0, output: "", errors: "" });
     expect(untouched).toEqual({ status: 0, output: "", errors: "" });
     expect(after.output.split("\n").toSorted()).toEqual(
-      ["", `new: ${own}`, `new: ${others}`].toSorted(),
+      ["", `new: ${own}`, `new: ${others}`, `new: ${unknown}`].toSorted(),
     );
     expect([after.status, failing.status]).toEqual([0, 1]);
-    expect(removed).toEqual({ status: 0, output: `removed: ${own}\n`, errors: "" });
-    expect(ownLeft).toEqual({ status: 0, output: "", errors: "" });
-    expect([existsSync(own), existsSync(others)]).toEqual([false, true]);
+    expect(ownThere).toEqual({
+      status: 1,
+      output: `not attributed: ${unknown}\nnew: ${file}\nnew: ${own}\n`,
+      errors: "",
+    });
+    expect(removed).toEqual({
+      status: 0,
+      output: `removed: ${file}\nremoved: ${own}\nnot attributed: ${unknown}\n`,
+      errors: "",
+    });
+    expect(ownLeft).toEqual({ status: 0, output: `not attributed: ${unknown}\n`, errors: "" });
+    expect([own, others, unknown].map((path) => existsSync(path))).toEqual([false, true, true]);
   });
 
   it.each([[[]], [["--folder", ""]], [["--folder", "/"]], [["--folder", "work"]]])(
     "removes nothing with %j in place of a working folder",
     (args) => {
       leftovers("before", state);
-      const added = conversationsOf(join(root, "work"));
-      mkdirSync(added, { recursive: true });
+      const { file: added } = converse(join(root, "work"));
 
       const { errors, status } = leftovers("remove", state, ...args);
 

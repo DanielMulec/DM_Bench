@@ -5,9 +5,8 @@ import { runToEnd } from "./run-to-end.ts";
 
 const [first, ...others] = argv.slice(2);
 const given = first === "--" || first === undefined ? others : [first, ...others];
-const namesSome = given.some((each) => !each.startsWith("-"));
 
-if (!namesSome) {
+if (given.length === 0) {
   const extensions = await runToEnd([
     execPath,
     "--test",

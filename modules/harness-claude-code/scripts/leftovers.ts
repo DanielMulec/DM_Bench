@@ -1,5 +1,5 @@
-import { Schema } from "effect";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { Option, Schema } from "effect";
+import { existsSync, readFileSync, realpathSync, rmdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -7,11 +7,15 @@ import { projectFolderName } from "../src/scrubbing.ts";
 import {
   claudeCodesOwnFolder,
   claudeCodesTemporaryFolder,
-  conversationIdsIn,
+  isMissing,
   namesIn,
-} from "./claude-folder.ts";
+  takeEach,
+} from "./own-folders.ts";
 
-/** The names in each folder where Claude Code keeps what a run leaves, by the folder's path. */
+/**
+ * The names in each folder where Claude Code keeps what a run leaves, by the folder's path. What is
+ * kept of a conversation in the folder of its working folder is named with that folder.
+ */
 export const HarnessFiles = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
 export type HarnessFiles = typeof HarnessFiles.Type;
@@ -24,22 +28,48 @@ const places = () => ({
   temporaryFiles: claudeCodesTemporaryFolder(),
 });
 
-export const harnessFilesNow = (): HarnessFiles =>
-  Object.fromEntries(Object.values(places()).map((place) => [place, namesIn(place)]));
+const conversationIdIn = (name: string): string | undefined =>
+  /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?=\.jsonl$|$)/u.exec(name)?.[0];
+
+const namesWithConversations = (place: string): ReadonlyArray<string> =>
+  namesIn(place).flatMap((name) => [
+    name,
+    ...namesIn(join(place, name))
+      .filter((inside) => conversationIdIn(inside) !== undefined)
+      .map((inside) => join(name, inside)),
+  ]);
+
+export const harnessFilesNow = (): HarnessFiles => {
+  const { conversations, temporaryFiles, ...others } = places();
+  const names: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+    ...[conversations, temporaryFiles].map(
+      (place) => [place, namesWithConversations(place)] as const,
+    ),
+    ...Object.values(others).map((place) => [place, namesIn(place)] as const),
+  ];
+  return Object.fromEntries(names);
+};
+
+const pathsSince = (before: HarnessFiles): ReadonlySet<string> =>
+  new Set(
+    Object.entries(harnessFilesNow()).flatMap(([place, names]) => {
+      const known = before[place];
+      if (known === undefined) {
+        throw new Error(`The state says nothing of ${place}: it was taken of other folders.`);
+      }
+      const old = new Set(known);
+      return names.filter((name) => !old.has(name)).map((name) => join(place, name));
+    }),
+  );
 
 /**
- * The paths that came to Claude Code's folders since `before`. Throws where `before` was taken of
- * other folders, as everything would look new.
+ * The paths that came to Claude Code's folders since `before`, a new folder without what is in it.
+ * Throws where `before` was taken of other folders, as everything would look new.
  */
-export const newHarnessFiles = (before: HarnessFiles): ReadonlyArray<string> =>
-  Object.entries(harnessFilesNow()).flatMap(([place, names]) => {
-    const known = before[place];
-    if (known === undefined) {
-      throw new Error(`The state says nothing of ${place}: it was taken of other folders.`);
-    }
-    const old = new Set(known);
-    return names.filter((name) => !old.has(name)).map((name) => join(place, name));
-  });
+export const newHarnessFiles = (before: HarnessFiles): ReadonlyArray<string> => {
+  const added = pathsSince(before);
+  return [...added].filter((path) => !added.has(dirname(path)));
+};
 
 const realPathOf = (path: string): string =>
   existsSync(path) ? realpathSync(path) : join(realPathOf(dirname(path)), basename(path));
@@ -60,38 +90,151 @@ const checkedWorkingFolder = (named: string): string => {
   return folder;
 };
 
-const plansNamedIn = (conversations: string, plans: ReadonlyArray<string>) => {
-  const texts = namesIn(conversations)
-    .filter((name) => name.endsWith(".jsonl"))
-    .map((name) => readFileSync(join(conversations, name), "utf8"));
-  return plans.filter((plan) => texts.some((text) => text.includes(`/plans/${basename(plan)}`)));
+const readEntry = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      cwd: Schema.optionalKey(Schema.String),
+      attachment: Schema.optionalKey(
+        Schema.Struct({ planFilePath: Schema.optionalKey(Schema.String) }),
+      ),
+    }),
+  ),
+);
+
+interface Conversation {
+  readonly id: string;
+  /** Where Claude Code was started for it; a later entry can name a folder it went to since. */
+  readonly startedIn: string | undefined;
+  readonly plans: ReadonlyArray<string>;
+}
+
+const readConversation = (path: string): Conversation => {
+  const entries = readFileSync(path, "utf8")
+    .split("\n")
+    .flatMap((line) => Option.toArray(readEntry(line)));
+  return {
+    id: basename(path, ".jsonl"),
+    startedIn: entries.find(({ cwd }) => cwd !== undefined)?.cwd,
+    plans: entries.flatMap(({ attachment }) => attachment?.planFilePath ?? []),
+  };
+};
+
+const readConversations = (paths: ReadonlyArray<string>) => {
+  const conversations: Array<Conversation> = [];
+  const problems: Array<string> = [];
+  for (const path of paths) {
+    try {
+      conversations.push(readConversation(path));
+    } catch (error) {
+      if (!isMissing(error)) {
+        problems.push(`${path} was not read: ${String(error)}`);
+      }
+    }
+  }
+  return { conversations, problems };
+};
+
+interface FilesOfAFolder {
+  /** Of the working folder's conversations, by their ids and by the plans they name. */
+  readonly files: ReadonlyArray<string>;
+  /** New folders of the working folder's name that hold nothing but `files`. */
+  readonly folders: ReadonlyArray<string>;
+  /** New too, and maybe the working folder's: nothing in it tells, or it is a list of tasks. */
+  readonly unattributed: ReadonlyArray<string>;
+  readonly problems: ReadonlyArray<string>;
+}
+
+/**
+ * Of the paths that came since `before`, those of `workingFolder`, which may be gone already. Two
+ * working folders can share the name under which Claude Code keeps their conversations, so only a new
+ * conversation whose own file names the working folder counts, with what bears its id.
+ */
+export const newHarnessFilesOf = (before: HarnessFiles, workingFolder: string): FilesOfAFolder => {
+  const folder = checkedWorkingFolder(workingFolder);
+  const { conversations, environments, plans, taskLists, temporaryFiles } = places();
+  const added = pathsSince(before);
+  const kept = join(conversations, projectFolderName(folder));
+  const temporary = join(temporaryFiles, projectFolderName(folder));
+  const isNew = (path: string) => added.has(path) || added.has(dirname(path));
+  const inside = (parent: string) =>
+    namesIn(parent)
+      .map((name) => join(parent, name))
+      .filter(isNew);
+
+  const { conversations: read, problems } = readConversations(
+    inside(kept).filter((path) => path.endsWith(".jsonl")),
+  );
+  const own = read.filter(({ startedIn }) => startedIn === folder);
+  const ofOthers = new Set(
+    read.flatMap(({ id, startedIn }) =>
+      startedIn === undefined || startedIn === folder ? [] : [id],
+    ),
+  );
+  const newPlans = [...added].filter((path) => dirname(path) === plans);
+  const files = [
+    ...own.flatMap(({ id }) => [
+      join(environments, id),
+      join(temporaryFiles, `cache-break-state-${id}.json`),
+      join(temporary, id),
+      join(kept, id),
+    ]),
+    ...newPlans.filter((plan) => own.some((each) => each.plans.includes(plan))),
+    ...own.map(({ id }) => join(kept, `${id}.jsonl`)),
+  ].filter((path) => existsSync(path) && isNew(path));
+
+  const ownPaths = new Set(files);
+  const folders: Array<string> = [];
+  for (const each of [temporary, join(kept, "memory"), kept]) {
+    const holdsOwnAlone = namesIn(each).every((name) => ownPaths.has(join(each, name)));
+    if (existsSync(each) && isNew(each) && holdsOwnAlone) {
+      folders.push(each);
+      ownPaths.add(each);
+    }
+  }
+  const unattributed = [
+    ...own.map(({ id }) => join(taskLists, id)).filter((path) => added.has(path)),
+    ...[...newPlans, ...inside(temporary), ...inside(kept)].filter(
+      (path) => !ownPaths.has(path) && !ofOthers.has(conversationIdIn(basename(path)) ?? ""),
+    ),
+  ];
+  return { files, folders, unattributed, problems };
+};
+
+const removeFolderIfEmpty = (folder: string): boolean => {
+  try {
+    rmdirSync(folder);
+    return true;
+  } catch (error) {
+    if (isMissing(error) || namesIn(folder).length > 0) {
+      return false;
+    }
+    throw error;
+  }
 };
 
 /**
- * Of the paths that came since `before`, those Claude Code made for `workingFolder`, which may be
- * gone already: its conversations and temporary files, what is named by one of its conversations'
- * ids, and the plans its conversations name. The conversations come last, as they tell the others.
+ * Removes the files and folders that `newHarnessFilesOf` finds and gives their paths, and what it
+ * could not attribute. A removal that fails keeps none of the others back; then it throws.
  */
-export const newHarnessFilesOf = (
+export const removeNewHarnessFilesOf = (
   before: HarnessFiles,
   workingFolder: string,
-): ReadonlyArray<string> => {
-  const own = projectFolderName(checkedWorkingFolder(workingFolder));
-  const { conversations, environments, plans, taskLists, temporaryFiles } = places();
-  const ownConversations = join(conversations, own);
-  const ownTemporaryFiles = join(temporaryFiles, own);
-  const added = newHarnessFiles(before);
-  const ids = [...conversationIdsIn([ownConversations, ownTemporaryFiles])];
-  const isOfAnId = (path: string) =>
-    [environments, taskLists, temporaryFiles].includes(dirname(path)) &&
-    ids.some((id) => basename(path).includes(id));
-  return [
-    ...added.filter(isOfAnId),
-    ...plansNamedIn(
-      ownConversations,
-      added.filter((path) => dirname(path) === plans),
-    ),
-    ...added.filter((path) => path === ownTemporaryFiles),
-    ...added.filter((path) => path === ownConversations),
-  ];
+): { readonly removed: ReadonlyArray<string>; readonly unattributed: ReadonlyArray<string> } => {
+  const { files, folders, problems, unattributed } = newHarnessFilesOf(before, workingFolder);
+  const removed: Array<string> = [];
+  takeEach(
+    [
+      ...files.map((path) => () => {
+        rmSync(path, { recursive: true, force: true });
+        removed.push(path);
+      }),
+      ...folders.map((folder) => () => {
+        if (removeFolderIfEmpty(folder)) {
+          removed.push(folder);
+        }
+      }),
+    ],
+    problems,
+  );
+  return { removed, unattributed };
 };

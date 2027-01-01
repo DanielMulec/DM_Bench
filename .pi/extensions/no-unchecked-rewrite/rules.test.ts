@@ -47,6 +47,7 @@ test("Python is found in a heredoc, in -c and in a script file the call writes",
     `python3 <<'E' && pnpm check\n${script}\nE`,
     `/usr/bin/python3.13 - <<-"EOF"\n${script}\n\tEOF`,
     `cat > .scratch/change.py <<'EOF'\n${script}\nEOF\npython3 .scratch/change.py`,
+    `cat > change.py <<'EOF'\n${script}\nEOF\nchmod +x change.py && ./change.py`,
     `python3 -c "${script}"`,
     `python3 -c "s=open(\\"a\\").read(); open(\\"a\\",\\"w\\").write(s.replace(\\"a\\",\\"b\\"))"`,
   ])
@@ -60,6 +61,7 @@ test("a check mentioned in a text, a comment or a loop is no check", () => {
     "for p, old in pairs:\n    s=open(p).read()\n    open(p,'w').write(s.replace(old,'b'))",
     "if __name__ == '__main__':\n    s=open(p).read()\n    open(p,'w').write(s.replace('a','b'))",
     "s=open(p).read()\nstart=s.index('one')\ns=s[start:].replace('two','three')\nopen(p,'w').write(s)",
+    "s=open(p).read()\ns.find('one')\nopen(p,'w').write(s.replace('one','two'))",
   ]);
 });
 
@@ -73,6 +75,7 @@ test("a rewrite that looks whether its old text was there passes", () => {
     "s=open(p).read()\nn=s.replace('a','b')\nif n!=s: open(p,'w').write(n); print(p)",
     "import re\ns,n=re.subn('a','b',open(p).read())\nprint(n)\nopen(p,'w').write(s.replace('c','d'))",
     "s=open(p).read()\ns.index('one')\nopen(p,'w').write(s.replace('one','two'))",
+    "s=open(p).read()\nif s.find('one') < 0: raise SystemExit('gone')\nopen(p,'w').write(s.replace('one','two'))",
     "s=open(p).read()\nold=s[s.index('one'):s.index('two')]\nopen(p,'w').write(s.replace(old,'three'))",
   ]);
 });
@@ -95,6 +98,7 @@ test("a call that runs no Python, and other tools, are not looked at", () => {
   const script = "s=open(p).read()\nopen(p,'w').write(s.replace('a','b'))";
   for (const command of [
     `cat > notes.md <<'EOF'\n${script}\nEOF`,
+    `cat > fixture.py <<'EOF'\n${script}\nEOF\ngit add fixture.py`,
     "python3 scripts/check-records.py",
     "rg -n 's.replace(' scripts",
     `git commit -m "Block python that does open(p,'w').write(s.replace(a,b))"`,
