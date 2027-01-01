@@ -210,7 +210,7 @@ The scripts in `scripts/qa/` that the steps call start, drive and end a hidden D
 ## J. Images
 
 - **J-116** · H · **Attach.** Pick PNG, JPEG, GIF and WebP files with `+` → a thumbnail each above the text, with a spinner while it uploads and `×` to remove it; Send waits until all have arrived.
-- **J-117** · H · **Paste.** → An image becomes a thumbnail; text is pasted as text.
+- **J-117** · H · **Paste.** Paste an image, then a text, then what the page gets of two images and a text file copied in the Finder: one paste event with the three files and no text, as Chromium keeps the names the Finder adds from the page. → An image becomes a thumbnail; text is pasted as text. Of the Finder's files, each image becomes a thumbnail, the text file is left out with its reason above the box, and no file's name is typed: a text that stood in the box is as it was.
 - **J-118** · V · **Drop.** Drag image files from the Finder onto the conversation → a thumbnail each, and the files stay where they are.
 - **J-119** · H · **Send images,** with text and alone → Claude Code gets them before the text and describes them. The conversation shows them above the bubble, and without text there is no bubble. They are there after a reload and a restart; one whose stored file is gone shows an alert icon and says why on hover.
 - **J-120** · H · **An image into a running Turn.** → Claude Code describes it in the same Turn.

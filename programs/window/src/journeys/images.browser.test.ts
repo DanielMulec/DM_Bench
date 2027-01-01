@@ -284,6 +284,28 @@ describe("images by paste and by drop", () => {
     await expect.element(messageBoxIn(window)).toHaveValue("");
   });
 
+  it("attaches the images among files copied in the Finder, refuses the file that is none, and types no file's name", async () => {
+    const { view, window } = await sessionInWindow({ recording: imageDescribed });
+    const circle = await theCircle();
+    await messageBoxIn(window).fill("Look at these.");
+
+    const taken = pasteInto(
+      view(),
+      dataCarrying([
+        circle,
+        { name: "notes.txt", type: "text/plain", bytes: new TextEncoder().encode("Just words.") },
+        { ...circle, name: "cafe\u0301.png" },
+      ]),
+    );
+
+    expect(taken).toBe(true);
+    await expect.poll(() => thumbnailsIn(view())).toEqual(["Stored", "Stored"]);
+    await expect
+      .element(window.getByText(notAttachedText("notes.txt", "session.image.typeNotTaken")))
+      .toBeVisible();
+    await expect.element(messageBoxIn(window)).toHaveValue("Look at these.");
+  });
+
   it("says why a dropped file is not attached above the request card that stands in the message box's place", async () => {
     const { playUntil, view, window } = await sessionInWindow({ recording: permissionAllowed });
     await sendIn(window, await commands.recordedMessage(permissionAllowed));
