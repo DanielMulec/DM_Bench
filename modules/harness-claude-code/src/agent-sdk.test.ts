@@ -157,7 +157,7 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
   );
 
   it.live(
-    "tells of a query by their names alone which variables about a sign-in Claude Code was started with, with a provider's switch only where it is on and a credential's only where it holds anything",
+    "tells of a query by their names alone which variables about a sign-in Claude Code was started with, with a provider's switch only where it is on, a credential's only where it holds anything and the base URL's only where it is not Anthropic's own",
     () =>
       Effect.gen(function* () {
         const folder = yield* folderWithFakeClaude;
@@ -187,9 +187,29 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
           ANTHROPIC_API_KEY: "",
           ANTHROPIC_BASE_URL: "",
           CLAUDE_CODE_USE_BEDROCK: "0",
-          CLAUDE_CODE_USE_FOUNDRY: "False",
+          CLAUDE_CODE_USE_FOUNDRY: " False ",
           CLAUDE_CODE_USE_VERTEX: "",
         });
+        const addressed = yield* Effect.forEach(
+          [
+            "https://api.anthropic.com",
+            "https://api.anthropic.com/",
+            "https://api.anthropic.com:443/",
+            " https://API.Anthropic.com ",
+            "  ",
+            "https://gateway.example",
+            "https://api.anthropic.com.gateway.example",
+            "https://api.anthropic.com:8443/",
+            "https://api.anthropic.com/v1",
+            "http://api.anthropic.com",
+            "api.anthropic.com",
+          ],
+          (address) =>
+            Effect.map(
+              signInVariablesOf({ ANTHROPIC_BASE_URL: address }),
+              (names) => [address, names] as const,
+            ),
+        );
 
         assert.deepStrictEqual(set, [
           "ANTHROPIC_API_KEY",
@@ -200,6 +220,19 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
           "CLAUDE_CODE_USE_VERTEX",
         ]);
         assert.deepStrictEqual(notSet, []);
+        assert.deepStrictEqual(addressed, [
+          ["https://api.anthropic.com", []],
+          ["https://api.anthropic.com/", []],
+          ["https://api.anthropic.com:443/", []],
+          [" https://API.Anthropic.com ", []],
+          ["  ", []],
+          ["https://gateway.example", ["ANTHROPIC_BASE_URL"]],
+          ["https://api.anthropic.com.gateway.example", ["ANTHROPIC_BASE_URL"]],
+          ["https://api.anthropic.com:8443/", ["ANTHROPIC_BASE_URL"]],
+          ["https://api.anthropic.com/v1", ["ANTHROPIC_BASE_URL"]],
+          ["http://api.anthropic.com", ["ANTHROPIC_BASE_URL"]],
+          ["api.anthropic.com", ["ANTHROPIC_BASE_URL"]],
+        ]);
       }),
   );
 });

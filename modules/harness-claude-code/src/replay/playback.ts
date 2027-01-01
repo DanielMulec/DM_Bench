@@ -7,7 +7,7 @@ import type { SettableMode } from "../modes.ts";
 import { readRecording } from "./format.ts";
 import { namesNoted } from "./names-noted.ts";
 import type { NameNoted } from "./names-noted.ts";
-import type { Ask, Call, QueryStart, SettingCall } from "./format.ts";
+import type { Ask, Call, Entry, QueryStart, SettingCall } from "./format.ts";
 import {
   callsOf,
   conversationOf,
@@ -24,7 +24,11 @@ import {
 import type { Played } from "./recorded.ts";
 import { answerText, callText, whyUnlikeRecorded, withReplaced } from "./unlike.ts";
 
-const startMatchedOn = ({ title: _title, ...start }: QueryStart): string => JSON.stringify(start);
+const startMatchedOn = ({
+  signInVariables: _signInVariables,
+  title: _title,
+  ...start
+}: QueryStart): string => JSON.stringify(start);
 
 export interface Playback extends AgentSdk {
   /** The names noted so far. */
@@ -65,8 +69,16 @@ export interface PlaybackOptions {
  * `recordings/README.md` says, or as `playback` changes it. A test reads the names the Harness
  * Adapter gave Claude Code's conversations from here, never from Claude Code's files.
  */
-export const replayRecording = (name: string, playback: PlaybackOptions = {}): Playback => {
-  const recorded = recordedForPlayback(readRecording(name));
+export const replayRecording = (name: string, playback: PlaybackOptions = {}): Playback =>
+  replayEntries(name, readRecording(name), playback);
+
+/** As `replayRecording`, of entries at hand; `name` is what its failures call them. */
+export const replayEntries = (
+  name: string,
+  entries: ReadonlyArray<Entry>,
+  playback: PlaybackOptions = {},
+): Playback => {
+  const recorded = recordedForPlayback(entries);
   const { asked, titleCalls } = recorded;
   const queries = recorded.queries.map((query, place) => ({
     start: playback.startedWith?.(query.start, place) ?? query.start,
@@ -385,7 +397,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         );
       return {
         startUpAnswer: Effect.sync(() => startedUp),
-        signInVariables: new Set(),
+        signInVariables: new Set(queries[place]?.start.signInVariables),
         messages: playLines(lines).pipe(
           Stream.interruptWhen(Deferred.await(stoppedWithoutInterruptAhead)),
           Stream.merge(Stream.fromQueue(announcements), { haltStrategy: "left" }),

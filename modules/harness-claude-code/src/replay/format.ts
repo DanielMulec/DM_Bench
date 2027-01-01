@@ -13,6 +13,7 @@ import { StartUpAnswer } from "../agent-sdk.ts";
 import { decodePermissionUpdates } from "../standing-rules.ts";
 import { settableModes } from "../modes.ts";
 import { effortLevels } from "../options.ts";
+import { SignInVariable } from "../sign-in.ts";
 import { ClaudeConversationId } from "../uuid.ts";
 
 export const recordingsFolder = join(import.meta.dirname, "../../recordings");
@@ -25,6 +26,7 @@ const QueryStart = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
   effort: Schema.optionalKey(Schema.String),
   title: Schema.optionalKey(Schema.String),
+  signInVariables: Schema.optionalKey(Schema.Array(SignInVariable)),
 });
 export type QueryStart = typeof QueryStart.Type;
 

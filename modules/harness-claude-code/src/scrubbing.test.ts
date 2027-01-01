@@ -7,6 +7,7 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import { modeOptions } from "./modes.ts";
 import { readRecording, recordedSettings, recordingsFolder } from "./recordings.ts";
+import { isMessage } from "./replay/format.ts";
 import { leakedPaths, printedContextKept, summaryLeftOut, tidied } from "./scrubbing.ts";
 
 const decodeAbout = Schema.decodeUnknownSync(
@@ -303,6 +304,58 @@ describe("what the recorder keeps of the commands in a start-up answer", () => {
     assert.deepStrictEqual(tidied({ t: 3, startUp: { models, commands: [own, ...users] } }), [
       { t: 3, startUp: { models, commands: [] } },
     ]);
+  });
+});
+
+const initNaming = (apiKeySource: unknown): SDKMessage => {
+  const init = readRecording("failing-turn").find(
+    (entry) => "out" in entry && entry.out.type === "system" && entry.out.subtype === "init",
+  );
+  const changed: unknown = {
+    ...(init !== undefined && "out" in init ? init.out : null),
+    apiKeySource,
+  };
+  return isMessage(changed) ? changed : assert.fail("The recording holds no init.");
+};
+
+describe("what the recorder keeps of how the account signs in", () => {
+  const secret = "sk-ant-a-secret-in-the-wrong-field";
+  it("keeps the names Claude Code is known to give its provider, its token source and its key source", () => {
+    const entries = [
+      { apiProvider: "firstParty", tokenSource: "claude.ai", apiKeySource: "/login managed key" },
+      { apiProvider: "bedrock" },
+      { tokenSource: "ANTHROPIC_AUTH_TOKEN", apiKeySource: "none" },
+    ].map((account) => ({ t: 3, startUp: { models: [], account } }));
+
+    assert.deepStrictEqual(
+      entries.flatMap((entry) => tidied(entry)),
+      entries,
+    );
+    assert.deepStrictEqual(tidied({ t: 4, out: initNaming("ANTHROPIC_API_KEY") }), [
+      { t: 4, out: initNaming("ANTHROPIC_API_KEY") },
+    ]);
+  });
+
+  it("writes down no other text that stands in one of these fields", () => {
+    const account = { apiProvider: secret, tokenSource: secret, apiKeySource: secret };
+    const kept = [
+      ...tidied({ t: 3, startUp: { models: [], account } }),
+      ...tidied({ t: 4, out: initNaming(secret) }),
+      ...tidied({ t: 5, out: initNaming({ key: secret }) }),
+    ];
+
+    assert.notInclude(JSON.stringify(kept), secret);
+    assert.deepStrictEqual(kept[0], {
+      t: 3,
+      startUp: {
+        models: [],
+        account: {
+          apiProvider: "unrecognized",
+          tokenSource: "unrecognized",
+          apiKeySource: "unrecognized",
+        },
+      },
+    });
   });
 });
 

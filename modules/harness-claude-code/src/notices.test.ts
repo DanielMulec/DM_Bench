@@ -2,12 +2,21 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { NotSignedIn, UsageLimit } from "@dm-bench/core/shapes";
 import type { StopReason } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Option, Stream } from "effect";
 
 import type { AgentSdk } from "./host.ts";
-import { readRecording, recordedMessages, replayRecording } from "./recordings.ts";
+import {
+  entriesOf,
+  readRecording,
+  recordedMessages,
+  recordingThrough,
+  replayEntries,
+  replayRecording,
+} from "./recordings.ts";
+import type { Entry } from "./recordings.ts";
 import { isMessage } from "./replay/format.ts";
-import type { SignIn } from "./sign-in.ts";
+import { tidied } from "./scrubbing.ts";
+import type { SignIn, SignInVariable } from "./sign-in.ts";
 import { withoutTitles } from "./test-support/adapters.ts";
 import {
   connect,
@@ -30,12 +39,16 @@ interface ErrorFields {
   readonly api_error?: string;
   readonly api_error_code?: string;
   readonly api_error_type?: string;
-  readonly api_error_status?: number | null | undefined;
+  readonly api_error_status?: unknown;
 }
 type ResultFields = Pick<ErrorFields, "api_error_status"> & {
-  readonly terminal_reason?: string | undefined;
+  readonly terminal_reason?: string | null | undefined;
 };
-type Limit = Extract<SDKMessage, { type: "rate_limit_event" }>["rate_limit_info"];
+type LimitInfo = Extract<SDKMessage, { type: "rate_limit_event" }>["rate_limit_info"];
+type Limit = Omit<LimitInfo, "rateLimitType" | "resetsAt"> & {
+  readonly rateLimitType?: string;
+  readonly resetsAt?: number | null;
+};
 
 const withFields = (message: SDKMessage, fields: object): SDKMessage => {
   const changed: unknown = { ...message, ...fields };
@@ -160,6 +173,76 @@ describe("the notice a failed Turn of a recording gets in the Host", () => {
   }
 });
 
+const startUpAnswerFirstHadAtTheResult = (sdk: AgentSdk): AgentSdk => ({
+  ...sdk,
+  query: (params) =>
+    Effect.map(sdk.query(params), (running) => {
+      let isAtTheResult = false;
+      return {
+        ...running,
+        startUpAnswer: Effect.suspend(() =>
+          isAtTheResult ? running.startUpAnswer : Effect.succeedNone,
+        ),
+        messages: running.messages.pipe(
+          Stream.tap((message) =>
+            Effect.sync(() => {
+              isAtTheResult = message.type === "result";
+            }),
+          ),
+        ),
+      };
+    }),
+});
+
+describe("a recording of a failed sign-in, played again", () => {
+  const firstParty = { apiProvider: "firstParty" };
+  const cases: ReadonlyArray<
+    readonly [string, Pick<SignIn, "account" | "variables">, StopReason | null]
+  > = [
+    ["a sign-in with Anthropic", { account: firstParty, variables: new Set() }, notSignedIn],
+    [
+      "a base URL in the environment alone",
+      { account: firstParty, variables: new Set(["ANTHROPIC_BASE_URL"]) },
+      null,
+    ],
+    [
+      "another provider, which the start-up answer tells no earlier than the result",
+      { account: { apiProvider: "bedrock" }, variables: new Set() },
+      null,
+    ],
+    [
+      "a provider whose name the recorder does not write down",
+      { account: { apiProvider: "a-name-nobody-knows" }, variables: new Set() },
+      null,
+    ],
+  ];
+  for (const [what, signIn, stopReason] of cases) {
+    it.effect(`gets the notice it got as it was recorded, under ${what}`, () =>
+      Effect.gen(function* () {
+        const entries: Array<Entry> = [];
+        const live = recordingThrough(
+          startUpAnswerFirstHadAtTheResult(refusedSignIn(signIn)),
+          entries,
+        );
+        const recorded = yield* endOnHost("failing-turn", live);
+        const file = entries
+          .flatMap((entry) => tidied(entry))
+          .map((line) => JSON.stringify(line))
+          .join("\n");
+        const played = yield* endOnHost(
+          "failing-turn",
+          replayEntries("failing-turn, recorded again", entriesOf(file)),
+        );
+
+        assert.deepStrictEqual(
+          [recorded.stopReason, played.stopReason, played.message],
+          [stopReason, stopReason, recorded.message],
+        );
+      }),
+    );
+  }
+});
+
 const limitedTurn = (changes: {
   readonly limits?: ReadonlyArray<Limit>;
   readonly result?: ResultFields;
@@ -237,6 +320,26 @@ describe("which rejections of a usage limit stand", () => {
       [{ status: "rejected", resetsAt: resetOfFiveHours }, { status: "allowed" }],
       null,
     ],
+    [
+      "one rejected again without a reset time",
+      [fiveHours, { status: "rejected", rateLimitType: "five_hour" }],
+      null,
+    ],
+    [
+      "one rejected again with null for a reset time",
+      [fiveHours, { ...fiveHours, resetsAt: null }],
+      null,
+    ],
+    [
+      "one left beside another that is rejected again without a reset time",
+      [fiveHours, week, { status: "rejected", rateLimitType: "seven_day" }],
+      limitUntil(resetOfFiveHours),
+    ],
+    [
+      "one named `unnamed`, when one that names no limit is allowed",
+      [{ ...fiveHours, rateLimitType: "unnamed" }, { status: "allowed" }],
+      limitUntil(resetOfFiveHours),
+    ],
   ];
   for (const [what, limits, stopReason] of cases) {
     it(`${stopReason === null ? "counts for nothing" : "names the limit"}: ${what}`, () => {
@@ -269,6 +372,7 @@ describe("which failure is a usage limit while a rejection stands", () => {
     ["an HTTP 500", { api_error_status: 500 }, null],
     ["an HTTP 403", { api_error_status: 403 }, null],
     ["an end without a name", { terminal_reason: undefined }, stands],
+    ["an HTTP 429 and null for an end", { api_error_status: 429, terminal_reason: null }, stands],
     ["an end at a blocking limit", { terminal_reason: "blocking_limit" }, stands],
     ["an end at the most turns", { terminal_reason: "max_turns" }, null],
     ["an end at a model's error", { terminal_reason: "model_error" }, null],
@@ -284,7 +388,7 @@ describe("which failure is a usage limit while a rejection stands", () => {
   it("never one with a failed sign-in, whether signing in mends it or not", () => {
     const error = "authentication_failed";
     const mended = limitedTurn({ error, result: { api_error_status: null } });
-    const elsewhere = { account: { apiProvider: "vertex" }, variables: new Set<string>() };
+    const elsewhere = { account: { apiProvider: "vertex" }, variables: new Set<never>() };
 
     assert.deepStrictEqual(
       [
@@ -298,7 +402,7 @@ describe("which failure is a usage limit while a rejection stands", () => {
 
 const signInFailure = (
   told: { readonly fields?: ErrorFields; readonly words?: string },
-  init: { readonly apiKeySource?: string | undefined } = {},
+  init: { readonly apiKeySource?: unknown } = {},
 ): ReadonlyArray<SDKMessage> =>
   messagesOf("failing-turn").map((message) => {
     const fields = { api_error: undefined, api_error_status: undefined, ...told.fields };
@@ -315,8 +419,8 @@ const signInFailure = (
       : message;
   });
 
-const withAnthropic = { account: { apiProvider: "firstParty" }, variables: new Set<string>() };
-const withAnotherProvider = { account: { apiProvider: "bedrock" }, variables: new Set<string>() };
+const withAnthropic = { account: { apiProvider: "firstParty" }, variables: new Set<never>() };
+const withAnotherProvider = { account: { apiProvider: "bedrock" }, variables: new Set<never>() };
 
 type Told = Parameters<typeof signInFailure>[0];
 
@@ -370,12 +474,62 @@ describe("whether signing in mends a failed sign-in", () => {
       { fields: { api_error_status: 401 }, words: "Service is temporarily unavailable" },
       false,
     ],
+    [
+      "a 401 whose body names a server's error before more braces",
+      { words: `${bodyOf({ type: "overloaded_error", message: 'a "}" in it' })} {request 7}` },
+      false,
+    ],
+    [
+      "a 401 whose own error comes before another body that names a server's",
+      { words: `${bodyOf({ type: "authentication_error" })} {"type":"overloaded_error"}` },
+      true,
+    ],
+    [
+      "a 401 whose body names a server's error between blanks",
+      { words: bodyOf({ type: " Overloaded_Error " }) },
+      false,
+    ],
+    [
+      "a 401 whose body names a server's error by its type, and a blank code",
+      { words: bodyOf({ code: " ", type: "overloaded_error" }) },
+      false,
+    ],
+    [
+      "a 401 of a server's own error type between blanks",
+      { fields: { api_error_status: 401, api_error_type: " overloaded_error " } },
+      false,
+    ],
+    [
+      "a 401 that Claude Code says was a web page",
+      { words: "API Error: 401 Proxy: a web page, not an API reply (HTTP 401)" },
+      false,
+    ],
+    [
+      "a status that is none, and a 403 in the words",
+      { fields: { api_error_status: 401.5 }, words: "API Error: 403 Forbidden" },
+      false,
+    ],
+    [
+      "a status below any, and a 401 in the words",
+      { fields: { api_error_status: 0 }, words: "API Error: 401" },
+      true,
+    ],
+    [
+      "a status above any, and a 401 in the words",
+      { fields: { api_error_status: 600 }, words: "API Error: 401" },
+      true,
+    ],
     ["a provider's credentials", { fields: { api_error: "provider_credentials" } }, false],
   ];
   const underAnotherProvider: ReadonlyArray<readonly [string, Told, boolean]> = [
     ["no credential at all", { fields: { api_error: "no_credential" } }, true],
     ["words that nobody is logged in", { words: "Not logged in · Please run /login" }, true],
     ["a revoked token", { fields: { api_error: "token_revoked", api_error_status: 403 } }, true],
+    [
+      "a status in letters beside a revoked token",
+      { fields: { api_error: "token_revoked", api_error_status: "403" } },
+      true,
+    ],
     ["an HTTP 401", { fields: { api_error_status: 401 } }, false],
     ["no status and no word of a credential", {}, false],
     [
@@ -410,10 +564,78 @@ describe("whether signing in mends a failed sign-in", () => {
   });
 });
 
+describe("a failed sign-in that Claude Code's message and its result tell differently", () => {
+  const refusal = {
+    fields: { api_error_status: 403 },
+    words: "API Error: 403 Organization policy denied this request",
+  };
+  const general = { fields: { api_error_status: 401 }, words: "Failed to authenticate." };
+  const revoked = {
+    fields: { api_error: "token_revoked", api_error_status: 403 },
+    words: "API Error: 403 OAuth token revoked",
+  };
+  const cases: ReadonlyArray<readonly [string, Told, Told, string, StopReason | null]> = [
+    ["a refusal stays one after a general 401", refusal, general, refusal.words, null],
+    [
+      "a refusal stays one, in its words, after a 401 with words of its own",
+      refusal,
+      { ...general, words: "API Error: 401 Unauthorized" },
+      refusal.words,
+      null,
+    ],
+    ["a general message takes the result's refusal", general, refusal, refusal.words, null],
+    [
+      "a message with words of its own takes the result's refusal",
+      { ...general, words: "Please run /login · API Error: 401" },
+      refusal,
+      refusal.words,
+      null,
+    ],
+    [
+      "a general refusal takes the result's words",
+      { fields: { api_error_status: 403 }, words: "authentication_failed" },
+      { ...general, words: "API Error: 401 Organization policy" },
+      "API Error: 401 Organization policy",
+      null,
+    ],
+    [
+      "a revoked token stays one after a refusal, in its words",
+      revoked,
+      refusal,
+      revoked.words,
+      notSignedIn,
+    ],
+    [
+      "a 401 keeps its words beside a general result",
+      { ...general, words: "API Error: 401 OAuth token has expired" },
+      general,
+      "API Error: 401 OAuth token has expired",
+      notSignedIn,
+    ],
+    [
+      "a 401 keeps its words beside an empty result",
+      general,
+      { ...general, words: "" },
+      general.words,
+      notSignedIn,
+    ],
+  ];
+  for (const [what, before, atTheEnd, words, stopReason] of cases) {
+    it(what, () => {
+      const messages = signInFailure(before).filter((message) => message.type !== "result");
+      const result = signInFailure(atTheEnd).filter((message) => message.type === "result");
+
+      const end = endAfter(translationOn(withAnthropic), [...messages, ...result]);
+
+      assert.deepStrictEqual([end.message, end.stopReason], [words, stopReason]);
+    });
+  }
+});
+
 const isWithAnthropicItself = (
   account: SignIn["account"],
-  variables: ReadonlyArray<string>,
-  keySource?: string,
+  variables: ReadonlyArray<SignInVariable>,
+  keySource?: unknown,
 ) => {
   const refused = signInFailure({ fields: { api_error_status: 401 } }, { apiKeySource: keySource });
   const signIn = { account, variables: new Set(variables) };
@@ -455,6 +677,31 @@ describe("whether a sign-in is with Anthropic itself", () => {
       ["a key reported as the turn starts", [undefined, [], "ANTHROPIC_API_KEY"], false],
       ["a key set", [undefined, ["ANTHROPIC_API_KEY"]], false],
       ["a key set that Claude Code does not use", [undefined, ["ANTHROPIC_API_KEY"], "none"], true],
+      [
+        "no key reported in the start-up answer, and a helper as the turn starts",
+        [{ apiKeySource: "none" }, [], "apiKeyHelper"],
+        true,
+      ],
+      [
+        "a key's helper reported in the start-up answer, and none as the turn starts",
+        [{ apiKeySource: "apiKeyHelper" }, [], "none"],
+        false,
+      ],
+      [
+        "a key's source left empty in the start-up answer, and a key as the turn starts",
+        [{ apiKeySource: "" }, [], "ANTHROPIC_API_KEY"],
+        false,
+      ],
+      [
+        "a key set, and an empty source as the turn starts",
+        [undefined, ["ANTHROPIC_API_KEY"], ""],
+        false,
+      ],
+      [
+        "a key set, and a source that is no text",
+        [undefined, ["ANTHROPIC_API_KEY"], { from: "none" }],
+        false,
+      ],
     ];
   for (const [what, reported, expected] of cases) {
     it(`${what}: ${expected ? "yes" : "no"}`, () => {

@@ -866,8 +866,8 @@ describe("the notices of a Turn that a known reason stopped", () => {
       const isPlainFailureIn = async (shown: FrameLocator, page: typeof all) => {
         await expect.element(regionIn(shown).getByText(text("session.turn.failed"))).toBeVisible();
         await expect.element(regionIn(shown).getByText(words, { exact: true })).toBeVisible();
-        expect(page("[data-turn-end=failed]")).toHaveLength(1);
-        expect(noticesIn(page)).toEqual([]);
+        await expect.poll(() => page("[data-turn-end=failed]")).toHaveLength(1);
+        await expect.poll(() => noticesIn(page)).toEqual([]);
       };
       await isPlainFailureIn(window, all);
       const again = openWindow(addressOf(await hostIdOf(host), sessionId()));

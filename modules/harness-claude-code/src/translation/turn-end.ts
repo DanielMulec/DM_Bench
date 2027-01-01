@@ -1,6 +1,6 @@
 import type { HarnessReport } from "@dm-bench/core/host";
 import { ConversationGone } from "@dm-bench/core/shapes";
-import type { StopReason, TurnUsage } from "@dm-bench/core/shapes";
+import type { TurnUsage } from "@dm-bench/core/shapes";
 
 import type { TurnFailures } from "./turn-failures.ts";
 import type { ResultMessage } from "./usage.ts";
@@ -13,10 +13,8 @@ export interface BeforeTheResult {
   readonly signsInWithAnthropic: boolean;
 }
 
-const stopReasonOf = (message: ResultMessage, before: BeforeTheResult): StopReason | null =>
-  message.subtype !== "success" && message.startup_failure_reason === "resume_target_not_found"
-    ? new ConversationGone({})
-    : before.failures.stopReasonAt(message, before.signsInWithAnthropic);
+const isConversationGone = (message: ResultMessage): boolean =>
+  message.subtype !== "success" && message.startup_failure_reason === "resume_target_not_found";
 
 export const turnEndOf = (
   message: ResultMessage,
@@ -29,12 +27,12 @@ export const turnEndOf = (
   if (message.subtype === "success" && !message.is_error) {
     return { _tag: "TurnEnded", reason: "completed", message: null, stopReason: null, usage };
   }
-  const named = message.subtype === "success" ? message.result : message.errors.join("\n");
+  const failure = before.failures.failureAt(message, before.signsInWithAnthropic);
   return {
     _tag: "TurnEnded",
     reason: "failed",
-    message: named.trim().length > 0 ? named : (before.failures.words ?? message.subtype),
-    stopReason: stopReasonOf(message, before),
+    message: failure.words ?? message.subtype,
+    stopReason: isConversationGone(message) ? new ConversationGone({}) : failure.stopReason,
     usage,
   };
 };

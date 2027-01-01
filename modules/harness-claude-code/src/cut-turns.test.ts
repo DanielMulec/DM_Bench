@@ -147,7 +147,7 @@ const refusing = (words: string) => {
   };
   return {
     startUpAnswer: Effect.succeedNone,
-    signInVariables: new Set<string>(),
+    signInVariables: new Set<never>(),
     messages: Stream.make(refusal),
     interrupt: Effect.void,
     setPermissionMode: () => Effect.void,

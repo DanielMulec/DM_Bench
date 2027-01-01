@@ -39,6 +39,10 @@ const decodeTaskNotice = Schema.decodeUnknownOption(
   }),
 );
 
+const decodeKeySource = Schema.decodeUnknownOption(
+  Schema.Struct({ apiKeySource: Schema.NonEmptyString }),
+);
+
 const decodeCompaction = Schema.decodeUnknownOption(
   Schema.Struct({
     compact_metadata: Schema.Struct({
@@ -348,7 +352,8 @@ export class Translation {
   #system(message: Extract<SDKMessage, { type: "system" }>): ReadonlyArray<HarnessReport> {
     if (message.subtype === "init") {
       this.#position.named(message.session_id);
-      this.#signIn = { ...this.#signIn, keySource: message.apiKeySource };
+      const keySource = Option.getOrUndefined(decodeKeySource(message))?.apiKeySource;
+      this.#signIn = { ...this.#signIn, keySource };
     }
     return message.subtype === "compact_boundary" ? this.#compacted(message) : [];
   }

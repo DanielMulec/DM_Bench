@@ -1,7 +1,7 @@
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { Clock, Effect, Option, Stream } from "effect";
 
-import type { AgentQuery, AgentSdk, OnceParams, QueryParams } from "../agent-sdk.ts";
+import type { AgentQuery, AgentSdk, OnceParams, QueryParams, StartUpAnswer } from "../agent-sdk.ts";
 import type { SettableMode } from "../modes.ts";
 import { askFieldsOf } from "./format.ts";
 import type { Ask, Call, Entry } from "./format.ts";
@@ -9,7 +9,8 @@ import { startOf, titleCallOf } from "./recorded.ts";
 
 /**
  * An Agent SDK that passes everything through to another and writes it down as entries of
- * a recording, each at its time on Effect's clock.
+ * a recording, each at its time on Effect's clock. Claude Code's start-up answer is passed on from
+ * the first message it came before, so that a playback knows it at the same messages.
  */
 export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk => ({
   renameSession: (params) =>
@@ -45,10 +46,9 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
     const started = clock.currentTimeMillisUnsafe();
     const since = () => clock.currentTimeMillisUnsafe() - started;
     const { title } = params.options;
-    entries.push({
-      query: { ...startOf(params.options), ...(title === undefined ? null : { title }) },
-    });
-    let startUpWritten = false;
+    const query = { ...startOf(params.options), ...(title === undefined ? null : { title }) };
+    const queryPlace = entries.push({ query }) - 1;
+    let startUp = Option.none<StartUpAnswer>();
     async function* prompt() {
       for await (const message of params.prompt) {
         entries.push({ t: since(), in: message });
@@ -73,6 +73,10 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
             }) satisfies CanUseTool,
           };
     const running = yield* sdk.query({ ...params, prompt: prompt(), options });
+    const signInVariables = [...running.signInVariables];
+    if (signInVariables.length > 0) {
+      entries[queryPlace] = { query: { ...query, signInVariables } };
+    }
     const recorded = <E>(call: Call, made: Effect.Effect<void, E>) =>
       Effect.andThen(
         Effect.sync(() => {
@@ -81,18 +85,15 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
         made,
       );
     return {
-      startUpAnswer: Effect.tap(running.startUpAnswer, (answer) =>
-        Effect.sync(() => {
-          if (Option.isSome(answer) && !startUpWritten) {
-            startUpWritten = true;
-            entries.push({ t: since(), startUp: answer.value });
-          }
-        }),
-      ),
+      startUpAnswer: Effect.sync(() => startUp),
       signInVariables: running.signInVariables,
       messages: running.messages.pipe(
         Stream.tap((message) =>
-          Effect.sync(() => {
+          Effect.map(running.startUpAnswer, (answer) => {
+            if (Option.isNone(startUp) && Option.isSome(answer)) {
+              startUp = answer;
+              entries.push({ t: since(), startUp: answer.value });
+            }
             entries.push({ t: since(), out: message });
           }),
         ),

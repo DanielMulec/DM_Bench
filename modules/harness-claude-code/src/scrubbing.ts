@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 
 import type { StartUpAnswer } from "./agent-sdk.ts";
 import type { Entry } from "./recordings.ts";
+import { accountForRecording, keySourceForRecording } from "./sign-in.ts";
 
 const kindsLeftOut = new Set([
   "system/hook_started",
@@ -41,6 +42,15 @@ const rejectionFieldsKept = new Set([
   "isUsingOverage",
   "overageInUse",
 ]);
+
+const initKept = (message: object): object => {
+  const { apiKeySource, ...kept }: { readonly apiKeySource?: unknown } = Object.fromEntries(
+    Object.entries(message).filter(([key]) => initFieldsKept.has(key)),
+  );
+  return typeof apiKeySource === "string"
+    ? { ...kept, apiKeySource: keySourceForRecording(apiKeySource) }
+    : kept;
+};
 
 const accountsLimit = (message: Extract<SDKMessage, { type: "rate_limit_event" }>) => {
   const info = message.rate_limit_info;
@@ -144,7 +154,7 @@ const tidiedMessage = (message: SDKMessage): ReadonlyArray<object> => {
     return [];
   }
   if (kind === "system/init") {
-    return [Object.fromEntries(Object.entries(message).filter(([key]) => initFieldsKept.has(key)))];
+    return [initKept(message)];
   }
   return [withoutAccountFields(withPrintedContextKept(withUsersCopiesTidied(message)))];
 };
@@ -169,7 +179,16 @@ export const tidied = (
   foldersOwnCommands: ReadonlySet<string> = new Set(),
 ): ReadonlyArray<object> => {
   if ("startUp" in entry) {
-    return [{ t: entry.t, startUp: withOnlyOwnCommands(entry.startUp, foldersOwnCommands) }];
+    const { account, ...startUp } = withOnlyOwnCommands(entry.startUp, foldersOwnCommands);
+    return [
+      {
+        t: entry.t,
+        startUp: {
+          ...startUp,
+          ...(account === undefined ? null : { account: accountForRecording(account) }),
+        },
+      },
+    ];
   }
   if ("out" in entry) {
     return tidiedMessage(entry.out).map((out) => ({ t: entry.t, out }));

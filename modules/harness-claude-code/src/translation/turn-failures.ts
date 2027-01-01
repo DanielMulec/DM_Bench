@@ -3,7 +3,7 @@ import type { StopReason } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
 
 import type { AssistantMessage } from "./assistant-blocks.ts";
-import { isMendedByASignIn, toldFailure } from "./sign-in-failure.ts";
+import { tellOnlyOfAFailedSignIn, isMendedByASignIn, toldFailure } from "./sign-in-failure.ts";
 import type { ToldFailure } from "./sign-in-failure.ts";
 import type { ResultMessage } from "./usage.ts";
 
@@ -11,7 +11,7 @@ const decodeLimit = Schema.decodeUnknownOption(
   Schema.Struct({
     status: Schema.Literals(["allowed", "allowed_warning", "rejected"]),
     rateLimitType: Schema.optional(Schema.String),
-    resetsAt: Schema.optional(Schema.Finite),
+    resetsAt: Schema.optional(Schema.NullOr(Schema.Finite)),
     overageStatus: Schema.optional(Schema.String),
     isUsingOverage: Schema.optional(Schema.Boolean),
     overageInUse: Schema.optional(Schema.Boolean),
@@ -19,34 +19,48 @@ const decodeLimit = Schema.decodeUnknownOption(
 );
 type Limit = Option.Option.Value<ReturnType<typeof decodeLimit>>;
 
-const limitOfNoName = "unnamed";
+const extraUsageGranted = new Set(["allowed", "allowed_warning"]);
 
-const isCoveredByExtraUsage = (limit: Limit): boolean =>
-  limit.overageStatus === "allowed" ||
-  limit.overageStatus === "allowed_warning" ||
-  limit.isUsingOverage === true ||
-  limit.overageInUse === true;
+const isCoveredByExtraUsage = ({ isUsingOverage, overageInUse, overageStatus }: Limit): boolean => {
+  const isInUse = [isUsingOverage, overageInUse].includes(true);
+  return isInUse || (overageStatus !== undefined && extraUsageGranted.has(overageStatus));
+};
 
-const endsOfALimit: ReadonlySet<ResultMessage["terminal_reason"]> = new Set([
-  undefined,
-  "api_error",
-  "blocking_limit",
-]);
+const endsOfALimit = new Set(["api_error", "blocking_limit"]);
 
 const canBeALimit = (result: ResultMessage): boolean => {
   const status = result.subtype === "success" ? (result.api_error_status ?? null) : null;
-  return (status === null || status === 429) && endsOfALimit.has(result.terminal_reason);
+  const end = result.terminal_reason ?? null;
+  return (status === null || status === 429) && (end === null || endsOfALimit.has(end));
 };
+
+const wordsIn = (result: ResultMessage): string =>
+  result.subtype === "success" ? result.result : result.errors.join("\n");
+
+// As in Orca, a refusal before the result stays one, and words that say something stay beside the
+// verdict they came with; else the result has the last word (#126).
+const failedSignIn = (before: ToldFailure, result: ResultMessage, withAnthropic: boolean) => {
+  const atTheEnd = toldFailure(result, result.subtype === "success" ? result.result : "");
+  const seemedMendable = isMendedByASignIn([before], withAnthropic);
+  const isMendable = seemedMendable && isMendedByASignIn([before, atTheEnd], withAnthropic);
+  const keepsWords = isMendable === seemedMendable && !tellOnlyOfAFailedSignIn(before.words);
+  return {
+    words: keepsWords ? before.words : wordsIn(result),
+    stopReason: isMendable ? new NotSignedIn({}) : null,
+  };
+};
+
+interface Failure {
+  /** Claude Code's own words, null where it gave none. */
+  readonly words: string | null;
+  /** What stopped the Turn, where the interface has a notice for it. */
+  readonly stopReason: StopReason | null;
+}
 
 export class TurnFailures {
   #words: string | null = null;
   #signInFailure: ToldFailure | null = null;
-  readonly #resetByRejectedLimit = new Map<string, DateTime.Utc>();
-
-  /** The words of the error message Claude Code made up last. */
-  get words(): string | null {
-    return this.#words;
-  }
+  readonly #resetByRejectedLimit = new Map<string | undefined, DateTime.Utc>();
 
   turnBegan(): void {
     this.#words = null;
@@ -70,33 +84,29 @@ export class TurnFailures {
     if (limit === undefined) {
       return;
     }
-    const name = limit.rateLimitType ?? limitOfNoName;
+    this.#resetByRejectedLimit.delete(limit.rateLimitType);
     if (limit.status !== "rejected" || isCoveredByExtraUsage(limit)) {
-      this.#resetByRejectedLimit.delete(name);
       return;
     }
-    const resetsAt = Option.flatMap(Option.fromUndefinedOr(limit.resetsAt), (seconds) =>
+    const resetsAt = Option.flatMap(Option.fromNullishOr(limit.resetsAt), (seconds) =>
       DateTime.make(seconds * 1000),
     );
     if (Option.isSome(resetsAt)) {
-      this.#resetByRejectedLimit.set(name, resetsAt.value);
+      this.#resetByRejectedLimit.set(limit.rateLimitType, resetsAt.value);
     }
   }
 
-  /**
-   * What stopped the Turn that `result` ends as failed, where the interface has a notice for it. Of
-   * several limits that stand, the one that resets last.
-   */
-  stopReasonAt(result: ResultMessage, signsInWithAnthropic: boolean): StopReason | null {
-    if (this.#signInFailure !== null) {
-      const told = [
-        this.#signInFailure,
-        toldFailure(result, result.subtype === "success" ? result.result : ""),
-      ];
-      return isMendedByASignIn(told, signsInWithAnthropic) ? new NotSignedIn({}) : null;
-    }
-    const resets = [...this.#resetByRejectedLimit.values()];
-    const [first, ...others] = resets;
+  /** How the Turn failed that `result` ends. */
+  failureAt(result: ResultMessage, signsInWithAnthropic: boolean): Failure {
+    const { stopReason, words } =
+      this.#signInFailure === null
+        ? { words: wordsIn(result), stopReason: this.#limitResettingLastAt(result) }
+        : failedSignIn(this.#signInFailure, result, signsInWithAnthropic);
+    return { words: words.trim() === "" ? this.#words : words, stopReason };
+  }
+
+  #limitResettingLastAt(result: ResultMessage): UsageLimit | null {
+    const [first, ...others] = this.#resetByRejectedLimit.values();
     return first === undefined || !canBeALimit(result)
       ? null
       : new UsageLimit({ resetsAt: others.reduce(DateTime.max, first) });

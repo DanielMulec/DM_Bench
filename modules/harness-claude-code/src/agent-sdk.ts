@@ -19,6 +19,7 @@ import type { ClaudeMissing } from "./installed-claude.ts";
 import type { SettableMode } from "./modes.ts";
 import { orphanGuard, spawnGuarded } from "./orphan-guard.ts";
 import { ReportedAccount, signInVariablesIn } from "./sign-in.ts";
+import type { SignInVariable } from "./sign-in.ts";
 
 export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
   readonly message: string;
@@ -106,8 +107,8 @@ export interface AgentQuery {
    * its first message; none before, and none when it gave none that is read.
    */
   readonly startUpAnswer: Effect.Effect<Option.Option<StartUpAnswer>>;
-  /** The names of the variables about a sign-in that Claude Code was started with. */
-  readonly signInVariables: ReadonlySet<string>;
+  /** What the environment Claude Code was started in says of its sign-in, as `signInVariablesIn` tells it. */
+  readonly signInVariables: ReadonlySet<SignInVariable>;
   readonly messages: Stream.Stream<SDKMessage, AgentSdkFailed>;
   /**
    * Interrupts what Claude Code does, as a user's stop does: Claude Code records in its
