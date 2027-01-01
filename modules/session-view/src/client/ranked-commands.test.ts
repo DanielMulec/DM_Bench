@@ -112,6 +112,12 @@ describe("the ranking of Slash Commands", () => {
     expect(namesFor([command(stored)], "r\u00e9m")).toEqual([stored]);
   });
 
+  it("ranks a name that matches as it is stored by that match, also where its composed form would match better", () => {
+    const commands = [command("e\u0301-\u00e9"), command("\u00e9-other")];
+
+    expect(namesFor(commands, "\u00e9")).toEqual(["\u00e9-other", "e\u0301-\u00e9"]);
+  });
+
   it("finds a decomposed name by its letters without the accent", () => {
     expect(namesFor([command("Cafe\u0301")], "cafe")).toEqual(["Cafe\u0301"]);
   });
@@ -134,6 +140,11 @@ describe("the ranking of Slash Commands", () => {
       byName: true,
       names: ["usage", "context", "compact", "color", "init"],
     });
+    expect(ranking([command("init"), command("")], "")).toEqual({
+      byName: true,
+      names: ["init", ""],
+    });
+    expect(ranking([], "")).toEqual({ byName: false, names: [] });
   });
 
   it("tells a match by name, also by another name's letters in order, from one by descriptions alone", () => {

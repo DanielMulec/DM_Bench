@@ -39,7 +39,8 @@ const composed = (lower: string): string => lower.normalize("NFC");
 
 const rankOfName = (name: string, typed: string): number => {
   const lower = name.toLowerCase();
-  return Math.min(rankAsWritten(lower, typed), rankAsWritten(composed(lower), composed(typed)));
+  const written = rankAsWritten(lower, typed);
+  return written === ranks.none ? rankAsWritten(composed(lower), composed(typed)) : written;
 };
 
 const rankOf = ({ description, name, otherNames }: SlashCommand, typed: string): number =>
@@ -62,13 +63,15 @@ export const rankedCommands = (
     besideHeldBack,
   }: {
     /**
-     * Whether what was typed is the name of a command DM Bench holds back. That name is not among
-     * `commands`, so only names that contain it are listed: any looser match would come first, and
-     * Enter would take it for the command typed.
+     * Whether what was typed is the name of a command DM Bench holds back, which is not among
+     * `commands`: then only names that begin with or contain what was typed are listed.
      */
     readonly besideHeldBack: boolean;
   },
 ): RankedCommands => {
+  if (typed === "") {
+    return { listed: commands, byName: commands.length > 0 };
+  }
   const lower = typed.toLowerCase();
   const listedBelow = besideHeldBack ? ranks.nameHoldsLettersInOrder : ranks.none;
   const ranked = commands

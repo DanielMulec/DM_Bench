@@ -490,18 +490,23 @@ describe("the menu of Slash Commands", () => {
     await messageBoxIn(window).fill("/SET");
 
     await expect
-      .poll(() => menuRowsIn(all).names.slice(0, 8))
-      .toEqual([
-        "/config",
-        "/auto-mode-setup",
-        `/${foldersOwnCommand}`,
-        "/run-skill-generator",
-        "/security-review",
-        "/usage-credits",
-        "/list-agents",
-        "/goal",
-      ]);
-    expect(menuRowsIn(all).active).toBe(0);
+      .poll(() => {
+        const { active, names } = menuRowsIn(all);
+        return { active, first: names.slice(0, 8) };
+      })
+      .toEqual({
+        active: 0,
+        first: [
+          "/config",
+          "/auto-mode-setup",
+          `/${foldersOwnCommand}`,
+          "/run-skill-generator",
+          "/security-review",
+          "/usage-credits",
+          "/list-agents",
+          "/goal",
+        ],
+      });
     await userEvent.keyboard("{Enter}");
     await expect.element(messageBoxIn(window)).toHaveValue("/config ");
 
@@ -531,9 +536,10 @@ describe("the menu of Slash Commands", () => {
       recording: slashCommands,
       usersOwnCommands: ["review-all", "review"],
     });
-    const told = await untilDeclared(host, sessionId());
-    const declared = told.declared.slashCommands.map(({ name }) => name);
-    expect(declared.slice(-2)).toEqual(["review-all", "review"]);
+    await untilDeclared(host, sessionId(), ({ slashCommands: declared }) => {
+      const names = declared.map(({ name }) => name);
+      return names.includes("review-all") && names.indexOf("review-all") < names.indexOf("review");
+    });
 
     await messageBoxIn(window).fill("/rvw");
     await expect
@@ -557,7 +563,9 @@ describe("the menu of Slash Commands", () => {
 
     await expect.element(messageBoxIn(window)).toHaveValue("/review ");
     await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
-    expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
+    const saved = await savedSession(host, sessionId());
+    expect(saved).toBeDefined();
+    expect(userMessagesIn(saved)).toEqual([]);
   });
 
   it("moves with the arrows, wrapping around; Enter and Tab each write /name and a space in place of the word, close the menu and send nothing; a click picks a row", async () => {

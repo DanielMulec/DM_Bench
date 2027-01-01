@@ -128,9 +128,8 @@ export const useSlashMenu = ({
   readonly draft: string;
   readonly onDraft: (draft: string) => void;
   /**
-   * Whether the typed name is a command DM Bench holds back: then the menu lists only the
-   * commands whose names contain it, and stays closed without one, so no other command is offered
-   * for it (#88).
+   * Whether the typed name is a command DM Bench holds back, which is not among `commands`: then
+   * the menu lists only names that begin with or contain it, and stays closed without one (#88).
    */
   readonly besideHeldBack: boolean;
   /** Mounted while the user has the menu open, also while there is no command to list in it. */
