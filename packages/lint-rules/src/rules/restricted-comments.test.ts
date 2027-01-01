@@ -57,16 +57,21 @@ const entry = packageFile(
     'export { default as Main } from "./main.ts";',
     'export * from "./whole.ts";',
     'export * as space from "./space.ts";',
-    'export { nested, reached, starred } from "./barrel.ts";',
+    'export { default as Barrel, nested, reached, starred } from "./barrel.ts";',
+    'export * from "./both.ts";',
+    'export { default as Both } from "./both.ts";',
     'import { own } from "./imported.ts";',
     "export { own };",
+    'export { current, renamed, default as Later } from "./exported-later.ts";',
   ),
 );
 const conditional = packageFile("src/conditional.ts");
 const types = packageFile("src/types.ts");
 const named = packageFile("src/named.ts");
 const main = packageFile("src/main.ts");
-const whole = packageFile("src/whole.ts");
+const whole = packageFile("src/whole.ts", 'export * from "./wholly-passed.ts";');
+const whollyPassed = packageFile("src/wholly-passed.ts");
+const exportedLater = packageFile("src/exported-later.ts");
 const space = packageFile("src/space.ts");
 const imported = packageFile("src/imported.ts");
 packageFile(
@@ -75,9 +80,11 @@ packageFile(
     'export { reached, unreached } from "./deep.ts";',
     'export * as nested from "./nested.ts";',
     'export * from "./starred.ts";',
+    "export default 1;",
   ),
 );
 const deep = packageFile("src/deep.ts");
+const both = packageFile("src/both.ts");
 const nested = packageFile("src/nested.ts");
 const starred = packageFile("src/starred.ts");
 const internal = packageFile("src/internal.ts");
@@ -95,6 +102,9 @@ const onEntry = (jsDoc: string, declaration: string) => ({
   code: lines("export const first = 1;", jsDoc, declaration),
 });
 
+const onEntryUnlessNamed = <Case extends object>(cases: ReadonlyArray<Case>) =>
+  cases.map((planted) => ({ filename: entry, ...planted }));
+
 const walkedDeclarations = {
   "a function": "export function pair(one: number, two: number) { return one + two; }",
   "an arrow function": "export const pair = (one: number, two = 1) => one + two;",
@@ -107,7 +117,14 @@ const walkedDeclarations = {
   "a type joined of two": "export type Pair = { one: number } & Readonly<{ two: number }>;",
   "a function type": "export type Pair = (one: number, two: number) => void;",
   "a class": "export class Pair { one = 1; two() {} }",
-  "a class on a schema": 'export class Pair extends Tagged<Pair>()("Pair", { one: 1, two: 2 }) {}',
+  "a class expression": "export const Pair = class { one = 1; two = 2; };",
+  "a class with private fields": "export class Pair { #one = 1; private two = 2; }",
+  "a class on an error": 'export class Pair extends TaggedError("Pair")<{ one: 1; two: 2 }> {}',
+  "a service's shape": 'export class Pair extends Service<Pair, { one: 1; two: 2 }>()("Pair") {}',
+  "a schema with a check": "export const Pair = Schema.Struct({ one: 1, two: 2 }).check(ordered);",
+  "an object of constants": "export const pair = { one: 1, two: 2 } as const;",
+  "a class on a schema":
+    'export class Pair extends Schema.TaggedClass<Pair>()("Pair", { one: 1, two: 2 }) {}',
   "a class on a shape": "export class Pair extends Service<{ one: 1; two: 2 }> {}",
   "a schema": 'export const Pair = Struct({ one: Number, "two": Number });',
   "a default export": "export default function (one: number, two: number) {}",
@@ -117,7 +134,7 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
   "restricted-comments",
   restrictedComments,
   {
-    valid: [
+    valid: onEntryUnlessNamed([
       { name: "a one-line JSDoc", code: "/** Counts (#52). */\nexport const count = 1;\n" },
       { name: "a JSDoc of 3 lines between its opener and closer", code: jsDoc(3) },
       {
@@ -161,6 +178,10 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
         ["a file whose type an entry point passes on", named, "export type Shape = string;"],
         ["a file whose default an entry point passes on", main, "export default 1;"],
         ["a file an entry point passes on whole", whole, "export function count() {}"],
+        ["a file behind two stars", whollyPassed, "export const count = 1;"],
+        ["a file passed on whole and by its default", both, "export const count = 1;"],
+        ["a file passed on whole and by its default, on the default", both, "export default 1;"],
+        ["a file an entry point passes on as one name, on its default", space, "export default 1;"],
         ["a file an entry point passes on as one name", space, "export class Count {}"],
         ["a file whose name an entry point imports and exports", imported, "export const own = 1;"],
         ["a file behind two barrels", deep, "export const reached = 1;"],
@@ -231,15 +252,50 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
           "}",
         ),
       },
+      ...Object.entries({
+        "a call that makes no shape": "export const pair = matches({ one: 1, two: 2 });",
+        "a function given to another function": "export const all = list.map((one, two) => one);",
+        "a class on a call that makes no shape":
+          "export class Pair extends base({ one: 1, two: 2 }) {}",
+        "a type that only holds the names inside": "export type All = Array<{ one: 1; two: 2 }>;",
+      }).map(([name, declaration]) => ({
+        name: `a JSDoc that names what stands inside ${name}`,
+        ...onEntry("/** `one` and `two`. */", declaration),
+      })),
       {
-        name: "a JSDoc that names a class's private fields",
-        ...onEntry(
-          "/** `one` and `two`. */",
-          "export class Pair { private one = 1; private two = 2; }",
+        name: "a JSDoc on declarations that are exported after them, also renamed",
+        filename: exportedLater,
+        code: lines(
+          "const first = 1;",
+          "/** Returns the last settled value. */",
+          "function current() {}",
+          "/** Counts. */",
+          "const inner = 1;",
+          "/** Counts. */",
+          "class Main {",
+          "  /** How far. */",
+          "  readonly count = 1;",
+          "}",
+          "export { current, inner as renamed };",
+          "export default Main;",
         ),
       },
-    ],
-    invalid: [
+      {
+        name: "a JSDoc on a destructured export, under the name it binds",
+        filename: named,
+        code: documented("export const { outer: passed, ...rest } = defaults;"),
+      },
+      ...Object.entries({
+        "a blank line from the first declaration": "\n\nconst count = 1;",
+        "the imports": '\nimport "./other.ts";',
+        "a call": '\ndescribe("counts", () => {});',
+      }).map(([name, rest]) => ({
+        name: `a cited header of an internal file, over ${name}`,
+        filename: internal,
+        code: `/** The planted module (ADR 0031). */${rest}`,
+      })),
+    ]),
+    invalid: onEntryUnlessNamed([
       ...[
         ["an internal file", internal, "export const count = 1;"],
         ["an internal file, on an interface", internal, "export interface Count {}"],
@@ -258,12 +314,72 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
           "export const other = 1;",
         ],
         ["a file whose default alone is passed on", main, "export const count = 1;"],
+        [
+          "a file a barrel passes on whole beside a default of its own",
+          starred,
+          "export default 1;",
+        ],
+        ["a file passed on whole, on its default", whole, "export default 1;"],
+        ["a file behind two stars, on its default", whollyPassed, "export default 1;"],
+        [
+          "a file whose name is passed on, on a property bound to another name",
+          named,
+          "export const { passed: other } = defaults;",
+        ],
+        [
+          "a file whose name is passed on, on what it exports later under another",
+          named,
+          "const passed = 1; export { passed as other };",
+        ],
       ].map(([where = "", filename = "", declaration = ""]) => ({
         name: `a JSDoc on a declaration of ${where}`,
         filename,
         code: documented(declaration),
         errors: [{ message: notPublic, line: 2 }],
       })),
+      {
+        name: "a JSDoc on a type inside a function's body of an entry point",
+        filename: entry,
+        code: lines(
+          "export const count = () => {",
+          "  /** Counts. */",
+          "  type Count = number;",
+          "  /** Counts. */",
+          "  interface Counter {}",
+          "};",
+        ),
+        errors: [
+          { message: notPublic, line: 2 },
+          { message: notPublic, line: 4 },
+        ],
+      },
+      ...Object.entries({
+        "a function": "\nexport const count = () => 1;",
+        "a constant it keeps": "\nconst count = 1;",
+        "a declaration under a directive":
+          "\n// oxlint-disable-next-line eslint/no-var -- the planted one\nvar count = 1;",
+      }).map(([name, rest]) => ({
+        name: `a cited JSDoc on an internal file's first declaration, ${name}`,
+        filename: internal,
+        code: `/** Counts (#52). */${rest}`,
+        errors: [notPublic],
+      })),
+      {
+        name: "a JSDoc on a class that names two private fields with their `#`",
+        ...onEntry("/** From `#one` to `#two`. */", "export class Pair { #one = 1; #two = 2; }"),
+        errors: [walks],
+      },
+      {
+        name: "a JSDoc on a declaration exported later that names two of its own names",
+        filename: exportedLater,
+        code: lines(
+          "const first = 1;",
+          "/** From `one` to `two`. */",
+          "const renamed = (one: number, two: number) => one + two;",
+          "export { renamed };",
+        ),
+        errors: [walks],
+      },
       {
         name: "a cited JSDoc on an internal declaration",
         filename: internal,
@@ -406,6 +522,6 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
           { message: /Say it in code/u, line: 4 },
         ],
       },
-    ],
+    ]),
   },
 );

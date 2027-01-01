@@ -516,6 +516,7 @@ describe("the lint", () => {
         "export const one = 1;\n/** Counts. */\nconst count = one;\nexport const counted = count;\n",
       citedInternalJsDoc:
         "export const one = 1;\n/** Counts (#52). */\nconst count = one;\nexport const counted = count;\n",
+      citedFirstDeclaration: "/** Counts (#52). */\nexport const count = 1;\n",
       jsDocInBody:
         "export const outer = () => {\n  /** Inside. */\n  const inner = 1;\n  return inner;\n};\n",
       jsDocInExpression: "export const value = Number(/** Why three. */ 3);\n",
@@ -542,7 +543,7 @@ describe("the lint", () => {
       issue: "// Found in #52.\nexport const count = 1;\n",
       citedLineRun: "export const count = 1;\n// Counts up,\n// as #52 found.\n",
       citedHeader:
-        "/** The planted module (ADR 0031). */\nconst count = 1;\nexport const counted = count;\n",
+        "/** The planted module (ADR 0031). */\n\nconst count = 1;\nexport const counted = count;\n",
       exportedMember:
         "export interface Counter {\n  /** How far. */\n  readonly count: number;\n}\n",
       typeMember:

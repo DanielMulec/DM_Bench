@@ -1,7 +1,7 @@
 import { defineRule } from "vite-plus/lint/plugins";
 import type { Comment, ESTree, SourceCode } from "vite-plus/lint/plugins";
 
-import { exportedNames, isPrivateMember, ownNames } from "../declaration-names.ts";
+import { exportedNames, isDeclaration, ownNames } from "../declaration-names.ts";
 import { hasPublicExports, isPublicExport } from "../public-exports.ts";
 
 const directive =
@@ -46,7 +46,12 @@ const isEntry = (node: ESTree.Node): boolean =>
 
 const isContract = (node: ESTree.Node): boolean =>
   declarationTypes.has(node.type) ||
-  (node.type === "ExportNamedDeclaration" && node.declaration !== null);
+  (node.type === "ExportNamedDeclaration" && node.declaration !== null) ||
+  exportedNames(node).length > 0;
+
+const isPrivateMember = (node: ESTree.Node): boolean =>
+  (node.type === "MethodDefinition" || node.type === "PropertyDefinition") &&
+  (node.key.type === "PrivateIdentifier" || node.accessibility === "private");
 
 const isFunctionBody = (node: ESTree.Node): boolean =>
   node.parent !== null &&
@@ -85,40 +90,56 @@ const documentedBy = (comment: Comment, sourceCode: SourceCode): ESTree.Node | u
 };
 
 const walksItsOwnNames = (comment: Comment, declaration: ESTree.Node): boolean => {
-  const quoted = new Set([...comment.value.matchAll(/`([^`]+)`/gu)].map(([, name]) => name));
+  const quoted = new Set([...comment.value.matchAll(/`#?([^`]+)`/gu)].map(([, name]) => name));
   return new Set(ownNames(declaration).filter((name) => quoted.has(name))).size > 1;
 };
 
 const isPublicDeclaration = (declaration: ESTree.Node, file: string): boolean => {
   const names = exportedNames(declaration);
-  return names.length === 0
-    ? declarationTypes.has(declaration.type) && hasPublicExports(file)
-    : names.some((name) => isPublicExport(file, name));
+  const isKeptType = names.length === 0 && declaration.parent?.type === "Program";
+  return isKeptType ? hasPublicExports(file) : names.some((name) => isPublicExport(file, name));
+};
+
+const isFileHeader = (
+  comment: Comment,
+  sourceCode: SourceCode,
+  documented: ESTree.Node | undefined,
+): boolean => {
+  const next = sourceCode.getTokenAfter(comment);
+  const standsApart =
+    next === null || /\n\s*\n/u.test(sourceCode.text.slice(comment.range[1], next.range[0]));
+  return (
+    sourceCode.getTokenBefore(comment) === null &&
+    (standsApart || documented === undefined || !isDeclaration(documented))
+  );
 };
 
 const internalJsDoc =
   "JSDoc documents a declaration that its package's `exports` reach, or a member of an exported declaration or a type: give this a name that says it, or make an outside fact a `//` comment that cites its URL, ADR or #issue.";
+
+const walkingJsDoc =
+  "This JSDoc names two or more of the declaration's own parameters or fields: give a field that needs a word its own JSDoc, and say here only what the signature cannot.";
 
 const jsDocProblem = (
   comment: Comment,
   sourceCode: SourceCode,
   file: string,
 ): string | undefined => {
-  const isCitedHeader = sourceCode.getTokenBefore(comment) === null && citation.test(comment.value);
   const documented = documentedBy(comment, sourceCode);
-  if (documented !== undefined && isContract(documented)) {
-    if (isPublicDeclaration(documented, file)) {
-      return walksItsOwnNames(comment, documented)
-        ? "This JSDoc names two or more of the declaration's own parameters or fields: give a field that needs a word its own JSDoc, and say here only what the signature cannot."
-        : undefined;
-    }
-    return isCitedHeader ? undefined : internalJsDoc;
+  if (citation.test(comment.value) && isFileHeader(comment, sourceCode, documented)) {
+    return undefined;
   }
-  const documentsMember =
-    documented !== undefined &&
-    (memberTypes.has(documented.type) || isEntry(documented)) &&
-    insideAContract(documented);
-  return documentsMember || isCitedHeader ? undefined : internalJsDoc;
+  if (documented === undefined) {
+    return internalJsDoc;
+  }
+  if (isContract(documented)) {
+    if (!isPublicDeclaration(documented, file)) {
+      return internalJsDoc;
+    }
+    return walksItsOwnNames(comment, documented) ? walkingJsDoc : undefined;
+  }
+  const isMember = memberTypes.has(documented.type) || isEntry(documented);
+  return isMember && insideAContract(documented) ? undefined : internalJsDoc;
 };
 
 const runsOfLineComments = (comments: ReadonlyArray<Comment>, text: string) => {
