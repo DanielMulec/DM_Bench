@@ -285,11 +285,11 @@ describe("the Snapshots of a Turn and the list of its changes", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        const unreadable = join(folder, "unreadable.txt");
-        writeFileSync(unreadable, "no one may read this\n");
-        chmodSync(unreadable, 0o000);
+        const index = join(folder, ".git", "index");
+        const whole = readFileSync(index);
+        writeFileSync(index, "no index of Git's\n");
 
-        const { dataFolder, turn } = yield* turnIn(folder, () => chmodSync(unreadable, 0o644));
+        const { dataFolder, turn } = yield* turnIn(folder, () => writeFileSync(index, whole));
         const taken = yield* turnIn(folder, () => {
           writeFileSync(join(folder, "n.txt"), "new\n");
         });
@@ -2709,7 +2709,7 @@ describe("the `git` a capture runs", () => {
     Effect.gen(function* () {
       const folder = yield* repository(committed);
       const noisyGit = [
-        `case " $* " in *" add "*) head -c 1048576 /dev/zero | tr '\\0' e >&2; exit 1;; esac`,
+        `case " $* " in *" add "*) head -c 1048576 /dev/zero | tr '\\0' e >&2; exit 128;; esac`,
         `exec "$realGit" "$@"`,
       ].join("\n");
 

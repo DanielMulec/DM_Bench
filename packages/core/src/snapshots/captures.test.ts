@@ -1,7 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, Layer, Option } from "effect";
+import { Effect, Exit, Fiber, Layer, Option } from "effect";
+import type { Duration } from "effect";
+import { TestClock } from "effect/testing";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { SessionId, TurnId } from "../shapes.ts";
@@ -9,6 +12,7 @@ import { Snapshots } from "../snapshots.ts";
 import {
   repositoryWithAGitThatHangs,
   standInGit,
+  untilTheGit,
   withSearchPath,
 } from "../test-support/hanging-git.ts";
 import { throwawayDataFolder } from "../test-support/warm-streams.ts";
@@ -129,4 +133,81 @@ describe("the removal of a deleted Session's Snapshots", () => {
       }),
     );
   }
+});
+
+describe("the second staging beside a nested repository without a commit", () => {
+  const withANestedRepository = Effect.fnUntraced(function* (at: string) {
+    const repository = yield* repositoryWithAGitThatHangs(at);
+    execFileSync("git", ["init", "--quiet", "nested"], {
+      cwd: repository.folder,
+      timeout: 10_000,
+    });
+    const context = yield* Layer.build(Snapshots.layer(yield* throwawayDataFolder));
+    const turn = {
+      folder: repository.folder,
+      sessionId: SessionId.make(randomUUID()),
+      turnId: TurnId.make(randomUUID()),
+    };
+    const capture = Effect.flatMap(Snapshots, (snapshots) =>
+      snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void),
+    ).pipe(Effect.provideContext(context));
+    return { repository, capture };
+  });
+
+  for (const [what, at] of [
+    ["the look for it", "--others"],
+    ["the staging itself", "--ignore-errors"],
+  ] as const) {
+    const failureAfter = Effect.fnUntraced(function* (waited: Duration.Input, endsTheGit: boolean) {
+      const { capture, repository } = yield* withANestedRepository(at);
+      yield* withSearchPath(repository.searchPath);
+      yield* repository.hangFromNowOn;
+      const capturing = yield* Effect.forkScoped(Effect.flip(capture));
+      yield* untilTheGit(repository, repository.hangs);
+      yield* TestClock.adjust(waited);
+      if (endsTheGit) {
+        yield* repository.endTheHangingGit;
+      }
+      const failure = yield* Fiber.join(capturing);
+      assert.deepStrictEqual(repository.refs(), []);
+      return JSON.stringify(failure);
+    });
+
+    it.effect(`is given up after 5 seconds of ${what}, and the first failure stands`, () =>
+      Effect.gen(function* () {
+        const failure = yield* failureAfter("5 seconds", false);
+
+        assert.include(failure, "does not have a commit checked out");
+      }),
+    );
+
+    it.effect(`goes on short of 5 seconds of ${what}, and fails as that does`, () =>
+      Effect.gen(function* () {
+        const failure = yield* failureAfter("4900 millis", true);
+
+        assert.include(failure, at);
+        assert.notInclude(failure, "does not have a commit checked out");
+      }),
+    );
+  }
+
+  it.live("is not tried where Git lists more than 16 MB of untracked files", () =>
+    Effect.gen(function* () {
+      const { capture } = yield* withANestedRepository("never-run");
+      const git = yield* standInGit((wrapper) =>
+        [
+          `case " $* " in`,
+          `  *" --others "*) head -c 17000000 /dev/zero; exit;;`,
+          `  *" --ignore-errors "*) touch "${wrapper}/tried";;`,
+          `esac`,
+        ].join("\n"),
+      );
+      yield* withSearchPath(git.searchPath);
+
+      const failure = yield* Effect.flip(capture);
+
+      assert.include(JSON.stringify(failure), "does not have a commit checked out");
+      assert.isFalse(existsSync(join(git.wrapper, "tried")));
+    }),
+  );
 });

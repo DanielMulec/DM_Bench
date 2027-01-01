@@ -42,7 +42,8 @@ export class ChangedTurn extends Schema.Class<ChangedTurn, { readonly brand: uni
 
 /**
  * The Session's Turns that changed files, in the order they started, and whether the Session's
- * newest Turn lacked a Snapshot because its Working Folder is no Git repository.
+ * newest Turn lacked a Snapshot because its Working Folder is no Git repository, or one its
+ * repository ignores and tracks nothing in, which counts as none.
  */
 export class ChangedTurns extends Schema.Class<ChangedTurns, { readonly brand: unique symbol }>(
   "ChangedTurns",

@@ -108,7 +108,7 @@ export class Snapshots extends Context.Service<
     /**
      * As `captureFirst`, after a Turn and within a minute, with `keep` run as the Snapshot's ref stands.
      * It fails with what can go through when it is tried again, and tells why there is no Snapshot
-     * where the folder has no repository or no Git.
+     * where there is no Git, the folder has no repository, or its own ignores it and tracks nothing there.
      */
     readonly captureSecond: (
       turn: PlaceOfTurn,

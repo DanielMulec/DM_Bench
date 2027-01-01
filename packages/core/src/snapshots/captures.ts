@@ -23,17 +23,31 @@ const captureRunsAtMost = Duration.minutes(1);
 
 type CaptureFailure = Effect.Error<ReturnType<typeof commitOf>>;
 
-export type SnapshotNotTaken = Exclude<CaptureFailure, { readonly _tag: "NotARepository" }>;
+export type SnapshotNotTaken = Exclude<
+  CaptureFailure,
+  { readonly _tag: "NotARepository" | "NothingTracked" }
+>;
 
-const logFailure = (failure: CaptureFailure) =>
-  failure._tag === "NotARepository"
-    ? Effect.logDebug("No Snapshot: the folder is no Git repository.", failure)
-    : Effect.logWarning("A Snapshot could not be captured.", failure);
+const logFailure = (failure: CaptureFailure) => {
+  switch (failure._tag) {
+    case "NotARepository":
+      return Effect.logDebug("No Snapshot: the folder is no Git repository.", failure);
+    case "NothingTracked":
+      return Effect.logDebug(
+        "No Snapshot: Git ignores the folder and tracks nothing in it.",
+        failure,
+      );
+    default:
+      return Effect.logWarning("A Snapshot could not be captured.", failure);
+  }
+};
 
 const noSnapshotFor = (failure: CaptureFailure): NoSnapshot => {
   switch (failure._tag) {
     case "NotARepository":
       return new NoSnapshot({ reason: "notARepository" });
+    case "NothingTracked":
+      return new NoSnapshot({ reason: "nothingTracked" });
     case "GitFailed":
       return new NoSnapshot({ reason: failure.missing ? "gitMissing" : "failed" });
     case "IndexFileFailed":
@@ -187,7 +201,7 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
       begin: wanted,
       keep: (taken) => Effect.as(keep(taken), true),
     }).pipe(
-      Effect.catchTag("NotARepository", outcomeOf),
+      Effect.catchTag(["NotARepository", "NothingTracked"], outcomeOf),
       Effect.catchIf((failure) => noSnapshotFor(failure).reason === "gitMissing", outcomeOf),
     );
 

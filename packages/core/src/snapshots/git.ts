@@ -234,7 +234,8 @@ export const gitReadingAtMost = (
   folder: string,
   args: ReadonlyArray<string>,
   bytes: number,
-): Effect.Effect<Printed, GitFailed> => runGit(folder, args, {}, bytes);
+  options: GitRun = {},
+): Effect.Effect<Printed, GitFailed> => runGit(folder, args, options, bytes);
 
 // With `--parents`, `rev-list` prints each commit's parents after it on its line, and else the
 // commit alone (https://git-scm.com/docs/git-rev-list#_commit_formatting).

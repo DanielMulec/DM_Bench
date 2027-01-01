@@ -36,7 +36,8 @@ export const sameChangedTurns = (a: ChangedTurns, b: ChangedTurns): boolean =>
   encodeChangedTurns(a) === encodeChangedTurns(b);
 
 const notARepository = (outcome: SnapshotOutcome | null | undefined): boolean =>
-  outcome?._tag === "NoSnapshot" && outcome.reason === "notARepository";
+  outcome?._tag === "NoSnapshot" &&
+  (outcome.reason === "notARepository" || outcome.reason === "nothingTracked");
 
 export const changedTurnsStatements = (sql: Database["Service"], statements: RecordStatements) => {
   const shown = sql.literal(shownTurnCondition("turns"));

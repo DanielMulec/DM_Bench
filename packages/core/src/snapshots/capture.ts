@@ -7,6 +7,7 @@ import type { SessionId, TurnId } from "../shapes.ts";
 import { git, isObjectId, recordsOf, unreadable } from "./git.ts";
 import type { GitFailed, GitRun } from "./git.ts";
 import { filtersOf, repositoryOf, whereNoRepository } from "./repository.ts";
+import { stageFolder } from "./staging.ts";
 
 type TurnSide = "before" | "after";
 
@@ -155,7 +156,7 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
       const run: GitRun = { index, config: filters.config };
       yield* startFromRepositoryIndex(repository.index, index);
       yield* unmarkAssumedUnchanged(folder, run);
-      yield* git(folder, ["add", "--all", "--", ".", ...filters.excluded], run);
+      yield* stageFolder({ folder, prefix: repository.prefix, excluded: filters.excluded, run });
       yield* dropConflictsLeft(repository.top, run);
       const whole = yield* objectIdPrinted(folder, ["write-tree"], run);
       const tree =

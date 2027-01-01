@@ -4,6 +4,7 @@ import { ChangeHunk } from "./requests.ts";
 
 const whyNoSnapshot = Schema.Literals([
   "notARepository",
+  "nothingTracked",
   "gitMissing",
   "failed",
   "timedOut",
@@ -23,9 +24,9 @@ export class NoSnapshot extends Schema.TaggedClass<NoSnapshot, { readonly brand:
   "NoSnapshot",
   {
     /**
-     * Why: the Working Folder is no Git repository, no `git` was found on the Host machine, the
-     * capture failed, which the log tells, a first Snapshot was not captured within 5 seconds,
-     * or none was tried, as the folder's last two timed out.
+     * Why: the Working Folder is no Git repository, or its repository ignores it and tracks nothing in
+     * it; no `git` was found on the Host machine; the capture failed, which the log tells; a first one
+     * was not captured within 5 seconds; or none was tried, as the folder's last two timed out.
      */
     reason: whyNoSnapshot,
   },

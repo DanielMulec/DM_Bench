@@ -647,6 +647,29 @@ describe("the Changes control and the pick of Turns", () => {
     await expect.element(changesControlIn(window)).toHaveAttribute("aria-pressed", "false");
   });
 
+  it("in a folder its repository ignores and tracks nothing in, the control is disabled as in a folder that is no Git repository", async () => {
+    const top = await commands.makeRepository({ ".gitignore": "ignored/\n" });
+    await commands.changeRepository(top, { write: { "ignored/a.txt": "a\n" } });
+    const host = await startHost();
+    const [session] = await startSessions(host, [`${top}/ignored`]);
+    const sessionId = () => session?.id ?? SessionId.make("");
+    const { window } = openWindow(addressOf(await hostIdOf(host), sessionId()), 900);
+    await expect.element(messageBoxIn(window)).toBeVisible();
+    await setAsRecorded(host, sessionId(), window);
+    await sendIn(window, await commands.recordedMessage());
+    await commands.changeRepository(top, { write: { "ignored/a.txt": "a\nb\n" } });
+    await playUntilIn(
+      host,
+      sessionId,
+    )((saved) => saved.turns[0]?.end !== null && saved.turns.length === 1);
+
+    await expect
+      .element(changesControlIn(window))
+      .toHaveAccessibleDescription(text("session.changes.noRepository"));
+    await expect.element(changesControlIn(window)).toHaveAttribute("aria-disabled", "true");
+    await expect.element(window.getByRole("alert")).not.toBeInTheDocument();
+  });
+
   it("another Turn picked in the panel shows that Turn's files, with every part open", async () => {
     const { all, window } = await twoTurnsChangingFiles();
     await changesCardIn(window, "2 files changed")

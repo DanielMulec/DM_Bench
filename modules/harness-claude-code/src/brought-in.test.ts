@@ -3,8 +3,8 @@ import type { Turn, TurnChangeLines } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   benchRefs,
@@ -19,16 +19,9 @@ import {
   untilAfterSnapshot,
   withGit,
 } from "./test-support/snapshot-turns.ts";
-import { gitIn, gitYearsAgoIn, throwawayFolder } from "./test-support/throwaway-folders.ts";
+import { gitIn, gitYearsAgoIn, throwawayFolder, write } from "./test-support/throwaway-folders.ts";
 
 type Files = Readonly<Record<string, string>>;
-
-const write = (folder: string, files: Files) => {
-  for (const [path, content] of Object.entries(files)) {
-    mkdirSync(dirname(join(folder, path)), { recursive: true });
-    writeFileSync(join(folder, path), content);
-  }
-};
 
 const commit = (folder: string, files: Files, git = gitIn) => {
   write(folder, files);
