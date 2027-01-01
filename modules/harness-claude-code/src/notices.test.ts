@@ -592,6 +592,13 @@ describe("a failed sign-in that Claude Code's message and its result tell differ
       null,
     ],
     [
+      "a general 401 takes the refusal that only the result's words tell",
+      general,
+      { words: refusal.words },
+      refusal.words,
+      null,
+    ],
+    [
       "a general refusal takes the result's words",
       { fields: { api_error_status: 403 }, words: "authentication_failed" },
       { ...general, words: "API Error: 401 Organization policy" },

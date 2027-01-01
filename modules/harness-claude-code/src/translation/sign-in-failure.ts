@@ -22,7 +22,12 @@ const serversOwnWords =
 const statusInWords = /(?:\bAPI Error:\s*|\(HTTP\s+|^\s*(?=[45]))(?<status>[1-5]\d{2})\b/iu;
 const nobodyLoggedIn = /\bnot logged in\b/iu;
 
-const bareSignInFailure = /^(?:failed to authenticate\.?|authentication_failed)?$/iu;
+const bareSignInFailures = new Set([
+  "",
+  "authentication_failed",
+  "failed to authenticate",
+  "failed to authenticate.",
+]);
 
 const TextOrNone = Schema.optional(Schema.NullOr(Schema.String));
 
@@ -56,7 +61,7 @@ export const toldFailure = (message: unknown, words: string): ToldFailure => ({
 });
 
 export const tellOnlyOfAFailedSignIn = (words: string): boolean =>
-  bareSignInFailure.test(words.trim());
+  bareSignInFailures.has(words.trim().toLowerCase());
 
 const longestBody = 16_384;
 const stringOrBrace = /"(?:[^"\\]|\\.)*"|[{}]/gsu;
@@ -87,12 +92,11 @@ const isServersOwn = ({ fields, words }: ToldFailure): boolean =>
     serversOwnErrors.has(name?.trim().toLowerCase() ?? ""),
   ) || serversOwnWords.test(words);
 
-const statusOf = (told: ReadonlyArray<ToldFailure>): number | undefined => {
-  const typed = told.flatMap(({ fields }) =>
-    Option.toArray(decodeHttpStatus(fields.api_error_status)),
+const statusIn = ({ fields, words }: ToldFailure): number | undefined => {
+  const worded = statusInWords.exec(words)?.groups?.["status"];
+  return Option.getOrElse(decodeHttpStatus(fields.api_error_status), () =>
+    worded === undefined ? undefined : Number(worded),
   );
-  const worded = told.flatMap(({ words }) => statusInWords.exec(words)?.groups?.["status"] ?? []);
-  return typed.at(-1) ?? worded.map(Number).at(-1);
 };
 
 export const isMendedByASignIn = (
@@ -103,7 +107,7 @@ export const isMendedByASignIn = (
   if (errors.some((error) => mendedByASignIn.has(error))) {
     return true;
   }
-  const status = statusOf(told);
+  const status = told.map(statusIn).findLast((known) => known !== undefined);
   if (
     (status !== undefined && status !== 401) ||
     errors.includes(providersCredentials) ||
