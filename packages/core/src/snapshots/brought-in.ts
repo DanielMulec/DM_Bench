@@ -5,7 +5,7 @@ import { treeBelow } from "./capture.ts";
 import { commitsMadeHere } from "./commits-made-here.ts";
 import type { MovedHead } from "./commits-made-here.ts";
 import { commitsListed, git, isObjectId, recordsOf, unreadable } from "./git.ts";
-import { diffOptions } from "./list.ts";
+import { pathsOfCommits, pathsPrinted } from "./paths-of-commits.ts";
 import { repositoryOf } from "./repository.ts";
 
 // `rev-list --parents --timestamp` prints a commit's date, its id and its parents
@@ -35,15 +35,6 @@ const movedHeadBetween = Effect.fnUntraced(function* (
     : ({ since: start.madeAt, from, to } satisfies MovedHead);
 });
 
-const pathsPrinted = Effect.fnUntraced(function* (
-  folder: string,
-  what: ReadonlyArray<string>,
-  input: string = "",
-) {
-  const args = ["diff-tree", ...diffOptions, "--name-only", ...what];
-  return yield* recordsOf(args, yield* git(folder, args, { input }), "\0");
-});
-
 const uncommittedIn = Effect.fnUntraced(function* (
   folder: string,
   prefix: string,
@@ -51,22 +42,14 @@ const uncommittedIn = Effect.fnUntraced(function* (
   head: string,
 ) {
   const committed = prefix === "" ? head : yield* treeBelow(folder, head, prefix);
-  return yield* pathsPrinted(folder, [committed, commit]);
+  return yield* pathsPrinted(folder, ["diff-tree", committed, commit]);
 });
 
 const commitsLeftBehind = (folder: string, { from, to }: MovedHead) =>
-  Effect.map(commitsListed(folder, [`${to}..${from}`, "--"]), (commits) => [...commits.keys()]);
+  commitsListed(folder, ["--parents", `${to}..${from}`, "--"]);
 
-// `-m` compares a merge with each of its parents, so that none of its files is missed, and `--root`
-// a commit without a parent with nothing (https://git-scm.com/docs/git-diff-tree).
-const pathsOfCommits = (folder: string, commits: ReadonlyArray<string>) =>
-  commits.length === 0
-    ? Effect.succeed<ReadonlyArray<string>>([])
-    : pathsPrinted(
-        folder,
-        ["--stdin", "--no-commit-id", "--root", "-m", "--relative"],
-        commits.map((commit) => `${commit}\n`).join(""),
-      );
+const below = (prefix: string, paths: ReadonlyArray<string>) =>
+  paths.flatMap((path) => (path.startsWith(prefix) ? [path.slice(prefix.length)] : []));
 
 const pathsKept = Effect.fnUntraced(function* (
   folder: string,
@@ -87,8 +70,8 @@ const pathsKept = Effect.fnUntraced(function* (
     ],
     { concurrency: "unbounded" },
   );
-  const committed = yield* pathsOfCommits(folder, [...leftBehind, ...madeHere]);
-  return new Set([...uncommittedBefore, ...uncommittedAfter, ...committed]);
+  const committed = yield* pathsOfCommits(folder, new Map([...leftBehind, ...madeHere]));
+  return new Set([...uncommittedBefore, ...uncommittedAfter, ...below(prefix, committed)]);
 });
 
 export const pathsNotBroughtIn = (

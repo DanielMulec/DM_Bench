@@ -2,6 +2,7 @@ import { Array as Arr, Effect } from "effect";
 
 import { commitsListed, gitReadingAtMost, recordsOf, textIn } from "./git.ts";
 import type { GitFailed } from "./git.ts";
+import type { ParentsByCommit } from "./paths-of-commits.ts";
 import { movesLogged, movesOfHeadRead, readingHeadsLogTakesAtMost } from "./ref-moves.ts";
 import type { LoggedMove } from "./ref-moves.ts";
 
@@ -13,8 +14,6 @@ export interface MovedHead {
   readonly from: string;
   readonly to: string;
 }
-
-type ParentsByCommit = ReadonlyMap<string, ReadonlyArray<string>>;
 
 // Git notes why it moved a ref as `<command> <arguments> (<step>): <what it did>`
 // (https://git-scm.com/docs/git-reflog). A reason not known here counts as making the commit.
@@ -160,5 +159,5 @@ export const commitsMadeHere = Effect.fnUntraced(function* (folder: string, move
             ),
           ),
         );
-  return [...gained.keys()].filter((commit) => !broughtIn.has(commit));
+  return only(gained, (commit) => !broughtIn.has(commit));
 });

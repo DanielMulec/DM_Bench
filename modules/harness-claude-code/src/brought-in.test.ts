@@ -50,6 +50,12 @@ const withUpstream = Effect.fnUntraced(function* (folder: string) {
       commit(theirs, files, git);
       gitIn(theirs, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
     },
+    getsABranch: (name: string, files: Files, { orphan = false } = {}) => {
+      gitIn(theirs, "checkout", "--quiet", orphan ? "--orphan" : "-b", name);
+      commit(theirs, files);
+      gitIn(theirs, "push", "--quiet", "origin", name);
+      gitIn(theirs, "checkout", "--quiet", "main");
+    },
   };
 });
 
@@ -250,22 +256,6 @@ describe("the files Git brought in during a Turn", () => {
     }),
   );
 
-  it.effect("keep what the Turn wrote into a merge of the upstream", () =>
-    Effect.gen(function* () {
-      const { folder, upstream } = yield* repositoryWithUpstream;
-      commit(folder, { "mine.txt": "mine\n" });
-
-      const { turn } = yield* turnIn(folder, () => {
-        upstream.gets({ "b.txt": "theirs\n" });
-        gitIn(folder, "fetch", "--quiet");
-        gitIn(folder, "merge", "--quiet", "--no-ff", "--no-commit", "origin/main");
-        commit(folder, { "b.txt": "theirs and mine\n" });
-      });
-
-      assert.include(pathsOf(turn) ?? [], "b.txt");
-    }),
-  );
-
   it.effect("of a Project in a subfolder are found by their paths from that folder on", () =>
     Effect.gen(function* () {
       const { folder: top, upstream } = yield* repositoryWithUpstream;
@@ -281,6 +271,244 @@ describe("the files Git brought in during a Turn", () => {
       });
 
       assert.deepStrictEqual(pathsOf(turn), ["a.txt", "mine.txt"]);
+    }),
+  );
+});
+
+const gitThatSays = (version: string) =>
+  [
+    `case "$*" in *" version") ${version}; exit;;`,
+    `*--diff-merges=remerge*) echo "fatal: unknown value for --diff-merges: remerge" >&2; exit 128;; esac`,
+    `exec "$realGit" "$@"`,
+  ].join("\n");
+
+const theGitHere = `exec "$realGit" "$@"`;
+const aGitTooOld = gitThatSays("echo git version 2.35.8");
+
+const merge = (folder: string, ...args: ReadonlyArray<string>) =>
+  gitIn(folder, "merge", "--quiet", "--no-edit", ...args);
+
+const mergeInConflict = (folder: string, theirs: string) => {
+  assert.throws(() => merge(folder, theirs));
+  assert.strictEqual(
+    gitIn(folder, "rev-parse", "--verify", "MERGE_HEAD"),
+    gitIn(folder, "rev-parse", "--verify", theirs),
+  );
+  assert.notStrictEqual(gitIn(folder, "ls-files", "--unmerged"), "");
+};
+
+for (const { git, which } of [
+  { which: "the Git here", git: theGitHere },
+  { which: "a Git too old to merge again", git: aGitTooOld },
+]) {
+  describe(`a merge of the upstream during a Turn, with ${which},`, () => {
+    it.effect("leaves the files it brought out of the list where nothing was in conflict", () =>
+      Effect.gen(function* () {
+        const { folder, upstream } = yield* repositoryWithUpstream;
+        commit(folder, { "before.txt": "mine\n" });
+
+        const { turn } = yield* withGit(git, () =>
+          turnIn(folder, () => {
+            upstream.gets({ "b.txt": "theirs\n", "theirs.txt": "theirs\n" });
+            commit(folder, { "mine.txt": "mine\n" });
+            gitIn(folder, "pull", "--quiet", "--no-rebase", "--no-edit");
+          }),
+        );
+
+        assert.notStrictEqual(gitIn(folder, "log", "--merges", "--format=%H"), "");
+        assert.deepStrictEqual(listOf(turn), [["mine.txt", "new", 1, 0]]);
+        assert.deepStrictEqual(totalsOf(turn), [1, 1, 0]);
+      }),
+    );
+
+    for (const { resolved, to } of [
+      { to: "a text of its own", resolved: "theirs and mine\n" },
+      { to: "the upstream's side", resolved: "theirs\n" },
+    ]) {
+      it.effect(`lists a conflict resolved to ${to}, with the Turn's own edits`, () =>
+        Effect.gen(function* () {
+          const { folder, upstream } = yield* repositoryWithUpstream;
+          commit(folder, { "b.txt": "mine\n" });
+
+          const { turn } = yield* withGit(git, () =>
+            turnIn(folder, () => {
+              upstream.gets({ "b.txt": "theirs\n", "theirs.txt": "theirs\n" });
+              gitIn(folder, "fetch", "--quiet");
+              mergeInConflict(folder, "origin/main");
+              commit(folder, { "b.txt": resolved });
+              write(folder, { "c.txt": "see\n" });
+            }),
+          );
+
+          assert.deepStrictEqual(listOf(turn), [
+            ["b.txt", "changed", 1, 1],
+            ["c.txt", "changed", 0, 1],
+          ]);
+          assert.deepStrictEqual(totalsOf(turn), [2, 1, 2]);
+        }),
+      );
+    }
+
+    it.effect("lists what the Turn wrote into it where nothing was in conflict", () =>
+      Effect.gen(function* () {
+        const { folder, upstream } = yield* repositoryWithUpstream;
+        commit(folder, { "mine.txt": "mine\n" });
+
+        const { turn } = yield* withGit(git, () =>
+          turnIn(folder, () => {
+            upstream.gets({ "b.txt": "theirs\n", "theirs.txt": "theirs\n" });
+            gitIn(folder, "fetch", "--quiet");
+            merge(folder, "--no-ff", "--no-commit", "origin/main");
+            commit(folder, { "b.txt": "theirs and mine\n" });
+          }),
+        );
+
+        assert.deepStrictEqual(pathsOf(turn), ["b.txt"]);
+      }),
+    );
+
+    it.effect("lists a resolution of a Project in a subfolder by its path from there on", () =>
+      Effect.gen(function* () {
+        const { folder: top, upstream } = yield* repositoryWithUpstream;
+        const folder = join(top, "app");
+        gitIn(top, "config", "diff.relative", "true");
+        commit(top, { "app/b.txt": "mine\n", "top/theirs.txt": "mine\n" });
+
+        const { turn } = yield* withGit(git, () =>
+          turnIn(folder, () => {
+            upstream.gets({
+              "app/b.txt": "theirs\n",
+              "app/theirs.txt": "theirs\n",
+              "top/theirs.txt": "theirs\n",
+            });
+            gitIn(top, "fetch", "--quiet");
+            mergeInConflict(top, "origin/main");
+            commit(top, { "app/b.txt": "both\n", "top/theirs.txt": "both\n" });
+          }),
+        );
+
+        assert.deepStrictEqual(pathsOf(turn), ["b.txt"]);
+      }),
+    );
+
+    it.effect("leaves out what it brought from a history that shares no commit", () =>
+      Effect.gen(function* () {
+        const { folder, upstream } = yield* repositoryWithUpstream;
+
+        const { turn } = yield* withGit(git, () =>
+          turnIn(folder, () => {
+            upstream.getsABranch("fresh", { "theirs.txt": "theirs\n" }, { orphan: true });
+            gitIn(folder, "fetch", "--quiet");
+            merge(folder, "--allow-unrelated-histories", "origin/fresh");
+            write(folder, { "n.txt": "new\n" });
+          }),
+        );
+
+        assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+      }),
+    );
+
+    it.effect("of several branches at once leaves out what each of them brought", () =>
+      Effect.gen(function* () {
+        const { folder, upstream } = yield* repositoryWithUpstream;
+        commit(folder, { "b.txt": "mine\n" });
+
+        const { turn } = yield* withGit(git, () =>
+          turnIn(folder, () => {
+            upstream.getsABranch("first", { "first.txt": "theirs\n" });
+            upstream.getsABranch("second", { "second.txt": "theirs\n" });
+            gitIn(folder, "fetch", "--quiet");
+            merge(folder, "--no-commit", "origin/first", "origin/second");
+            commit(folder, { "c.txt": "mine\n" });
+            upstream.gets({ "b.txt": "theirs\n" });
+            gitIn(folder, "fetch", "--quiet");
+            mergeInConflict(folder, "origin/main");
+            commit(folder, { "b.txt": "both\n" });
+          }),
+        );
+
+        assert.notStrictEqual(gitIn(folder, "log", "--min-parents=3", "--format=%H"), "");
+        assert.deepStrictEqual(pathsOf(turn), ["b.txt", "c.txt"]);
+      }),
+    );
+  });
+}
+
+const theGitHereMergesAgain = (() => {
+  try {
+    gitIn(process.cwd(), "log", "--max-count=0", "--diff-merges=remerge");
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+const mergingWith = (git: string) =>
+  Effect.gen(function* () {
+    const { folder, upstream } = yield* repositoryWithUpstream;
+    const lines = Array.from({ length: 9 }, (_, at) => `${at}\n`).join("");
+    commit(folder, { "a.txt": lines });
+    gitIn(folder, "push", "--quiet");
+    commit(folder, { "a.txt": `${lines}mine\n` });
+
+    const { turn } = yield* withGit(git, () =>
+      turnIn(folder, () => {
+        upstream.gets({ "a.txt": `theirs\n${lines}`, "theirs.txt": "theirs\n" });
+        gitIn(folder, "fetch", "--quiet");
+        merge(folder, "origin/main");
+      }),
+    );
+    return pathsOf(turn);
+  });
+
+describe("a file that both sides of a merge changed without a conflict", () => {
+  for (const version of ["2.36.0", "2.54.0 (Apple Git-154)", "3.0.0"]) {
+    it.effect.skipIf(!theGitHereMergesAgain)(
+      `is not listed with Git ${version}, which can merge again`,
+      () =>
+        Effect.gen(function* () {
+          const git = [
+            `case "$*" in *" version") echo "git version ${version}"; exit;; esac`,
+            theGitHere,
+          ].join("\n");
+
+          assert.deepStrictEqual(yield* mergingWith(git), []);
+        }),
+    );
+  }
+
+  for (const { says, what } of [
+    { what: "is 2.35.8", says: "echo git version 2.35.8" },
+    { what: "is 1.40.0", says: "echo git version 1.40.0" },
+    { what: "is not told", says: "echo git" },
+    { what: "fails to be read", says: "false" },
+  ]) {
+    it.effect(`is listed where the version of Git ${what}, and the files brought are not`, () =>
+      Effect.gen(function* () {
+        assert.deepStrictEqual(yield* mergingWith(gitThatSays(says)), ["a.txt"]);
+      }),
+    );
+  }
+
+  it.effect("is listed and the file brought is not where an old Git finds no common commit", () =>
+    Effect.gen(function* () {
+      const git = [
+        `case "$*" in *" version") echo git version 2.35.8; exit;; *merge-base*) exit 128;; esac`,
+        theGitHere,
+      ].join("\n");
+
+      assert.deepStrictEqual(yield* mergingWith(git), ["a.txt"]);
+    }),
+  );
+
+  it.effect("is listed with every file the merge brought where Git fails to merge again", () =>
+    Effect.gen(function* () {
+      const git = [
+        `case "$*" in *" version") echo git version 2.45.0; exit;; *--diff-merges=remerge*) exit 128;; esac`,
+        theGitHere,
+      ].join("\n");
+
+      assert.deepStrictEqual(yield* mergingWith(git), ["a.txt", "theirs.txt"]);
     }),
   );
 });
