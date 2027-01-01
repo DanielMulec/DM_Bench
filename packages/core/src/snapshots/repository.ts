@@ -48,7 +48,7 @@ const unlessNothingIsThere = <A>(look: () => A) =>
     catch: lookFailed,
   });
 
-export const isThere = (path: string) =>
+const isThere = (path: string) =>
   Effect.map(
     unlessNothingIsThere(() => statSync(path)),
     Option.isSome,

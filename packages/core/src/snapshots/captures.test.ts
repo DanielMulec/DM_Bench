@@ -135,6 +135,9 @@ describe("the removal of a deleted Session's Snapshots", () => {
   }
 });
 
+const listing = (bytes: number) =>
+  `printf 'nested/\\000'; head -c ${bytes - 9} /dev/zero | tr '\\000' a; printf '\\000'`;
+
 describe("the second staging beside a nested repository without a commit", () => {
   const withANestedRepository = Effect.fnUntraced(function* (at: string) {
     const repository = yield* repositoryWithAGitThatHangs(at);
@@ -191,23 +194,48 @@ describe("the second staging beside a nested repository without a commit", () =>
     );
   }
 
-  it.live("is not tried where Git lists more than 16 MB of untracked files", () =>
+  const triedWhereTheLookIs = Effect.fnUntraced(function* (look: (folder: string) => string) {
+    const { capture, repository } = yield* withANestedRepository("never-run");
+    const git = yield* standInGit((wrapper, realGit) =>
+      [
+        `case " $* " in`,
+        `  *" --others "*) ${look(repository.folder)}; exit;;`,
+        `  *" --ignore-errors "*) touch "${wrapper}/tried";;`,
+        `esac`,
+      ]
+        .join("\n")
+        .replace("realGit", `"${realGit}"`),
+    );
+    yield* withSearchPath(git.searchPath);
+    const ended = yield* Effect.result(capture);
+    return {
+      failure: ended._tag === "Failure" ? JSON.stringify(ended.failure) : null,
+      tried: existsSync(join(git.wrapper, "tried")),
+    };
+  });
+
+  it.live("is tried where Git lists 16 MB of untracked files, and not past a byte more", () =>
     Effect.gen(function* () {
-      const { capture } = yield* withANestedRepository("never-run");
-      const git = yield* standInGit((wrapper) =>
-        [
-          `case " $* " in`,
-          `  *" --others "*) head -c 17000000 /dev/zero; exit;;`,
-          `  *" --ignore-errors "*) touch "${wrapper}/tried";;`,
-          `esac`,
-        ].join("\n"),
-      );
-      yield* withSearchPath(git.searchPath);
+      const atTheLimit = yield* triedWhereTheLookIs(() => listing(16 * 1024 * 1024));
+      const pastIt = yield* triedWhereTheLookIs(() => listing(16 * 1024 * 1024 + 1));
 
-      const failure = yield* Effect.flip(capture);
-
-      assert.include(JSON.stringify(failure), "does not have a commit checked out");
-      assert.isFalse(existsSync(join(git.wrapper, "tried")));
+      assert.deepStrictEqual(atTheLimit, { failure: null, tried: true });
+      assert.isFalse(pastIt.tried);
+      assert.include(pastIt.failure, "does not have a commit checked out");
     }),
+  );
+
+  it.live(
+    "is not tried where a nested `.git` cannot be looked at, and the first failure stands",
+    () =>
+      Effect.gen(function* () {
+        const { failure, tried } = yield* triedWhereTheLookIs(
+          (folder) =>
+            `realGit "$@"; rm -rf "${folder}/nested/.git"; ln -s .git "${folder}/nested/.git"`,
+        );
+
+        assert.isFalse(tried);
+        assert.include(failure, "does not have a commit checked out");
+      }),
   );
 });

@@ -1,9 +1,9 @@
 import { Data, Effect } from "effect";
+import { stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import { git, gitReadingAtMost, recordsOf } from "./git.ts";
 import type { GitRun, GitFailed } from "./git.ts";
-import { isThere } from "./repository.ts";
 
 class NothingTracked extends Data.TaggedError("NothingTracked")<{
   readonly folder: string;
@@ -47,9 +47,24 @@ const tracksNothing = ({ folder, run }: Staging) =>
 
 const endedByItself = ({ code }: GitFailed) => code !== null;
 
+const standsAt = (path: string, refused: GitFailed) =>
+  Effect.tryPromise({
+    try: () =>
+      stat(path).then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+            return false;
+          }
+          throw error;
+        },
+      ),
+    catch: () => refused,
+  });
+
 // Git stages a nested repository by its `HEAD`, which one without a commit does not have (ADR 0033).
-const isRepositoryWithoutACommit = (folder: string) =>
-  Effect.flatMap(isThere(join(folder, ".git")), (stands) =>
+const isRepositoryWithoutACommit = (folder: string, refused: GitFailed) =>
+  Effect.flatMap(standsAt(join(folder, ".git"), refused), (stands) =>
     stands
       ? git(folder, ["rev-parse", "--verify", "HEAD"]).pipe(
           Effect.as(false),
@@ -63,7 +78,7 @@ const repositoriesWithoutACommit = Effect.fnUntraced(function* (
   refused: GitFailed,
 ) {
   const listing = ["ls-files", "--others", "--exclude-standard", "-z", "--", "."];
-  const { out, whole } = yield* gitReadingAtMost(folder, listing, untrackedReadAtMost, run);
+  const { out, whole } = yield* gitReadingAtMost(folder, listing, untrackedReadAtMost + 1, run);
   if (!whole) {
     return yield* refused;
   }
@@ -72,7 +87,9 @@ const repositoriesWithoutACommit = Effect.fnUntraced(function* (
   if (folders.length > foldersLookedAtMost) {
     return yield* refused;
   }
-  return yield* Effect.filter(folders, (entry) => isRepositoryWithoutACommit(join(folder, entry)));
+  return yield* Effect.filter(folders, (entry) =>
+    isRepositoryWithoutACommit(join(folder, entry), refused),
+  );
 });
 
 // With `--ignore-errors`, `git add` leaves a file it cannot read as the index has it, and exits with
