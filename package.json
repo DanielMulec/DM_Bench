@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "check": "pnpm run check:static && pnpm run check:unused && pnpm run test",
-    "check:static": "node scripts/check-install.ts && effect-tsgo vp check && tsc --noEmit -p tsconfig.json && node scripts/check-imports.ts && node scripts/check-duplicate-test-helpers.ts",
+    "check:static": "node scripts/check-install.ts && effect-tsgo vp check && tsc --noEmit -p tsconfig.json && node scripts/check-imports.ts && node scripts/check-duplicate-test-helpers.ts && node scripts/check-journeys.ts",
     "check:unused": "knip",
     "build": "node programs/shell/src/build-app.ts",
     "dev": "node programs/shell/src/development-copy.ts",
