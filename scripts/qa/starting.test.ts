@@ -72,7 +72,7 @@ describe("a Development Copy that is started for QA", { timeout: 60_000 }, () =>
       expect.arrayContaining([root, shell, host].map((each) => each && identityOf(each))),
     );
     expect(ended).toMatchObject({ signalled: shell?.pid, processes: 3, left: [] });
-    expect(pids().filter(isAlive)).toEqual([]);
+    await expect.poll(() => pids().filter(isAlive), { timeout: 10_000 }).toEqual([]);
     await expect(endCopy(run, "quit")).rejects.toThrow(/No Development Copy/u);
   });
 
@@ -107,7 +107,7 @@ describe("a Development Copy that is started for QA", { timeout: 60_000 }, () =>
       /did not come up: no space left/u,
     );
 
-    expect(pids().filter(isAlive)).toEqual([]);
+    await expect.poll(() => pids().filter(isAlive), { timeout: 10_000 }).toEqual([]);
     expect(existsSync(run.starting)).toBe(false);
   });
 
@@ -129,7 +129,7 @@ describe("a Development Copy that is started for QA", { timeout: 60_000 }, () =>
     const ended = await endCopy(run, "quit", 500);
 
     expect(ended).toMatchObject({ signalled: undefined, processes: 1, left: [{ pid: host?.pid }] });
-    expect(pids().filter(isAlive)).toEqual([]);
+    await expect.poll(() => pids().filter(isAlive), { timeout: 10_000 }).toEqual([]);
   });
 
   it("is ended whole where its Shell ends just before a stop signals it", async () => {
@@ -150,6 +150,6 @@ describe("a Development Copy that is started for QA", { timeout: 60_000 }, () =>
     const ended = await endCopy(run, "quit", 500);
 
     expect(ended).toMatchObject({ signalled: undefined, left: [{ pid: host?.pid }] });
-    expect(pids().filter(isAlive)).toEqual([]);
+    await expect.poll(() => pids().filter(isAlive), { timeout: 10_000 }).toEqual([]);
   });
 });

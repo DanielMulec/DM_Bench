@@ -102,7 +102,10 @@ describe("the environment a process of Claude Code is started with", () => {
           ONLY_THE_HOSTS: "of the Host",
           OF_BOTH: "of the Host",
         });
-        const long = "x".repeat(200_000);
+        // Linux caps one variable at 128 KiB: MAX_ARG_STRLEN, https://man7.org/linux/man-pages/man2/execve.2.html
+        const long = Object.fromEntries(
+          ["LONG_1", "LONG_2", "LONG_3", "LONG_4"].map((name) => [name, "x".repeat(60_000)]),
+        );
         const client = yield* hostWith(
           folder,
           shell(
@@ -114,7 +117,7 @@ describe("the environment a process of Claude Code is started with", () => {
                 LANG: "en_GB.UTF-8",
                 TWO_LINES: "a=b\nc=d",
                 EMPTY: "",
-                LONG: long,
+                ...long,
               }),
             ),
           ),
@@ -136,7 +139,10 @@ describe("the environment a process of Claude Code is started with", () => {
             ["EMPTY", ""],
           ],
         );
-        assert.strictEqual(variables?.get("LONG")?.length, long.length);
+        assert.deepStrictEqual(
+          Object.keys(long).map((name) => variables?.get(name)?.length),
+          [60_000, 60_000, 60_000, 60_000],
+        );
         assert.strictEqual(variables?.get("PATH"), `${captured}:${other}:${inherited}`);
       }),
   );
