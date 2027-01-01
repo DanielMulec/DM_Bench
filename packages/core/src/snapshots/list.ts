@@ -65,6 +65,32 @@ const filesOf = (printed: string, byPath: ReadonlyMap<string, FileChangeKind>) =
   return files;
 };
 
+export const listOf = (files: ReadonlyArray<ChangedFile>, fileCount = files.length) =>
+  new TurnChanges({
+    files: files.slice(0, filesListed),
+    fileCount,
+    added: files.reduce((sum, file) => sum + (file.lines?.added ?? 0), 0),
+    removed: files.reduce((sum, file) => sum + (file.lines?.removed ?? 0), 0),
+  });
+
+const nameStatus = ["diff-tree", ...diffOptions, "--name-status"];
+
+export const uncountedChangesBetween = (
+  folder: string,
+  before: SnapshotTaken,
+  after: SnapshotTaken,
+) =>
+  Effect.gen(function* () {
+    const args = [...nameStatus, before.commit, after.commit];
+    const printed = yield* git(folder, args);
+    const byPath = kindsByPath(printed);
+    if (byPath === null) {
+      return yield* unreadable(args, printed);
+    }
+    const lines = new LinesChanged({ added: 0, removed: 0 });
+    return listOf([...byPath].map(([path, change]) => new ChangedFile({ path, change, lines })));
+  });
+
 export const changesBetween = (
   folder: string,
   before: SnapshotTaken,
@@ -73,9 +99,8 @@ export const changesBetween = (
 ) =>
   Effect.gen(function* () {
     const between = [before.commit, after.commit];
-    const nameStatus = ["diff-tree", ...diffOptions, "--name-status", ...between];
     const numstat = ["diff-tree", ...diffOptions, "--numstat", ...between];
-    const namesPrinted = yield* git(folder, nameStatus);
+    const namesPrinted = yield* git(folder, [...nameStatus, ...between]);
     const countsPrinted = yield* git(folder, numstat);
     const byPath = kindsByPath(namesPrinted);
     const differing = byPath === null ? null : filesOf(countsPrinted, byPath);
@@ -84,10 +109,5 @@ export const changesBetween = (
     }
     const kept = differing.length === 0 ? null : yield* pathsKept;
     const files = kept === null ? differing : differing.filter(({ path }) => kept.has(path));
-    return new TurnChanges({
-      files: files.slice(0, filesListed),
-      fileCount: files.length,
-      added: files.reduce((sum, file) => sum + (file.lines?.added ?? 0), 0),
-      removed: files.reduce((sum, file) => sum + (file.lines?.removed ?? 0), 0),
-    });
+    return listOf(files);
   });

@@ -461,20 +461,70 @@ describe("the diff panel of a Turn during which a pull happened", () => {
     }),
   );
 
-  it.effect("is told that the changes are not available while Git fails to compare them", () =>
+  it.effect("gets every file, counted from its lines, while Git fails to count them", () =>
     Effect.gen(function* () {
-      const { client, sessionId, turn } = yield* pullThat(`exec "$realGit" "$@"`);
-      const asking = client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+      const { folder, upstream } = yield* repositoryWithUpstream;
+      const { client, sessionId, turn } = yield* turnIn(folder, () => {
+        upstream.gets({ "theirs.txt": "theirs\n" });
+        pull(folder);
+        write(folder, { "a.txt": "one\n2\nthree\nfour\n", "empty.txt": "", "bin.dat": "\0\n" });
+        rmSync(join(folder, "c.txt"));
+      });
 
-      const refused = yield* withGit(
+      const panel = yield* withGit(
         `case "$*" in *--numstat*) exit 1;; esac\nexec "$realGit" "$@"`,
-        () => Effect.flip(asking),
+        () => client.ChangesOfTurn({ sessionId, turnId: turn!.id }),
       );
 
-      assert.deepStrictEqual(refused, new ChangesUnavailable({ turnId: turn!.id }));
-      assert.deepStrictEqual(pathsIn(yield* asking).withLines, ["n.txt"]);
+      const { added, fileCount, files, removed } = panel.changes;
+      assert.deepStrictEqual(pathsOf(turn), ["a.txt", "bin.dat", "c.txt", "empty.txt"]);
+      assert.deepStrictEqual(
+        files.map(({ change, lines, path }) => [path, change, lines?.added, lines?.removed]),
+        [
+          ["a.txt", "changed", 2, 1],
+          ["bin.dat", "new", undefined, undefined],
+          ["c.txt", "deleted", 0, 2],
+          ["empty.txt", "new", 0, 0],
+          ["theirs.txt", "new", 1, 0],
+        ],
+      );
+      assert.deepStrictEqual([fileCount, added, removed], [5, 3, 3]);
+      assert.deepStrictEqual(
+        panel.files.map(({ held, hunks, path }) => [
+          path,
+          held,
+          hunks.flatMap(({ lines }) => lines.map(({ sign, text }) => `${sign}${text}`)),
+        ]),
+        [
+          ["a.txt", "whole", [" one", "-two", "+2", " three", "+four"]],
+          ["bin.dat", "binary", []],
+          ["c.txt", "whole", ["-see", "-sea"]],
+          ["empty.txt", "whole", []],
+          ["theirs.txt", "whole", ["+theirs"]],
+        ],
+      );
     }),
   );
+
+  for (const { calls, what } of [
+    { what: "to list them", calls: "*--name-status*" },
+    { what: "to count them and to print their lines", calls: `*--numstat* | *" -p "*` },
+  ]) {
+    it.effect(`is told that the changes are not available while Git fails ${what}`, () =>
+      Effect.gen(function* () {
+        const { client, sessionId, turn } = yield* pullThat(`exec "$realGit" "$@"`);
+        const asking = client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+        const refused = yield* withGit(
+          `case "$*" in ${calls}) exit 1;; esac\nexec "$realGit" "$@"`,
+          () => Effect.flip(asking),
+        );
+
+        assert.deepStrictEqual(refused, new ChangesUnavailable({ turnId: turn!.id }));
+        assert.deepStrictEqual(pathsIn(yield* asking).withLines, ["n.txt"]);
+      }),
+    );
+  }
 });
 
 describe("every file is listed after a pull", () => {

@@ -278,7 +278,7 @@ describe("the diff panel", () => {
   });
 
   it("shows the files of the card, and none that a pull during the Turn brought in", async () => {
-    const { all, window } = await turnChangingFiles(
+    const { all, folder, window } = await turnChangingFiles(
       { "a.txt": "a\n", "b.txt": "b\n" },
       { write: { "a.txt": "theirs\na\nmine\n", "mine.txt": "mine\n" } },
       {
@@ -287,6 +287,7 @@ describe("the diff panel", () => {
         },
       },
     );
+    expect(await commands.filesIn(folder)).toContain("theirs.txt");
     const head = "2 files changed";
     await expect.element(changesCardIn(window, head)).toBeVisible();
     await expect.poll(() => fileRowsOf(all, head)).toEqual(["a.txt+2", "mine.txtnew+1"]);

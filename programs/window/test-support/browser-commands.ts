@@ -43,6 +43,8 @@ declare module "vite-plus/test/browser" {
     changeRepository: (folder: string, changes: FileChanges) => Promise<void>;
     /** Commits the changes in an upstream of the repository's own and pulls them into it. */
     pullInto: (folder: string, changes: FileChanges) => Promise<void>;
+    /** The names at the folder's top, those of its subfolders among them. */
+    filesIn: (folder: string) => Promise<ReadonlyArray<string>>;
     snapshotsIn: (folder: string) => Promise<number>;
     unmakeRepository: (folder: string) => Promise<void>;
     replaceStoredImage: (dataFolder: string, id: string, base64: string) => Promise<void>;

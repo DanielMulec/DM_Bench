@@ -1,15 +1,24 @@
 import { Effect } from "effect";
 
-import { ChangedLine, ChangeHunk, FileLines, TurnChangeLines } from "../shapes.ts";
-import type { ChangedFile, SnapshotTaken, TurnChanges } from "../shapes.ts";
+import {
+  ChangedFile,
+  ChangedLine,
+  ChangeHunk,
+  FileLines,
+  LinesChanged,
+  TurnChangeLines,
+} from "../shapes.ts";
+import type { SnapshotTaken, TurnChanges } from "../shapes.ts";
 import { gitReadingAtMost, textIn } from "./git.ts";
-import type { Printed } from "./git.ts";
+import type { GitFailed, Printed } from "./git.ts";
+import { listOf } from "./list.ts";
 
 // The limits of spec 4 (#63): 2,000 lines or 100,000 characters a file, 5 MB an answer.
 const linesPerFile = 2000;
 const charactersPerFile = 100_000;
 const bytesPerAnswer = 5 * 1024 * 1024;
 const bytesOfTheAnswerBesideItsLists = 64;
+const bytesItsTwoCountsGrowByAtMost = 2 * (String(linesPerFile).length - String(0).length);
 // A character takes at most 4 bytes in UTF-8 (https://www.rfc-editor.org/rfc/rfc3629#section-3),
 // so this much of a patch holds every line one file's limits keep, with the heads around them.
 const bytesOfPatchRead = 4 * charactersPerFile + linesPerFile * 64 + 64 * 1024;
@@ -205,21 +214,14 @@ const linesOfFile = (folder: string, between: ReadonlyArray<string>, file: Chang
       ({ lines, newStart, oldStart }) => new ChangeHunk({ oldStart, newStart, lines }),
     );
     return new FileLines({ path: file.path, hunks, held: read.held });
-  }).pipe(
-    Effect.catchTag("GitFailed", (failed) =>
-      Effect.as(
-        Effect.logWarning("The lines of a file a Turn changed could not be read.", failed),
-        withoutLines(file.path, "unread"),
-      ),
-    ),
-  );
+  });
 
 const encodedBytesOf = (file: FileLines) => Buffer.byteLength(JSON.stringify(file)) + 1;
 
 // An answer is cut at 5 MB, and the files after that come without lines (#63).
 const answerWithin = (changes: TurnChanges, leftOut: ReadonlyArray<FileLines>) => {
   let bytes = leftOut.reduce(
-    (sum, file) => sum + encodedBytesOf(file),
+    (sum, file) => sum + encodedBytesOf(file) + bytesItsTwoCountsGrowByAtMost,
     bytesOfTheAnswerBesideItsLists + Buffer.byteLength(JSON.stringify(changes)),
   );
   let full = false;
@@ -237,15 +239,12 @@ const answerWithin = (changes: TurnChanges, leftOut: ReadonlyArray<FileLines>) =
   };
 };
 
-export const linesBetween = (
-  folder: string,
-  before: SnapshotTaken,
-  after: SnapshotTaken,
+const linesOfEach = <E>(
   changes: TurnChanges,
+  linesOf: (file: ChangedFile) => Effect.Effect<FileLines, E>,
 ) =>
   Effect.gen(function* () {
     const { files } = changes;
-    const between = [before.commit, after.commit];
     const leftOut = files.map((file) =>
       withoutLines(file.path, file.lines === null ? "binary" : "leftOut"),
     );
@@ -255,12 +254,62 @@ export const linesBetween = (
       const without = leftOut.slice(at, at + filesAtOnce);
       const read: ReadonlyArray<FileLines> = answer.full()
         ? without
-        : yield* Effect.forEach(
-            files.slice(at, at + filesAtOnce),
-            (file) => linesOfFile(folder, between, file),
-            { concurrency: filesAtOnce },
-          );
+        : yield* Effect.forEach(files.slice(at, at + filesAtOnce), linesOf, {
+            concurrency: filesAtOnce,
+          });
       held.push(...read.map((file, offset) => answer.keep(file, without[offset] ?? file)));
     }
-    return new TurnChangeLines({ changes, files: held });
+    return held;
   });
+
+export const linesBetween = (
+  folder: string,
+  before: SnapshotTaken,
+  after: SnapshotTaken,
+  changes: TurnChanges,
+) =>
+  Effect.map(
+    linesOfEach(changes, (file) =>
+      linesOfFile(folder, [before.commit, after.commit], file).pipe(
+        Effect.catchTag("GitFailed", (failed) =>
+          Effect.as(
+            Effect.logWarning("The lines of a file a Turn changed could not be read.", failed),
+            withoutLines(file.path, "unread"),
+          ),
+        ),
+      ),
+    ),
+    (files) => new TurnChangeLines({ changes, files }),
+  );
+
+const countedFrom = ({ held, hunks }: FileLines) => {
+  if (held === "binary") {
+    return null;
+  }
+  const signs = hunks.flatMap(({ lines }) => lines.map(({ sign }) => sign));
+  return new LinesChanged({
+    added: signs.filter((sign) => sign === "+").length,
+    removed: signs.filter((sign) => sign === "-").length,
+  });
+};
+
+export const linesCountedBetween = (
+  folder: string,
+  before: SnapshotTaken,
+  after: SnapshotTaken,
+  uncounted: TurnChanges,
+): Effect.Effect<TurnChangeLines, GitFailed> =>
+  Effect.map(
+    linesOfEach(uncounted, (file) => linesOfFile(folder, [before.commit, after.commit], file)),
+    (files) => {
+      const counted = uncounted.files.map(({ change, path }, at) => {
+        const read = files[at];
+        return new ChangedFile({
+          path,
+          change,
+          lines: read === undefined ? null : countedFrom(read),
+        });
+      });
+      return new TurnChangeLines({ changes: listOf(counted, uncounted.fileCount), files });
+    },
+  );

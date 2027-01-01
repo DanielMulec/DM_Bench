@@ -16,8 +16,8 @@ import type { PlaceOfTurn } from "./snapshots/capture.ts";
 import { earlierHeld, makeCaptures } from "./snapshots/captures.ts";
 import type { SnapshotNotTaken } from "./snapshots/captures.ts";
 import type { GitFailed } from "./snapshots/git.ts";
-import { linesBetween } from "./snapshots/lines.ts";
-import { changesBetween } from "./snapshots/list.ts";
+import { linesBetween, linesCountedBetween } from "./snapshots/lines.ts";
+import { changesBetween, uncountedChangesBetween } from "./snapshots/list.ts";
 import { folderOfItsRepository } from "./snapshots/repository.ts";
 
 const snapshotIndexFolder = "snapshot-indexes";
@@ -66,13 +66,23 @@ const linesOfTurn = (turn: TurnOfFolder) =>
     if (!(yield* bothStillThere(there))) {
       return yield* unavailable;
     }
-    const changes = yield* changesIn(turn.folder, turn.before, turn.after).pipe(
+    const { after, before } = turn;
+    const listed = yield* changesIn(turn.folder, before, after).pipe(
       Effect.tapError((failed) =>
-        Effect.logWarning("The files a Turn changed could not be told again.", failed),
+        Effect.logWarning("The list of a Turn's changes could not be worked out again.", failed),
+      ),
+      Effect.option,
+    );
+    if (Option.isSome(listed)) {
+      return yield* linesBetween(there.folder, before, after, listed.value);
+    }
+    return yield* uncountedChangesBetween(there.folder, before, after).pipe(
+      Effect.flatMap((every) => linesCountedBetween(there.folder, before, after, every)),
+      Effect.tapError((failed) =>
+        Effect.logWarning("What a Turn changed could not be read.", failed),
       ),
       Effect.mapError(() => unavailable),
     );
-    return yield* linesBetween(there.folder, turn.before, turn.after, changes);
   });
 
 export class Snapshots extends Context.Service<
@@ -137,8 +147,9 @@ export class Snapshots extends Context.Service<
       after: SnapshotTaken,
     ) => Effect.Effect<TurnChanges, GitFailed>;
     /**
-     * The list as `changesBetween` tells it now, with the lines of each of its files, or that they
-     * are no longer available, as the Turn's refs are gone or Git fails to tell the list.
+     * The list as `changesBetween` tells it now, with the lines of each of its files. Where that
+     * fails, every file, also one only Git brought in, counted from the lines read. The changes are
+     * no longer available where the Turn's refs are gone or Git fails at that too.
      */
     readonly linesOf: (turn: TurnOfFolder) => Effect.Effect<TurnChangeLines, ChangesUnavailable>;
   }

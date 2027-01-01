@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 
@@ -131,6 +131,11 @@ const pullInto = ({ sessionId }: TestPage, folder: string, changes: FileChanges)
   gitIn(folder, "pull", "--quiet", "--ff-only", "origin", "main");
 };
 
+const filesIn = (folder: string): ReadonlyArray<string> => {
+  refuseOtherFolder(folder);
+  return readdirSync(folder);
+};
+
 const removeSnapshots = (folder: string): ReadonlyArray<readonly [string, string]> => {
   refuseOtherFolder(folder);
   const refs = gitIn(folder, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dm-bench/")
@@ -191,6 +196,7 @@ export const repositoryCommands = {
   },
   pullInto: (page: TestPage, folder: string, changes: FileChanges) =>
     pullInto(page, folder, changes),
+  filesIn: (_context: unknown, folder: string) => filesIn(folder),
   snapshotsIn: (_context: unknown, folder: string) => snapshotsIn(folder),
   unmakeRepository: (_context: unknown, folder: string) => unmakeRepository(folder),
   removeSnapshots: (_context: unknown, folder: string) => removeSnapshots(folder),
