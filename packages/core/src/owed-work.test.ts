@@ -1600,41 +1600,51 @@ describe("a Host killed", () => {
       }),
   );
 
-  it.effect(
-    "after it saved a Stop of a Background Task and before it acted stops none at its next start",
-    () =>
-      Effect.gen(function* () {
-        const dataFolder = yield* throwawayDataFolder;
-        const { client, holdTheListOf, kill, untilTheListStandsStill } =
-          yield* killableHost(dataFolder);
-        const sessionId = yield* newSession(client);
-        yield* send(client, sessionId, startsATask);
-        yield* untilEnded(client, sessionId, 1);
-        yield* holdTheListOf(sessionId);
-        yield* client.StopBackgroundTask({ sessionId, itemId: taskId });
-        yield* untilTheListStandsStill;
-        yield* kill;
-        const left = owedIn(dataFolder);
-        const saved = allRows(dataFolder, "owed_work").at(-1)?.["piece"];
+  for (const [saved, savesItSo, pieceOf] of [
+    ["", "", (turn: string | undefined) => ({ task: taskId, turn })],
+    [
+      " as a list of tasks, as versions before did,",
+      `UPDATE owed_work SET piece = json_object('tasks', json_array(json(piece)))
+       WHERE kind = 'stopTasks'`,
+      (turn: string | undefined) => ({ tasks: [{ task: taskId, turn }] }),
+    ],
+  ] as const) {
+    it.effect(
+      `after it saved a Stop of a Background Task${saved} and before it acted stops none at its next start`,
+      () =>
+        Effect.gen(function* () {
+          const dataFolder = yield* throwawayDataFolder;
+          const { client, holdTheListOf, kill, untilTheListStandsStill } =
+            yield* killableHost(dataFolder);
+          const sessionId = yield* newSession(client);
+          yield* send(client, sessionId, startsATask);
+          yield* untilEnded(client, sessionId, 1);
+          yield* holdTheListOf(sessionId);
+          yield* client.StopBackgroundTask({ sessionId, itemId: taskId });
+          yield* untilTheListStandsStill;
+          yield* kill;
+          inDatabase(dataFolder, (db) => db.exec(savesItSo));
+          const left = owedIn(dataFolder);
+          const piece = allRows(dataFolder, "owed_work").at(-1)?.["piece"];
 
-        const next = warmAdapterFixture();
-        const { client: again } = yield* hostOfItsOwn(next, dataFolder);
-        const whole = yield* wholeOf(again, sessionId);
-        yield* send(again, sessionId, startsATask);
-        yield* untilEnded(again, sessionId, 2);
-        yield* TestClock.adjust("1 minute");
-        yield* again.DescribeHost();
+          const next = warmAdapterFixture();
+          const { client: again } = yield* hostOfItsOwn(next, dataFolder);
+          const whole = yield* wholeOf(again, sessionId);
+          const leftAtTheStart = owedIn(dataFolder);
+          yield* send(again, sessionId, startsATask);
+          yield* untilEnded(again, sessionId, 2);
+          yield* TestClock.adjust("1 minute");
+          yield* again.DescribeHost();
 
-        assert.deepStrictEqual(left, ["standsStill", "stopTasks"]);
-        assert.deepStrictEqual(JSON.parse(String(saved)), {
-          task: taskId,
-          turn: whole.turns[0]?.id,
-        });
-        assert.strictEqual(whole.items.find(({ id }) => id === taskId)?.closing, "cancelled");
-        assert.deepStrictEqual(next.seen.inputs, []);
-        assert.deepStrictEqual(owedIn(dataFolder), []);
-      }),
-  );
+          assert.deepStrictEqual(left, ["standsStill", "stopTasks"]);
+          assert.deepStrictEqual(JSON.parse(String(piece)), pieceOf(whole.turns[0]?.id));
+          assert.deepStrictEqual(leftAtTheStart, []);
+          assert.strictEqual(whole.items.find(({ id }) => id === taskId)?.closing, "cancelled");
+          assert.deepStrictEqual(next.seen.inputs, []);
+          assert.deepStrictEqual(owedIn(dataFolder), []);
+        }),
+    );
+  }
 
   it.effect(
     "while it captures the second Snapshot of a Turn that has ended captures it at its next start",

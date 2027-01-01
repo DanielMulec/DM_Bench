@@ -40,6 +40,7 @@ const startsACommand = "Start a command in the background.";
 const overtaken = "Take this after your own Turn.";
 const startsTwoCommands = "Start two commands in the background.";
 const runsUntilStopped = "Keep going until I stop you.";
+const behindTheStops = "Take this once the stops before it were handed over.";
 
 const completed: HarnessReport = {
   _tag: "TurnEnded",
@@ -73,7 +74,7 @@ const taskReported = (
   closing,
 });
 
-type Control = "commandEnds" | "streamEnds" | "heldWithNoTask";
+type Control = "commandEnds" | "streamEnds" | "heldWithNoTask" | "stopsAreReported";
 
 const heldMarker = "after-the-hold";
 
@@ -118,6 +119,8 @@ const taskingHarness = Effect.fnUntraced(function* (
   let task = SessionItemId.make(randomUUID());
   let second = SessionItemId.make(randomUUID());
   const open = new Set<SessionItemId>();
+  const stopped = new Array<SessionItemId>();
+  let holdsStops = false;
   let lateAfterTheStop = false;
   const held = (): HarnessReport => ({ _tag: "StreamHeld", held: open.size > 0 });
   const opening = (message: TurnStart["message"]): Step => {
@@ -143,6 +146,20 @@ const taskingHarness = Effect.fnUntraced(function* (
       ends: false,
     };
   };
+  const stopsReported = (): Step => {
+    const closed = stopped.splice(0);
+    for (const id of closed) {
+      open.delete(id);
+    }
+    return {
+      reports: [...closed.map((id) => taskReported(id, "interrupted")), held()],
+      ends: false,
+    };
+  };
+  const onStop = (asked: SessionItemId): Step => {
+    stopped.push(asked);
+    return holdsStops ? { reports: [], ends: false } : stopsReported();
+  };
   const notedOf = (input: StreamInput): string => {
     switch (input._tag) {
       case "StartTurn":
@@ -157,8 +174,7 @@ const taskingHarness = Effect.fnUntraced(function* (
     noted.push(notedOf(input));
     switch (input._tag) {
       case "StopTask":
-        open.delete(input.task);
-        return { reports: [taskReported(input.task, "interrupted"), held()], ends: false };
+        return onStop(input.task);
       case "StartTurn":
         startedIn.push(`${input.permissionMode}${input.plan ? " with Plan" : ""}`);
         if (input.message.text === runsUntilStopped) {
@@ -212,6 +228,9 @@ const taskingHarness = Effect.fnUntraced(function* (
     }
   };
   const onControl = (happened: Control): Step => {
+    if (happened === "stopsAreReported") {
+      return stopsReported();
+    }
     if (happened === "heldWithNoTask") {
       return {
         reports: [
@@ -282,6 +301,9 @@ const taskingHarness = Effect.fnUntraced(function* (
     control,
     task: () => task,
     second: () => second,
+    holdsItsReportsOfStops: () => {
+      holdsStops = true;
+    },
     reportsLateWorkAfterTheStop: () => {
       lateAfterTheStop = true;
     },
@@ -485,7 +507,7 @@ describe("Background Tasks behind the Host's connection", () => {
   );
 
   it.effect(
-    "several Background Tasks stopped one after another while no Turn runs, one of them twice, are each handed to the Harness once, in that order, every task closes as interrupted, and the stream stays open",
+    "several Background Tasks stopped one after another while no Turn runs, one of them again before the Harness reported its end and one after it, are each handed to the Harness once, in that order, every task closes as interrupted, and the stream stays open",
     () =>
       Effect.gen(function* () {
         const harness = yield* taskingHarness(withTasks);
@@ -494,19 +516,32 @@ describe("Background Tasks behind the Host's connection", () => {
         yield* send(client, sessionId, startsTwoCommands);
         yield* untilWhole(client, sessionId, ended(1));
 
+        harness.holdsItsReportsOfStops();
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.second() });
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
+        yield* send(client, sessionId, behindTheStops);
+        const whileHeld = yield* untilWhole(client, sessionId, ended(2));
+        yield* Queue.offer(harness.control, "stopsAreReported");
         const whole = yield* untilWhole(client, sessionId, (held) =>
           [harness.task(), harness.second()].every((task) => closingOf(held, task) !== null),
         );
+        const row = yield* rowOf(client, sessionId);
+        yield* client.StopBackgroundTask({ sessionId, itemId: harness.second() });
+        yield* send(client, sessionId, behindTheStops);
+        yield* untilWhole(client, sessionId, ended(3));
 
+        assert.isNull(closingOf(whileHeld, harness.task()));
+        assert.isNull(closingOf(whileHeld, harness.second()));
         assert.strictEqual(closingOf(whole, harness.task()), "interrupted");
         assert.strictEqual(closingOf(whole, harness.second()), "interrupted");
-        yield* client.StopBackgroundTask({ sessionId, itemId: harness.second() });
-        assert.strictEqual((yield* rowOf(client, sessionId))?.state, "idle");
-        assert.deepStrictEqual(stopsNoted(harness.noted), ["StopTask first", "StopTask second"]);
-        assert.notInclude(harness.noted, "ended");
+        assert.strictEqual(row?.state, "idle");
+        assert.deepStrictEqual(harness.noted, [
+          "StopTask first",
+          "StopTask second",
+          `StartTurn ${behindTheStops}`,
+          `StartTurn ${behindTheStops}`,
+        ]);
       }),
   );
 
