@@ -13,23 +13,39 @@ const shapeMakers = new Set([
 const functionWrappers = new Set(["memo", "fn", "fnUntraced"]);
 const fieldPreservingTypes = new Set(["Readonly", "Partial", "Required"]);
 
-const memberNames = (members: ReadonlyArray<ESTree.Node>): ReadonlyArray<string> =>
+interface OwnName {
+  readonly name: string;
+  readonly isHashPrivate: boolean;
+}
+
+const keyName = (key: ESTree.Node): string | undefined => {
+  switch (key.type) {
+    case "Identifier":
+      return key.name;
+    case "PrivateIdentifier":
+      return `#${key.name}`;
+    case "Literal":
+      return typeof key.value === "string" ? key.value : undefined;
+    default:
+      return undefined;
+  }
+};
+
+const memberNames = (members: ReadonlyArray<ESTree.Node>): ReadonlyArray<OwnName> =>
   members.flatMap((member) => {
     if (!("key" in member)) {
       return [];
     }
-    const { key } = member;
-    if (key.type === "Identifier" || key.type === "PrivateIdentifier") {
-      return [key.name];
-    }
-    return key.type === "Literal" && typeof key.value === "string" ? [key.value] : [];
+    const name = keyName(member.key);
+    const isHashPrivate = member.key.type === "PrivateIdentifier";
+    return name === undefined ? [] : [{ name, isHashPrivate }];
   });
 
 const namesInPattern = (
   pattern: ESTree.Node | null,
   namesOfProperty: (
     property: ESTree.BindingProperty | ESTree.AssignmentTargetProperty,
-  ) => ReadonlyArray<string>,
+  ) => string | ReadonlyArray<string>,
 ): ReadonlyArray<string> => {
   const namesIn = (inner: ESTree.Node | null) => namesInPattern(inner, namesOfProperty);
   switch (pattern?.type) {
@@ -50,8 +66,11 @@ const namesInPattern = (
   }
 };
 
-const parameterNames = (parameter: ESTree.Node): ReadonlyArray<string> =>
-  namesInPattern(parameter, (property) => memberNames([property]));
+const parameterNames = (parameter: ESTree.Node): ReadonlyArray<OwnName> =>
+  namesInPattern(parameter, ({ key }) => keyName(key) ?? []).map((name) => ({
+    name,
+    isHashPrivate: false,
+  }));
 
 const boundNames = (pattern: ESTree.Node): ReadonlyArray<string> =>
   namesInPattern(pattern, ({ value }) => boundNames(value));
@@ -72,7 +91,7 @@ const makerName = (callee: ESTree.Node | null): string | undefined => {
 const makes = (makers: ReadonlySet<string>, callee: ESTree.Node | null): boolean =>
   makers.has(makerName(callee) ?? "");
 
-const namesGivenTo = (call: ESTree.CallExpression): ReadonlyArray<string> => {
+const namesGivenTo = (call: ESTree.CallExpression): ReadonlyArray<OwnName> => {
   const { callee } = call;
   if (makes(shapeMakers, callee)) {
     return [
@@ -91,7 +110,7 @@ const namesGivenTo = (call: ESTree.CallExpression): ReadonlyArray<string> => {
     : [];
 };
 
-export const ownNames = (node: ESTree.Node | null | undefined): ReadonlyArray<string> => {
+export const ownNames = (node: ESTree.Node | null | undefined): ReadonlyArray<OwnName> => {
   switch (node?.type) {
     case "ExportNamedDeclaration":
     case "ExportDefaultDeclaration":
@@ -160,7 +179,7 @@ const declaredNames = (node: ESTree.Node | null): ReadonlyArray<string> => {
 export const isDeclaration = (node: ESTree.Node): boolean =>
   node.type === "ExportDefaultDeclaration" || declaredNames(node).length > 0;
 
-const exportedLater = (program: ESTree.Program, name: string): ReadonlyArray<string> =>
+const localExportAliases = (program: ESTree.Program, name: string): ReadonlyArray<string> =>
   program.body.flatMap((statement) => {
     if (statement.type === "ExportDefaultDeclaration") {
       const { declaration } = statement;
@@ -182,9 +201,9 @@ export const exportedNames = (node: ESTree.Node): ReadonlyArray<string> => {
   }
   const program = node.parent;
   const declared = declaredNames(node);
-  const later = declared.flatMap((name) => exportedLater(program, name));
+  const aliases = declared.flatMap((name) => localExportAliases(program, name));
   if (node.type === "ExportDefaultDeclaration") {
-    return ["default", ...later];
+    return ["default", ...aliases];
   }
-  return node.type === "ExportNamedDeclaration" ? [...declared, ...later] : later;
+  return node.type === "ExportNamedDeclaration" ? [...declared, ...aliases] : aliases;
 };

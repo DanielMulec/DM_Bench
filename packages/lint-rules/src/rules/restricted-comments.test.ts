@@ -263,6 +263,18 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
         ...onEntry("/** `one` and `two`. */", declaration),
       })),
       {
+        name: "a JSDoc that names one field of a class with a private field of the same name",
+        ...onEntry("/** Starts at `one`. */", "export class Pair { one = 1; #one = 2; }"),
+      },
+      {
+        name: "a JSDoc that names one private field with and without its `#`",
+        ...onEntry("/** `#one`, or `one`. */", "export class Pair { #one = 1; }"),
+      },
+      {
+        name: "a JSDoc that names string keys without the `#` they start with",
+        ...onEntry("/** `one` and `two`. */", 'export const pair = { "#one": 1, "#two": 2 };'),
+      },
+      {
         name: "a JSDoc on declarations that are exported after them, also renamed",
         filename: exportedLater,
         code: lines(
@@ -287,6 +299,8 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
       },
       ...Object.entries({
         "a blank line from the first declaration": "\n\nconst count = 1;",
+        "a blank line and a comment":
+          "\n\n// oxlint-disable-next-line eslint/no-var -- the planted one\nvar count = 1;",
         "the imports": '\nimport "./other.ts";',
         "a call": '\ndescribe("counts", () => {});',
       }).map(([name, rest]) => ({
@@ -312,6 +326,11 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
           "a file passed on whole, on a name the outer barrel leaves out",
           starred,
           "export const other = 1;",
+        ],
+        [
+          "a file whose other names are passed on, on a namespace",
+          named,
+          "export namespace Count {}",
         ],
         ["a file whose default alone is passed on", main, "export const count = 1;"],
         [
@@ -358,6 +377,8 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
         "a constant it keeps": "\nconst count = 1;",
         "a declaration under a directive":
           "\n// oxlint-disable-next-line eslint/no-var -- the planted one\nvar count = 1;",
+        "a declaration under a comment that holds a blank line":
+          "\n/* See #52.\n\n */\nexport const count = 1;",
       }).map(([name, rest]) => ({
         name: `a cited JSDoc on an internal file's first declaration, ${name}`,
         filename: internal,
@@ -367,6 +388,16 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
       {
         name: "a JSDoc on a class that names two private fields with their `#`",
         ...onEntry("/** From `#one` to `#two`. */", "export class Pair { #one = 1; #two = 2; }"),
+        errors: [walks],
+      },
+      {
+        name: "a JSDoc that names a field and a private field of the same name",
+        ...onEntry("/** From `one` to `#one`. */", "export class Pair { one = 1; #one = 2; }"),
+        errors: [walks],
+      },
+      {
+        name: "a JSDoc that names two string keys that start with `#`",
+        ...onEntry("/** `#one` and `#two`. */", 'export const pair = { "#one": 1, "#two": 2 };'),
         errors: [walks],
       },
       {

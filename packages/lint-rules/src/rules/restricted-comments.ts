@@ -90,13 +90,21 @@ const documentedBy = (comment: Comment, sourceCode: SourceCode): ESTree.Node | u
 };
 
 const walksItsOwnNames = (comment: Comment, declaration: ESTree.Node): boolean => {
-  const quoted = new Set([...comment.value.matchAll(/`#?([^`]+)`/gu)].map(([, name]) => name));
-  return new Set(ownNames(declaration).filter((name) => quoted.has(name))).size > 1;
+  const own = ownNames(declaration);
+  const named = [...comment.value.matchAll(/`([^`]+)`/gu)].map(
+    ([, quoted]) =>
+      own.find(({ name }) => name === quoted) ??
+      own.find(({ isHashPrivate, name }) => isHashPrivate && name === `#${quoted}`),
+  );
+  return new Set(named.flatMap((found) => found?.name ?? [])).size > 1;
 };
 
 const isPublicDeclaration = (declaration: ESTree.Node, file: string): boolean => {
   const names = exportedNames(declaration);
-  const isKeptType = names.length === 0 && declaration.parent?.type === "Program";
+  const isKeptType =
+    names.length === 0 &&
+    declarationTypes.has(declaration.type) &&
+    declaration.parent?.type === "Program";
   return isKeptType ? hasPublicExports(file) : names.some((name) => isPublicExport(file, name));
 };
 
@@ -105,7 +113,7 @@ const isFileHeader = (
   sourceCode: SourceCode,
   documented: ESTree.Node | undefined,
 ): boolean => {
-  const next = sourceCode.getTokenAfter(comment);
+  const next = sourceCode.getTokenAfter(comment, { includeComments: true });
   const standsApart =
     next === null || /\n\s*\n/u.test(sourceCode.text.slice(comment.range[1], next.range[0]));
   return (
