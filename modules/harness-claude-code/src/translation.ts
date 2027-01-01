@@ -2,10 +2,12 @@ import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport, ItemReported } from "@dm-bench/core/host";
 import { Compaction, SessionItemId, TodoList } from "@dm-bench/core/shapes";
 import type { RequestAnswer, Todo } from "@dm-bench/core/shapes";
-import { DateTime, Option, Schema } from "effect";
+import { Option, Schema } from "effect";
 import { randomUUID } from "node:crypto";
 
 import { ResumePosition } from "./resume-position.ts";
+import { isWithAnthropic } from "./sign-in.ts";
+import type { SignIn } from "./sign-in.ts";
 import type { AskedRequest, ToolAsk } from "./translation/asked-requests.ts";
 import { AssistantBlocks } from "./translation/assistant-blocks.ts";
 import type { AssistantMessage } from "./translation/assistant-blocks.ts";
@@ -19,18 +21,14 @@ import { resultText, toolResultsOf } from "./translation/tool-results.ts";
 import type { ToolResult, UserMessage } from "./translation/tool-results.ts";
 import { tiesOf, turnEndOf } from "./translation/turn-end.ts";
 import type { TurnEnd } from "./translation/turn-end.ts";
+import { TurnFailures } from "./translation/turn-failures.ts";
 import { takenAs, UntakenMessages } from "./translation/untaken-messages.ts";
 import { standInModel, usageOf } from "./translation/usage.ts";
 import type { ResultMessage } from "./translation/usage.ts";
 
 export type { AskedRequest, ToolAsk } from "./translation/asked-requests.ts";
 
-type RateLimitEvent = Extract<SDKMessage, { type: "rate_limit_event" }>;
 type CompactBoundary = Extract<SDKMessage, { type: "system"; subtype: "compact_boundary" }>;
-
-const decodeRejectedLimit = Schema.decodeUnknownOption(
-  Schema.Struct({ status: Schema.Literal("rejected"), resetsAt: Schema.Finite }),
-);
 
 const decodeTaskNotice = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -75,9 +73,8 @@ export class Translation {
   readonly #requests = new OpenRequests(this.#toolCalls);
   #resumed: boolean;
   readonly #answeredBy = new Set<string>();
-  #madeUpErrorWords: string | null = null;
-  #signInFailed = false;
-  #rejectedLimitResetsAt: DateTime.Utc | null = null;
+  readonly #failures = new TurnFailures();
+  #signIn: SignIn = { account: undefined, keySource: undefined, variables: new Set() };
   #stopped = false;
   readonly #untaken: UntakenMessages;
   #resultsGiven = 0;
@@ -200,6 +197,11 @@ export class Translation {
     return toRead;
   }
 
+  /** Notes how Claude Code's process signs in, as its start tells it. */
+  signsInAs(signIn: Omit<SignIn, "keySource">): void {
+    this.#signIn = { ...this.#signIn, ...signIn };
+  }
+
   /** The number of the Turn begun last on the stream. */
   get turnNumber(): number {
     return this.#turnsBegun;
@@ -223,9 +225,7 @@ export class Translation {
     this.#turnsBegun += 1;
     this.#stopped = false;
     this.#answeredBy.clear();
-    this.#madeUpErrorWords = null;
-    this.#signInFailed = false;
-    this.#rejectedLimitResetsAt = null;
+    this.#failures.turnBegan();
     return this.tasks.turnBegan(turn);
   }
 
@@ -320,7 +320,8 @@ export class Translation {
       case "result":
         return this.#resulted(message, firstUnread);
       case "rate_limit_event":
-        return this.#rateLimit(message);
+        this.#failures.limitReported(message.rate_limit_info);
+        return [];
       default:
         return this.#dropped(message);
     }
@@ -344,18 +345,10 @@ export class Translation {
     return [neverRead];
   }
 
-  #rateLimit(message: RateLimitEvent): ReadonlyArray<HarnessReport> {
-    const info: unknown = message.rate_limit_info;
-    const rejected = Option.flatMap(decodeRejectedLimit(info), ({ resetsAt }) =>
-      DateTime.make(resetsAt * 1000),
-    );
-    this.#rejectedLimitResetsAt = Option.getOrElse(rejected, () => this.#rejectedLimitResetsAt);
-    return [];
-  }
-
   #system(message: Extract<SDKMessage, { type: "system" }>): ReadonlyArray<HarnessReport> {
     if (message.subtype === "init") {
       this.#position.named(message.session_id);
+      this.#signIn = { ...this.#signIn, keySource: message.apiKeySource };
     }
     return message.subtype === "compact_boundary" ? this.#compacted(message) : [];
   }
@@ -437,22 +430,13 @@ export class Translation {
 
   #assistant(message: AssistantMessage): ReadonlyArray<HarnessReport> {
     if (message.error !== undefined) {
-      this.#madeUpError(message);
+      this.#failures.errorMadeUp(message);
       return [];
     }
     if (message.parent_tool_use_id === null && message.message.model !== standInModel) {
       this.#answeredBy.add(message.message.model);
     }
     return this.#blocks.delivered(message, this.#conversation);
-  }
-
-  #madeUpError(message: AssistantMessage): void {
-    this.#signInFailed ||=
-      message.parent_tool_use_id === null && message.error === "authentication_failed";
-    const words = message.message.content.flatMap((block) =>
-      block.type === "text" ? [block.text] : [],
-    );
-    this.#madeUpErrorWords = words.length > 0 ? words.join("\n") : this.#madeUpErrorWords;
   }
 
   // A failed result given before Claude Code read the message the user's Turn starts with can be an
@@ -473,9 +457,8 @@ export class Translation {
       message,
       {
         stopped: this.#stopped,
-        madeUpErrorWords: this.#madeUpErrorWords,
-        signInFailed: this.#signInFailed,
-        rejectedLimitResetsAt: this.#rejectedLimitResetsAt,
+        failures: this.#failures,
+        signsInWithAnthropic: isWithAnthropic(this.#signIn),
       },
       usage,
     );

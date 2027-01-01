@@ -194,21 +194,6 @@ describe("the translation of Claude Code's messages", () => {
     ]);
   });
 
-  it("keeps a usage limit that rejected the account through a later report of its limits, as a recording, which keeps only the rejection, plays it", () => {
-    const messages = queryOf("usage-limit", "first").flatMap((message): ReadonlyArray<SDKMessage> =>
-      message.type === "rate_limit_event"
-        ? [message, { ...message, rate_limit_info: { status: "allowed" as const } }]
-        : [message],
-    );
-
-    const end = turnEnd(translated(messages, false));
-
-    assert.deepStrictEqual(
-      end?._tag === "TurnEnded" ? end.stopReason?._tag : undefined,
-      "UsageLimit",
-    );
-  });
-
   it("takes a message handed in that gave no copy back once a result names it as consumed, as Claude Code does for a message of blank text", () => {
     const all = delivered("message-at-finish");
     const replays = all.flatMap((message) =>

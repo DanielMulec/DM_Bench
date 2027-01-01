@@ -926,6 +926,7 @@ const watchedSdk = (sdk: AgentSdk) => {
         yield* Effect.addFinalizer(() => Effect.sync(() => happened.push("query ended")));
         return {
           startUpAnswer: running.startUpAnswer,
+          signInVariables: running.signInVariables,
           messages: running.messages.pipe(
             Stream.onExit((exit) =>
               Effect.sync(() => {
@@ -1187,6 +1188,7 @@ const deafToStop = (sdk: AgentSdk): AgentSdk => ({
       const interrupted = yield* Deferred.make<void>();
       return {
         startUpAnswer: running.startUpAnswer,
+        signInVariables: running.signInVariables,
         messages: running.messages.pipe(
           Stream.interruptWhen(Deferred.await(interrupted)),
           Stream.concat(Stream.never),

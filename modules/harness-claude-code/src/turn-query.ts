@@ -256,6 +256,16 @@ const claudeCodeQuery = (
           startedOn(conversationId);
           return Deferred.succeed(started, { ...running, conversationId });
         }),
+        Stream.tap((message) =>
+          message.type === "result"
+            ? Effect.map(running.startUpAnswer, (answer) =>
+                translation.signsInAs({
+                  account: Option.getOrUndefined(answer)?.account,
+                  variables: running.signInVariables,
+                }),
+              )
+            : Effect.void,
+        ),
         Stream.flatMap((message) => {
           const read = settled(translation.read(message, firstUnread()));
           const reports = declaring(

@@ -1,34 +1,22 @@
 import type { HarnessReport } from "@dm-bench/core/host";
-import { ConversationGone, NotSignedIn, UsageLimit } from "@dm-bench/core/shapes";
+import { ConversationGone } from "@dm-bench/core/shapes";
 import type { StopReason, TurnUsage } from "@dm-bench/core/shapes";
-import type { DateTime } from "effect";
 
+import type { TurnFailures } from "./turn-failures.ts";
 import type { ResultMessage } from "./usage.ts";
 
 export type TurnEnd = Extract<HarnessReport, { readonly _tag: "TurnEnded" }>;
 
 export interface BeforeTheResult {
   readonly stopped: boolean;
-  /** The words of the error message Claude Code made up last. */
-  readonly madeUpErrorWords: string | null;
-  readonly signInFailed: boolean;
-  readonly rejectedLimitResetsAt: DateTime.Utc | null;
+  readonly failures: TurnFailures;
+  readonly signsInWithAnthropic: boolean;
 }
 
-const stopReasonOf = (message: ResultMessage, before: BeforeTheResult): StopReason | null => {
-  if (
-    message.subtype !== "success" &&
-    message.startup_failure_reason === "resume_target_not_found"
-  ) {
-    return new ConversationGone({});
-  }
-  if (before.signInFailed) {
-    return new NotSignedIn({});
-  }
-  return before.rejectedLimitResetsAt === null
-    ? null
-    : new UsageLimit({ resetsAt: before.rejectedLimitResetsAt });
-};
+const stopReasonOf = (message: ResultMessage, before: BeforeTheResult): StopReason | null =>
+  message.subtype !== "success" && message.startup_failure_reason === "resume_target_not_found"
+    ? new ConversationGone({})
+    : before.failures.stopReasonAt(message, before.signsInWithAnthropic);
 
 export const turnEndOf = (
   message: ResultMessage,
@@ -45,7 +33,7 @@ export const turnEndOf = (
   return {
     _tag: "TurnEnded",
     reason: "failed",
-    message: named.trim().length > 0 ? named : (before.madeUpErrorWords ?? message.subtype),
+    message: named.trim().length > 0 ? named : (before.failures.words ?? message.subtype),
     stopReason: stopReasonOf(message, before),
     usage,
   };

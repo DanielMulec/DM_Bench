@@ -73,9 +73,10 @@ const aboutOf = (name: string) =>
 const foldersOwnCommandsOf = (name: string): ReadonlySet<string> =>
   new Set(aboutOf(name).foldersOwnCommands ?? []);
 
-// What a start-up answer of a recording holds, and what each of its commands holds, as the
+// What a start-up answer of a recording, its account and each of its commands hold, as the
 // recording's README lists it (#68).
-const startUpFields = new Set(["models", "commands"]);
+const startUpFields = new Set(["models", "commands", "account"]);
+const accountFields = new Set(["apiProvider", "tokenSource", "apiKeySource"]);
 const commandFields = new Set(["name", "description", "argumentHint", "aliases", "builtin"]);
 
 const decodeRawStartUp = Schema.decodeUnknownSync(
@@ -96,7 +97,13 @@ const rawStartUpsOf = (name: string) =>
         return [];
       }
       const commands = startUp["commands"];
-      return [{ fields: Object.keys(startUp), commands: isArrayOf(commands) ? commands : [] }];
+      return [
+        {
+          fields: Object.keys(startUp),
+          account: Object.keys(startUp["account"] ?? {}),
+          commands: isArrayOf(commands) ? commands : [],
+        },
+      ];
     });
 
 const recordings = readdirSync(recordingsFolder)
@@ -117,8 +124,9 @@ describe("the committed recordings", () => {
 
     it(`${name} holds none of the user's own commands, skills or plugins: of the commands in a start-up answer, only Claude Code's own and the scratch folder's own, as the file holds them`, () => {
       const own = foldersOwnCommandsOf(name);
-      const others = rawStartUpsOf(name).flatMap(({ fields, commands }) => [
+      const others = rawStartUpsOf(name).flatMap(({ account, fields, commands }) => [
         ...fields.filter((field) => !startUpFields.has(field)),
+        ...account.filter((field) => !accountFields.has(field)),
         ...commands.flatMap((command) => {
           const fieldsOf = Object.keys(command);
           const ownOrClaudeCodes =
@@ -226,7 +234,7 @@ const limit = (
 });
 
 describe("what the recorder keeps of the account's limits", () => {
-  it("keeps a limit that rejects the account, with only the limit and when it resets", () => {
+  it("keeps of a limit that rejects the account which one it is, when it resets and whether extra usage covers it", () => {
     const rejected = {
       ...limit({
         status: "rejected",
@@ -242,18 +250,35 @@ describe("what the recorder keeps of the account's limits", () => {
     assert.deepStrictEqual(tidied({ t: 5, out: rejected }), [
       {
         t: 5,
-        out: limit({ status: "rejected", resetsAt: 1_798_351_200, rateLimitType: "five_hour" }),
+        out: limit({
+          status: "rejected",
+          resetsAt: 1_798_351_200,
+          rateLimitType: "five_hour",
+          overageStatus: "rejected",
+          isUsingOverage: false,
+        }),
       },
     ]);
   });
 
-  it("leaves out every other report of the account's limits", () => {
+  it("keeps of every other report of the account's limits only which limit it allows", () => {
     assert.deepStrictEqual(
       [
         ...tidied({ t: 5, out: limit({ status: "allowed", utilization: 0.2 }) }),
-        ...tidied({ t: 6, out: limit({ status: "allowed_warning", resetsAt: 1_798_351_200 }) }),
+        ...tidied({
+          t: 6,
+          out: limit({
+            status: "allowed_warning",
+            rateLimitType: "seven_day",
+            resetsAt: 1_798_351_200,
+            isUsingOverage: true,
+          }),
+        }),
       ],
-      [],
+      [
+        { t: 5, out: limit({ status: "allowed" }) },
+        { t: 6, out: limit({ status: "allowed_warning", rateLimitType: "seven_day" }) },
+      ],
     );
   });
 });

@@ -89,6 +89,7 @@ export const recordingThrough = (sdk: AgentSdk, entries: Array<Entry>): AgentSdk
           }
         }),
       ),
+      signInVariables: running.signInVariables,
       messages: running.messages.pipe(
         Stream.tap((message) =>
           Effect.sync(() => {

@@ -845,6 +845,36 @@ describe("the notices of a Turn that a known reason stopped", () => {
     await expect.element(messageBoxIn(window)).toHaveValue("");
   });
 
+  for (const [what, recording, words] of [
+    [
+      "the Harness was refused access, where signing in helps nobody",
+      "access-refused",
+      "API Error: 403 Your organization does not allow this request.",
+    ],
+    [
+      "a request was refused while extra usage covers the limit",
+      "usage-limit-extra-usage",
+      "API Error: Request rejected (429) · Too many requests at once.",
+    ],
+  ] as const) {
+    it(`says only that the Turn failed, in the Harness's own words, when ${what}, also after a reload`, async () => {
+      const { all, host, playUntil, sessionId, window } = await sessionInWindow({ recording });
+      await sendIn(window, await commands.recordedMessage(recording));
+
+      await playUntil(turnEnded);
+
+      const isPlainFailureIn = async (shown: FrameLocator, page: typeof all) => {
+        await expect.element(regionIn(shown).getByText(text("session.turn.failed"))).toBeVisible();
+        await expect.element(regionIn(shown).getByText(words, { exact: true })).toBeVisible();
+        expect(page("[data-turn-end=failed]")).toHaveLength(1);
+        expect(noticesIn(page)).toEqual([]);
+      };
+      await isPlainFailureIn(window, all);
+      const again = openWindow(addressOf(await hostIdOf(host), sessionId()));
+      await isPlainFailureIn(again.window, again.all);
+    });
+  }
+
   it("says that the Harness Conversation is gone and names the setting; a further message says the same, and the button starts and opens a new Session in the same Project, while the old one stays readable", async () => {
     const { address, all, host, playUntil, window } = await sessionInWindow({
       recording: conversationGone,

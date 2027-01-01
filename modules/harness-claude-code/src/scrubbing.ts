@@ -33,22 +33,24 @@ const kindOf = (message: object): string => {
 const withoutAccountFields = (message: object): object =>
   Object.fromEntries(Object.entries(message).filter(([key]) => !accountFields.has(key)));
 
-const rejectedLimit = (message: Extract<SDKMessage, { type: "rate_limit_event" }>) => {
-  const { rateLimitType, resetsAt, status } = message.rate_limit_info;
-  return status === "rejected"
-    ? [
-        {
-          type: message.type,
-          uuid: message.uuid,
-          session_id: message.session_id,
-          rate_limit_info: {
-            status,
-            ...(resetsAt === undefined ? null : { resetsAt }),
-            ...(rateLimitType === undefined ? null : { rateLimitType }),
-          },
-        },
-      ]
-    : [];
+const limitFieldsKept = new Set(["status", "rateLimitType"]);
+const rejectionFieldsKept = new Set([
+  ...limitFieldsKept,
+  "resetsAt",
+  "overageStatus",
+  "isUsingOverage",
+  "overageInUse",
+]);
+
+const accountsLimit = (message: Extract<SDKMessage, { type: "rate_limit_event" }>) => {
+  const info = message.rate_limit_info;
+  const kept = info.status === "rejected" ? rejectionFieldsKept : limitFieldsKept;
+  return {
+    type: message.type,
+    uuid: message.uuid,
+    session_id: message.session_id,
+    rate_limit_info: Object.fromEntries(Object.entries(info).filter(([key]) => kept.has(key))),
+  };
 };
 
 const isStreamedToolInputPiece = (message: SDKMessage): boolean =>
@@ -136,7 +138,7 @@ const tidiedMessage = (message: SDKMessage): ReadonlyArray<object> => {
     return [];
   }
   if (message.type === "rate_limit_event") {
-    return rejectedLimit(message);
+    return [accountsLimit(message)];
   }
   if (isStreamedToolInputPiece(message)) {
     return [];

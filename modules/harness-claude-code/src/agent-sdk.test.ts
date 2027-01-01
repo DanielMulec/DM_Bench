@@ -1,10 +1,11 @@
 import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { AdapterHost } from "@dm-bench/core/host";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
 import { join } from "node:path";
 
-import { agentSdkSearching } from "./agent-sdk.ts";
+import { agentSdkOn, agentSdkSearching } from "./agent-sdk.ts";
 import { isRunning } from "./test-support/processes.ts";
 
 const folderWithFakeClaude = Effect.gen(function* () {
@@ -153,5 +154,52 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
 
         assert.strictEqual(failure._tag, "AgentQueryClosed");
       }).pipe(Effect.provide(NodeFileSystem.layer)),
+  );
+
+  it.live(
+    "tells of a query by their names alone which variables about a sign-in Claude Code was started with, with a provider's switch only where it is on and a credential's only where it holds anything",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* folderWithFakeClaude;
+        const signInVariablesOf = (environment: Readonly<Record<string, string>>) => {
+          const host: AdapterHost = {
+            startEnvironment: () => Effect.succeed({ PATH: folder, ...environment }),
+            environmentMark: () => ({ capturesBegun: 0 }),
+            refreshEnvironment: () => Effect.void,
+          };
+          return Effect.scoped(
+            Effect.map(agentSdkOn(host).query({ prompt: noMessage(), options: {} }), (running) =>
+              [...running.signInVariables].toSorted(),
+            ),
+          );
+        };
+
+        const set = yield* signInVariablesOf({
+          ANTHROPIC_API_KEY: "a-key",
+          ANTHROPIC_AUTH_TOKEN: "a-token",
+          ANTHROPIC_BASE_URL: "https://gateway.example",
+          CLAUDE_CODE_OAUTH_TOKEN: "another-token",
+          CLAUDE_CODE_USE_BEDROCK: "1",
+          CLAUDE_CODE_USE_VERTEX: "true",
+          CLAUDE_CONFIG_DIR: folder,
+        });
+        const notSet = yield* signInVariablesOf({
+          ANTHROPIC_API_KEY: "",
+          ANTHROPIC_BASE_URL: "",
+          CLAUDE_CODE_USE_BEDROCK: "0",
+          CLAUDE_CODE_USE_FOUNDRY: "False",
+          CLAUDE_CODE_USE_VERTEX: "",
+        });
+
+        assert.deepStrictEqual(set, [
+          "ANTHROPIC_API_KEY",
+          "ANTHROPIC_AUTH_TOKEN",
+          "ANTHROPIC_BASE_URL",
+          "CLAUDE_CODE_OAUTH_TOKEN",
+          "CLAUDE_CODE_USE_BEDROCK",
+          "CLAUDE_CODE_USE_VERTEX",
+        ]);
+        assert.deepStrictEqual(notSet, []);
+      }),
   );
 });

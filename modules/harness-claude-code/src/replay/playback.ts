@@ -385,6 +385,7 @@ export const replayRecording = (name: string, playback: PlaybackOptions = {}): P
         );
       return {
         startUpAnswer: Effect.sync(() => startedUp),
+        signInVariables: new Set(),
         messages: playLines(lines).pipe(
           Stream.interruptWhen(Deferred.await(stoppedWithoutInterruptAhead)),
           Stream.merge(Stream.fromQueue(announcements), { haltStrategy: "left" }),
