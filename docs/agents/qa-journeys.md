@@ -226,14 +226,14 @@ The scripts in `scripts/qa/` that the steps call start, drive and end a hidden D
 ## L. The Installed Copy
 
 - **J-128** · I · **Build and place it.** Run `pnpm installed-copy --install-dir <folder>` on a clean checkout → it builds, signs and starts the app once on a prepared Data Folder of an early DM Bench, places it, and prints its version last; the app holds no `node_modules`. With an uncommitted change in a tracked file, it refuses and changes nothing.
-- **J-129** · I · **Start without an environment.** `env -i /usr/bin/open -n <app> --args --data-folder=<folder>` → the Window shows within a second, no `debugging-port` file is made, and `dm-bench.log` holds this start while `dm-bench.previous.log` holds the one before. In a real Turn, `claude`, `git`, `node` and `pnpm` are found on the login shell's `PATH`, `ELECTRON_RUN_AS_NODE` is not set, and a commit whose hook needs `node` goes through.
+- **J-129** · I · **Start without an environment.** `env -i /usr/bin/open -n <app> --args --data-folder=<folder>` → the Window shows within a second, no `debugging-port` file is made, and `dm-bench.log` holds this start while `dm-bench.previous.log` holds the one before. In a real Turn, `claude`, `git`, `node` and `pnpm` are found on the login shell's `PATH`, a variable that only the shell profile exports is set, `ELECTRON_RUN_AS_NODE` is not set, and a commit whose hook needs `node` goes through.
 - **J-130** · I · **About.** → The Installed Copy shows `0.1.0-local.<time>.<commit>`, a Development Copy `0.1.0`.
 - **J-131** · I · **Both copies in the Dock.** Run an Installed Copy and a Development Copy on Data Folders of their own → two icons that are easy to tell apart, in Light and Dark.
 - **J-132** · I · **Open it twice.** Open it again on the same Data Folder, with its Window behind another app and with it closed → the running copy comes to the front, and no second one starts.
 - **J-133** · I · **A newer Data Folder.** Start it on a database with a migration it does not know → a system dialog says why and names the version and the log; after OK it ends with 1, and the database's file is unchanged.
 - **J-134** · I · **Replace it.** Run the script while the copy runs → the new one waits beside it, the running one goes on, and quitting swaps them; the next start shows the new version and clears the old copy away. With the copy closed, they are swapped at once. With an install folder that cannot be written, the old copy stays whole and the log says why.
 - **J-135** · I · **It updates itself.** In an Installed Copy started without an environment, on a clean clone of this repository, have Claude Code run `pnpm installed-copy --install-dir <folder>` → it builds, passes its start and waits; quitting swaps it in, and the Sessions are all there.
-- **J-136** · T · **The login shell is slow, or `claude` is new.** Needs a login shell that hangs: `modules/harness-claude-code/src/login-shell.test.ts`.
+- **J-136** · T · **The login shell is slow, fails or changes, or `claude` is new.** Needs a login shell that hangs: `modules/harness-claude-code/src/login-shell.test.ts`, `modules/harness-claude-code/src/start-environment.test.ts`.
 
 ## M. The queue
 

@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { firstTitle } from "../titles.ts";
 import type { Migration } from "./database.ts";
 import { continuingCutTurns } from "./continuing-cut-turns.ts";
+import { loginShellEnvironment } from "./login-shell-environment.ts";
 import { owedWorkOfEveryKind } from "./owed-work-of-every-kind.ts";
 import { queuedMessagesPastAHold } from "./queued-messages-past-a-hold.ts";
 
@@ -448,4 +449,5 @@ export const coreMigrations: ReadonlyArray<Migration> = [
   },
   continuingCutTurns,
   queuedMessagesPastAHold,
+  loginShellEnvironment,
 ];

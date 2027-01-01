@@ -7,15 +7,15 @@ import type {
   SDKUserMessage,
   SpawnOptions,
 } from "@anthropic-ai/claude-agent-sdk";
-import type { AdapterHost, EnvironmentMark } from "@dm-bench/core/host";
+import type { AdapterHost, StartEnvironment } from "@dm-bench/core/host";
 import { Data, Duration, Effect, Option, Schema, Stream } from "effect";
 import type { Scope } from "effect";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { access, realpath, stat } from "node:fs/promises";
-import { delimiter, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { environmentNames } from "./environment-names.ts";
+import { installedClaude, programAt, programOn } from "./installed-claude.ts";
+import type { ClaudeMissing } from "./installed-claude.ts";
 import type { SettableMode } from "./modes.ts";
 import { orphanGuard, spawnGuarded } from "./orphan-guard.ts";
 
@@ -27,16 +27,18 @@ export class AgentQueryClosed extends Data.TaggedError("AgentQueryClosed")<{
   readonly message: string;
 }> {}
 
-export class ClaudeMissing extends Data.TaggedError("ClaudeMissing")<{
-  readonly searched: ReadonlyArray<string>;
-  /** The Host's environment as the search read it, when the search was handed a way to read it. */
-  readonly searchedAt: EnvironmentMark | null;
-}> {}
+/** What a process of Claude Code is started with, asked at each start. */
+interface StartsWith {
+  readonly environment: StartEnvironment | NodeJS.ProcessEnv;
+  /** The folders `claude` is looked for in, as a `PATH` has them. */
+  readonly searchPath: string;
+}
 
-type MarkReader = () => EnvironmentMark | null;
-
-/** The options of a query; which Claude Code runs is the Agent SDK's to find. */
-type QueryOptions = Omit<Options, "pathToClaudeCodeExecutable" | "spawnClaudeCodeProcess">;
+/**
+ * The options of a query; which Claude Code runs, and in which environment, is the Agent SDK's to
+ * find.
+ */
+type QueryOptions = Omit<Options, "env" | "pathToClaudeCodeExecutable" | "spawnClaudeCodeProcess">;
 
 export interface QueryParams {
   readonly prompt: AsyncIterable<SDKUserMessage>;
@@ -125,8 +127,8 @@ export interface AgentQuery {
     readonly effortLevel: EffortLevel;
   }) => Effect.Effect<void, AgentSdkFailed | AgentQueryClosed>;
   /**
-   * Whether the `claude` on the search path is now another program than the one the query's
-   * process was started from, by its real path, its file's number, its size and its time of
+   * Whether the `claude` on the search path the query started with is now another program than the
+   * one its process was started from, by its real path, its file's number, its size and its time of
    * change; false where either cannot be read.
    */
   readonly programReplaced: Effect.Effect<boolean>;
@@ -151,7 +153,10 @@ export interface AgentQuery {
  * recording through it.
  */
 export interface AgentSdk {
-  /** Starts Claude Code on a query; closing the scope ends Claude Code. */
+  /**
+   * Starts Claude Code on a query. Closing the scope ends Claude Code in a limited time and kills
+   * what it started that outlived it, as does killing the Host.
+   */
   readonly query: (
     params: QueryParams,
   ) => Effect.Effect<AgentQuery, AgentSdkFailed | ClaudeMissing, Scope.Scope>;
@@ -190,59 +195,6 @@ export interface AgentSdk {
 
 const failed = (cause: unknown) =>
   new AgentSdkFailed({ message: cause instanceof Error ? cause.message : String(cause) });
-
-const isExecutable = (file: string): boolean => {
-  try {
-    accessSync(file, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-const installedClaude = (searchPath: () => string | undefined, markNow: MarkReader) =>
-  Effect.suspend(() => {
-    const searchedAt = markNow();
-    const searched = (searchPath() ?? "").split(delimiter).filter((folder) => folder.length > 0);
-    const found = searched.map((folder) => join(folder, "claude")).find(isExecutable);
-    return found === undefined
-      ? Effect.fail(new ClaudeMissing({ searched, searchedAt }))
-      : Effect.succeed(found);
-  });
-
-interface InstalledProgram {
-  readonly file: string;
-  readonly inode: number;
-  readonly bytes: number;
-  readonly writtenAt: number;
-}
-
-// An update of Claude Code points the installed link to a new file, or writes a new program under
-// the old file's name (#90).
-const programAt = (executable: string): Effect.Effect<InstalledProgram | undefined> =>
-  Effect.gen(function* () {
-    const file = yield* Effect.tryPromise(() => realpath(executable));
-    const stats = yield* Effect.tryPromise(() => stat(file));
-    return { file, inode: stats.ino, bytes: stats.size, writtenAt: stats.mtimeMs };
-  }).pipe(Effect.orElseSucceed(() => undefined));
-
-const executableAt = (file: string) =>
-  access(file, constants.X_OK).then(
-    () => true,
-    () => false,
-  );
-
-const programOnSearchPath = (searchPath: () => string | undefined) =>
-  Effect.promise(async () => {
-    const folders = (searchPath() ?? "").split(delimiter).filter((folder) => folder.length > 0);
-    for (const folder of folders) {
-      const file = join(folder, "claude");
-      if (await executableAt(file)) {
-        return file;
-      }
-    }
-    return undefined;
-  }).pipe(Effect.flatMap((found) => (found === undefined ? Effect.undefined : programAt(found))));
 
 // The Agent SDK's words for a query that closed before Claude Code answered a call, which Orca
 // tells apart from Claude Code's refusal (#90).
@@ -364,9 +316,10 @@ const withoutShadowedWarning = <A>(start: () => A): A => {
   }
 };
 
-const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =>
+const startQuery = (startsWith: Effect.Effect<StartsWith>) =>
   Effect.fnUntraced(function* (params: QueryParams | OnceParams) {
-    const executable = yield* installedClaude(searchPath, markNow);
+    const { environment, searchPath } = yield* startsWith;
+    const executable = yield* installedClaude(searchPath);
     const startedFrom = yield* programAt(executable);
     const claude = claudeProcess();
     const running = yield* Effect.acquireRelease(
@@ -377,6 +330,7 @@ const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =
               prompt: params.prompt,
               options: {
                 ...params.options,
+                env: environment,
                 pathToClaudeCodeExecutable: executable,
                 spawnClaudeCodeProcess: claude.start,
               },
@@ -424,7 +378,7 @@ const startQuery = (searchPath: () => string | undefined, markNow: MarkReader) =
           catch: settingFailed,
         }),
       programReplaced: Effect.map(
-        programOnSearchPath(searchPath),
+        programOn(searchPath),
         (now) =>
           startedFrom !== undefined && now !== undefined && !isDeepStrictEqual(now, startedFrom),
       ),
@@ -455,16 +409,8 @@ const promptOfNoMessageOpenUntilScopeCloses = Effect.gen(function* () {
   return prompt();
 });
 
-/**
- * The real Agent SDK, on the user's installed Claude Code as found on `searchPath()` when a query
- * starts, never the copy the Agent SDK bundles. Closing a query's scope ends Claude Code in a
- * limited time and kills what it started that outlived it, as does killing the Host.
- */
-export const agentSdkSearching = (
-  searchPath: () => string | undefined,
-  markNow: MarkReader = () => null,
-): AgentSdk => {
-  const start = startQuery(searchPath, markNow);
+const agentSdkStarting = (startsWith: Effect.Effect<StartsWith>): AgentSdk => {
+  const start = startQuery(startsWith);
   return {
     query: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery),
     queryOnce: (params) => Effect.map(start(params), ({ agentQuery }) => agentQuery.messages),
@@ -505,8 +451,8 @@ const onceMoreWhenMissing = <A, R>(
   Effect.suspend(() => {
     const before = host.environmentMark();
     return start().pipe(
-      Effect.catchTag("ClaudeMissing", (missing) =>
-        Effect.andThen(host.refreshEnvironment(missing.searchedAt ?? before), start),
+      Effect.catchTag("ClaudeMissing", () =>
+        Effect.andThen(host.refreshEnvironment(before), start),
       ),
     );
   });
@@ -518,7 +464,21 @@ export const refreshingWhenMissing = (sdk: AgentSdk, host: AdapterHost): AgentSd
 });
 
 export const agentSdkOn = (host: AdapterHost): AgentSdk =>
-  agentSdkSearching(() => process.env["PATH"], host.environmentMark);
+  agentSdkStarting(
+    Effect.map(host.startEnvironment(environmentNames), (environment) => ({
+      environment,
+      searchPath: environment["PATH"] ?? "",
+    })),
+  );
 
-/** The real Agent SDK, on the user's installed Claude Code, as found on the `PATH`. */
+/**
+ * The real Agent SDK in this process's own environment, on the user's installed Claude Code as found
+ * on `searchPath()` when a query starts, never the copy the Agent SDK bundles.
+ */
+export const agentSdkSearching = (searchPath: () => string | undefined): AgentSdk =>
+  agentSdkStarting(
+    Effect.sync(() => ({ environment: { ...process.env }, searchPath: searchPath() ?? "" })),
+  );
+
+/** The real Agent SDK in this process's own environment, on the Claude Code its `PATH` finds. */
 export const agentSdk: AgentSdk = agentSdkSearching(() => process.env["PATH"]);

@@ -491,14 +491,31 @@ export interface EnvironmentMark {
   readonly capturesBegun: number;
 }
 
+/** The environment a process of a Harness is started with, whole. */
+export type StartEnvironment = Readonly<Record<string, string>>;
+
+/** The names a Harness Adapter keeps from its Harness. */
+export interface EnvironmentNames {
+  /** Left out wherever they come from: the marks a running Harness leaves on what it starts. */
+  readonly leftOut: ReadonlyArray<string>;
+  /** Left out of what the login shell exports; the Host's own value reaches the Harness. */
+  readonly neverFromTheShell: ReadonlyArray<string>;
+}
+
 /** What the Host hands a Harness Adapter as the adapter fills its Slot. */
 export interface AdapterHost {
-  /** Read in the same step as the Harness Adapter's lookup of its program on the Host's `PATH`. */
+  /**
+   * The environment to start a process of the Harness with, asked anew at each start: the Host's
+   * own, with what the user's login shell exports over it while the user's setting says so. Its
+   * values are the user's, secrets among them, and go nowhere but to the Harness.
+   */
+  readonly startEnvironment: (names: EnvironmentNames) => Effect.Effect<StartEnvironment>;
+  /** Read before the `startEnvironment` on whose `PATH` the adapter looks for its program. */
   readonly environmentMark: () => EnvironmentMark;
   /**
    * For a program that a lookup after `since` did not find: ends once a capture of the login
-   * shell begun after `since` has gone into the environment the Host starts processes with,
-   * starting one when none has; at once on a Host that asks no shell.
+   * shell begun after `since` is what `startEnvironment` gives, starting one when none was begun;
+   * at once on a Host that asks no shell.
    */
   readonly refreshEnvironment: (since: EnvironmentMark) => Effect.Effect<void>;
 }

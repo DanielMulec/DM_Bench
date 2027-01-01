@@ -3,7 +3,8 @@ import { Deferred, Effect, Option, Stream } from "effect";
 import { randomUUID } from "node:crypto";
 
 import { AgentSdkFailed } from "../agent-sdk.ts";
-import type { ClaudeMissing, QueryParams } from "../agent-sdk.ts";
+import type { QueryParams } from "../agent-sdk.ts";
+import type { ClaudeMissing } from "../installed-claude.ts";
 import type { AgentSdk } from "../host.ts";
 import { isMessage } from "../replay/format.ts";
 import type { Played } from "../replay/recorded.ts";

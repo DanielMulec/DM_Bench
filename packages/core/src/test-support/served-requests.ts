@@ -133,6 +133,7 @@ export const servedRequests = Effect.fnUntraced(function* (
   });
   const adapter =
     module.harnessAdapter?.({
+      startEnvironment: () => Effect.succeed({}),
       environmentMark: () => ({ capturesBegun: 0 }),
       refreshEnvironment: () => Effect.void,
     }) ?? assert.fail("The Module has no Harness Adapter.");

@@ -4,7 +4,9 @@ import { HarnessMissing } from "@dm-bench/core/shapes";
 import type { SlashCommand } from "@dm-bench/core/shapes";
 import { Deferred, Duration, Effect, Option, Queue, Schema, Stream } from "effect";
 
-import type { AgentQuery, AgentSdk, AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
+import type { AgentQuery, AgentSdk, AgentSdkFailed } from "./agent-sdk.ts";
+import { noClaude } from "./installed-claude.ts";
+import type { ClaudeMissing } from "./installed-claude.ts";
 import { modeOptions, ReportedMode } from "./modes.ts";
 import { harnessAnswerOf, pickedOptions } from "./options.ts";
 import { refusesPlace } from "./resume-position.ts";
@@ -36,7 +38,7 @@ const notStarted = (error: AgentSdkFailed | ClaudeMissing): Stream.Stream<Harnes
   error._tag === "AgentSdkFailed"
     ? failedTurn(error.message)
     : Stream.fromEffect(
-        Effect.as(Effect.logWarning("No `claude` is on the PATH.", { searched: error.searched }), {
+        Effect.as(Effect.logWarning(noClaude), {
           _tag: "TurnEnded",
           reason: "failed",
           message: null,

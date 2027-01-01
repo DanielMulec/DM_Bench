@@ -19,6 +19,7 @@ import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
 import type { AgentSdk } from "./agent-sdk.ts";
 import { afterTheSettings, HandedMessages, unreadBeforeTheEnd } from "./handed-messages.ts";
+import { noClaude } from "./installed-claude.ts";
 import { claudeCodeMode, modeOptions, permissionModes } from "./modes.ts";
 import { nameConversation, namesOnQuery } from "./naming.ts";
 import { harnessAnswerOf } from "./options.ts";
@@ -85,7 +86,7 @@ const askDeclarations =
         Effect.as(
           Effect.logWarning(
             "Claude Code gave no start-up answer.",
-            error._tag === "ClaudeMissing" ? { searched: error.searched } : error.message,
+            error._tag === "ClaudeMissing" ? noClaude : error.message,
           ),
           null,
         ),

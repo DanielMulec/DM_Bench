@@ -4,10 +4,6 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-export const takenWhereMissing = ["LANG", "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK"] as const;
-
-const wanted: ReadonlyArray<string> = ["PATH", ...takenWhereMissing];
-
 export type Answer = ReadonlyMap<string, string>;
 
 export type Outcome =
@@ -16,8 +12,7 @@ export type Outcome =
 
 const failed = (reason: string): Outcome => ({ _tag: "Failed", reason });
 
-const frameLimit = 64 * 1024;
-const errorOutputKept = 2000;
+const frameLimit = 8 * 1024 * 1024;
 const endsAtMostAfterItsKill = Duration.seconds(1);
 
 const linesOf = (id: string) => ({
@@ -25,10 +20,8 @@ const linesOf = (id: string) => ({
   end: `\n__DM_BENCH_LOGIN_SHELL_END_${id}__\n`,
 });
 
-const recordsOfWanted = `for n in ${wanted.join(" ")}; do eval "s=\\\${$n+x} v=\\\${$n-}"; if [ -n "$s" ]; then printf "%s=%s\\0" "$n" "$v" || exit 1; fi; done`;
-
 const commandOf = (lines: ReturnType<typeof linesOf>) =>
-  `printf '%s' '${lines.start}'; /bin/sh -c '${recordsOfWanted}' && printf '%s' '${lines.end}'`;
+  `printf '%s' '${lines.start}'; /usr/bin/env -0 && printf '%s' '${lines.end}'`;
 
 type Frame =
   | { readonly _tag: "Before"; readonly tail: string }
@@ -61,24 +54,17 @@ const answerOf = (body: string): Outcome => {
     return failed("its answer does not end with a NUL");
   }
   const answer = new Map<string, string>();
-  const names = new Set<string>();
   for (const record of body.slice(0, -1).split("\0")) {
     const at = record.indexOf("=");
-    const name = record.slice(0, Math.max(at, 0));
-    if (at < 1 || names.has(name) || !wanted.includes(name)) {
-      return failed(
-        "its answer holds a record that is no single `NAME=value` of the variables asked",
-      );
+    if (at > 0) {
+      answer.set(record.slice(0, at), record.slice(at + 1));
     }
-    names.add(name);
-    answer.set(name, record.slice(at + 1));
   }
   return answer.has("PATH") ? { _tag: "Answered", answer } : failed("its answer holds no PATH");
 };
 
 const endGroup = (child: ChildProcess) => {
   child.stdout?.destroy();
-  child.stderr?.destroy();
   if (child.pid === undefined) {
     return;
   }
@@ -100,19 +86,11 @@ const answerOfRun = ({ child, lines }: Started): Effect.Effect<Outcome> =>
   Effect.callback<Outcome>((resume) => {
     let frame: Frame = { _tag: "Before", tail: "" };
     let exitedWell = false;
-    let errors = "";
     let answered = false;
     const answer = (outcome: Outcome) => {
       if (!answered) {
         answered = true;
-        const said = errors.trim();
-        resume(
-          Effect.succeed(
-            outcome._tag === "Failed" && said.length > 0
-              ? failed(`${outcome.reason}: ${said}`)
-              : outcome,
-          ),
-        );
+        resume(Effect.succeed(outcome));
       }
     };
     const answerOnceWhole = () => {
@@ -125,9 +103,6 @@ const answerOfRun = ({ child, lines }: Started): Effect.Effect<Outcome> =>
     child.stdout?.setEncoding("utf8").on("data", (text: string) => {
       frame = framed(frame, text, lines);
       answerOnceWhole();
-    });
-    child.stderr?.setEncoding("utf8").on("data", (text: string) => {
-      errors = `${errors}${text}`.slice(-errorOutputKept);
     });
     child.once("error", (error) => answer(failed(error.message)));
     child.once("exit", (code, signal) => {
@@ -145,6 +120,7 @@ const answerOfRun = ({ child, lines }: Started): Effect.Effect<Outcome> =>
 
 export const runLoginShell = (
   program: string,
+  environment: NodeJS.ProcessEnv,
   limit: Duration.Duration,
   scope: Scope.Scope,
 ): Effect.Effect<Outcome | undefined> =>
@@ -154,7 +130,8 @@ export const runLoginShell = (
       try {
         const child = spawn(program, ["-ilc", commandOf(lines)], {
           detached: true,
-          stdio: ["ignore", "pipe", "pipe"],
+          env: environment,
+          stdio: ["ignore", "pipe", "ignore"],
         });
         const exited = new Promise<void>((settled) => {
           child.once("exit", () => settled());

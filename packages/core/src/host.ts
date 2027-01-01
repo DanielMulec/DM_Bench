@@ -16,8 +16,9 @@ import { makeHostHttpServer } from "./host-http-server.ts";
 import { HostIdentity } from "./host-identity.ts";
 import { hostHandlers, serveRequests } from "./host-requests.ts";
 import { answerImages, isImagesPath, pathAsWritten } from "./images-http.ts";
-import { startingWhenReady, startShellEnvironment } from "./login-shell.ts";
+import { startShellEnvironment } from "./login-shell.ts";
 import type { LoginShell, ShellEnvironment } from "./login-shell.ts";
+import { runsElectronAsNode, startEnvironmentOf } from "./login-shell/start-environment.ts";
 import { OwedWork } from "./owed-work.ts";
 import type { OwedWorkKind } from "./owed-work/kinds.ts";
 import { Projects } from "./projects.ts";
@@ -58,14 +59,24 @@ export interface HostModule {
   readonly owedWork?: ReadonlyArray<OwedWorkKind>;
 }
 
-const noShell: AdapterHost = {
-  environmentMark: () => ({ capturesBegun: 0 }),
-  refreshEnvironment: () => Effect.void,
-};
+const adapterHostOf = (
+  environment: ShellEnvironment | undefined,
+  settings: BenchSettingsStore["Service"],
+): AdapterHost => ({
+  environmentMark: environment?.environmentMark ?? (() => ({ capturesBegun: 0 })),
+  refreshEnvironment: environment?.refreshEnvironment ?? (() => Effect.void),
+  startEnvironment: (names) =>
+    Effect.gen(function* () {
+      const answer = yield* environment?.lastAnswer ?? Effect.undefined;
+      const { loginShellEnvironment } = yield* settings.current;
+      return startEnvironmentOf(process.env, loginShellEnvironment ? answer : undefined, names);
+    }),
+});
 
 const harnessSlotOf = (
   modules: ReadonlyArray<HostModule>,
   environment: ShellEnvironment | undefined,
+  settings: BenchSettingsStore["Service"],
 ): Effect.Effect<HarnessSlot["Service"]> => {
   const filling = modules.flatMap(({ harnessAdapter, id }) =>
     harnessAdapter === undefined ? [] : [{ id, harnessAdapter }],
@@ -73,11 +84,11 @@ const harnessSlotOf = (
   if (filling === undefined) {
     return Effect.succeedNone;
   }
-  return Effect.try(() => filling.harnessAdapter(environment ?? noShell)).pipe(
+  return Effect.try(() => filling.harnessAdapter(adapterHostOf(environment, settings))).pipe(
     Effect.map((adapter) =>
       Option.some({
         id: filling.id,
-        adapter: environment === undefined ? adapter : startingWhenReady(adapter, environment),
+        adapter,
         readyWait: environment?.readyWait ?? (() => null),
       }),
     ),
@@ -221,9 +232,7 @@ export const startHost = Effect.fn("startHost")(function* (
   options: HostOptions,
 ): Effect.fn.Return<RunningHost, HostStartRefused, Scope.Scope | FileSystem.FileSystem> {
   const startedAt = yield* Clock.currentTimeMillis;
-  // Electron runs as plain Node under it (https://www.electronjs.org/docs/latest/api/environment-variables#electron_run_as_node),
-  // so an Electron app a Harness starts would too.
-  delete process.env["ELECTRON_RUN_AS_NODE"];
+  delete process.env[runsElectronAsNode];
   const fs = yield* FileSystem.FileSystem;
   yield* fs.makeDirectory(options.dataFolder, { recursive: true, mode: 0o700 }).pipe(
     Effect.mapError(
@@ -242,7 +251,12 @@ export const startHost = Effect.fn("startHost")(function* (
   const accessFits = makeAccessCheck(options.access);
   const environment =
     options.loginShell === undefined ? undefined : yield* startShellEnvironment(options.loginShell);
-  const slot = yield* harnessSlotOf(options.modules, environment);
+  const slot = Layer.effect(
+    HarnessSlot,
+    Effect.flatMap(BenchSettingsStore, (settings) =>
+      harnessSlotOf(options.modules, environment, settings),
+    ),
+  );
   const database = Database.layer(
     join(options.dataFolder, databaseFileName),
     options.migrations ?? coreMigrations,
@@ -256,7 +270,6 @@ export const startHost = Effect.fn("startHost")(function* (
     Layer.mergeAll(hostHandlers, accessCheck, RpcSerialization.layerJson).pipe(
       Layer.provideMerge(Sending.layer),
       Layer.provide(HostIdentity.layer),
-      Layer.provideMerge(BenchSettingsStore.layer),
       Layer.provideMerge(Snapshots.layer(options.dataFolder)),
       Layer.provideMerge(StoredImages.layer(options.dataFolder)),
       Layer.provideMerge(Settings.layer),
@@ -269,7 +282,9 @@ export const startHost = Effect.fn("startHost")(function* (
       ),
       Layer.provideMerge(Projects.layer),
       Layer.provideMerge(Receipts.layer),
-      Layer.provide([database, Layer.succeed(HarnessSlot)(slot)]),
+      Layer.provideMerge(slot),
+      Layer.provideMerge(BenchSettingsStore.layer),
+      Layer.provide(database),
     ),
   ).pipe(Effect.mapError((cause) => new HostStartRefused({ message: cause.message })));
 

@@ -1,6 +1,6 @@
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
-import { Deferred, Effect, Exit, FileSystem, Redacted, Stream } from "effect";
+import { Deferred, Effect, Exit, FileSystem, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -171,6 +171,42 @@ describe("the login shell's capture at the Host", () => {
         assert.lengthOf(harness.seen, 1);
         assert.isTrue(harness.seen[0]?.startsWith(`${shell.fresh}:`));
         assert.strictEqual(shell.runs(), 2);
+      }),
+  );
+
+  it.effect(
+    "the setting that hands its answer to a Harness is on at first, is told to every Client and outlasts the Host",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* throwawayFolder;
+        const told = yield* Queue.unbounded<boolean>();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* startHost({
+              dataFolder: join(folder, "data"),
+              port: 0,
+              access,
+              modules: [],
+            });
+            const connected = TestClock.withLive(connectToHost({ url: host.url, access }));
+            const [client, other] = [yield* connected, yield* connected];
+            yield* other.OpenBenchSettings().pipe(
+              Stream.runForEach((settings) => Queue.offer(told, settings.loginShellEnvironment)),
+              Effect.forkScoped,
+            );
+            const atFirst = yield* Queue.take(told);
+            yield* client.ChangeBenchSettings({ loginShellEnvironment: false });
+            assert.deepStrictEqual([atFirst, yield* Queue.take(told)], [true, false]);
+          }),
+        );
+
+        const later = yield* hostWith(folder, []);
+        const kept = yield* Effect.map(
+          Stream.runHead(later.OpenBenchSettings()),
+          Option.getOrThrow,
+        );
+
+        assert.isFalse(kept.loginShellEnvironment);
       }),
   );
 

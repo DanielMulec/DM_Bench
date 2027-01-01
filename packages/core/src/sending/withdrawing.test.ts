@@ -69,6 +69,7 @@ const sendingAfterAKill = Effect.fnUntraced(function* (
   around: Around,
 ) {
   const adapter = module.harnessAdapter?.({
+    startEnvironment: () => Effect.succeed({}),
     environmentMark: () => ({ capturesBegun: 0 }),
     refreshEnvironment: () => Effect.void,
   });

@@ -13,7 +13,8 @@ import { Deferred, Effect, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { randomUUID } from "node:crypto";
 
-import { AgentSdkFailed, ClaudeMissing } from "./agent-sdk.ts";
+import { AgentSdkFailed } from "./agent-sdk.ts";
+import { ClaudeMissing } from "./installed-claude.ts";
 import {
   readRecording,
   recordedMessages,
@@ -572,7 +573,7 @@ describe("a Turn's first message on a new stream", () => {
 
   it.effect("fails its Turn at once where Claude Code is missing, which no other start mends", () =>
     Effect.gen(function* () {
-      const failure = new ClaudeMissing({ searched: [], searchedAt: null });
+      const failure = new ClaudeMissing();
       const played = noting(plainAnswer);
       const missing = notStarting(played.sdk, failure, Infinity);
       const { client, sessionId } = yield* sessionOn(missing.sdk, plainAnswer);

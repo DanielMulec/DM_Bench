@@ -11,6 +11,7 @@ const SettingsInDatabase = Schema.Struct({
   idle_minutes: IdleTime,
   enter_while_turn_runs: EnterWhileTurnRuns,
   continue_cut_turns: Schema.Literals([0, 1]),
+  login_shell_environment: Schema.Literals([0, 1]),
 });
 
 const asColumn = (value: boolean | undefined) => (value === undefined ? undefined : value ? 1 : 0);
@@ -23,6 +24,7 @@ const columnsNamed = (asked: BenchSettingsChange) =>
       idle_minutes: asked.idleTime,
       enter_while_turn_runs: asked.enterWhileTurnRuns,
       continue_cut_turns: asColumn(asked.continueCutTurns),
+      login_shell_environment: asColumn(asked.loginShellEnvironment),
     }).filter(([, value]) => value !== undefined),
   );
 
@@ -59,7 +61,7 @@ export class BenchSettingsStore extends Context.Service<
         Result: SettingsInDatabase,
         execute: () =>
           sql`SELECT notifications, project_trust, idle_minutes, enter_while_turn_runs,
-                continue_cut_turns
+                continue_cut_turns, login_shell_environment
               FROM bench_settings WHERE id = 1`,
       });
       const current = Effect.map(
@@ -71,6 +73,7 @@ export class BenchSettingsStore extends Context.Service<
             idleTime: row.idle_minutes,
             enterWhileTurnRuns: row.enter_while_turn_runs,
             continueCutTurns: row.continue_cut_turns === 1,
+            loginShellEnvironment: row.login_shell_environment === 1,
           }),
       ).pipe(Effect.orDie);
 
@@ -95,13 +98,15 @@ export class BenchSettingsStore extends Context.Service<
                 idleTime: asked.idleTime === undefined ? before.idleTime : asked.idleTime,
                 enterWhileTurnRuns: asked.enterWhileTurnRuns ?? before.enterWhileTurnRuns,
                 continueCutTurns: asked.continueCutTurns ?? before.continueCutTurns,
+                loginShellEnvironment: asked.loginShellEnvironment ?? before.loginShellEnvironment,
               });
               if (
                 after.notifications === before.notifications &&
                 after.projectTrust === before.projectTrust &&
                 after.idleTime === before.idleTime &&
                 after.enterWhileTurnRuns === before.enterWhileTurnRuns &&
-                after.continueCutTurns === before.continueCutTurns
+                after.continueCutTurns === before.continueCutTurns &&
+                after.loginShellEnvironment === before.loginShellEnvironment
               ) {
                 return;
               }

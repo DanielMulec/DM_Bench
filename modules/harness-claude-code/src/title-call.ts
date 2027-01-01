@@ -3,6 +3,7 @@ import { Effect, Option, Schema, Stream } from "effect";
 import { homedir } from "node:os";
 
 import type { AgentSdk, OnceParams } from "./agent-sdk.ts";
+import { noClaude } from "./installed-claude.ts";
 
 /** Claude Code's small Model, by the name Claude Code gives it. */
 export const smallModel = "haiku";
@@ -82,6 +83,6 @@ export const makeTitle =
     ).pipe(
       Effect.catchTags({
         AgentSdkFailed: (error) => Effect.fail(titleNotMade(error.message)),
-        ClaudeMissing: () => Effect.fail(titleNotMade("No `claude` is on the PATH.")),
+        ClaudeMissing: () => Effect.fail(titleNotMade(noClaude)),
       }),
     );
