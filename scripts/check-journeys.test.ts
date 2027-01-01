@@ -64,6 +64,13 @@ describe("the check of the QA journeys", () => {
       "- J-001 is pressed.",
       "  - **J-001** · X · **Another title.** Press it.",
       "  - **J-001 is pressed.",
+      "- ** J-001 is pressed.",
+      "- **J-abc is pressed.",
+      "- **J-001** · H · ** ** Press it → it is pressed.",
+      "- **J-001** · H · **** Press it → it is pressed.",
+      "1. **K-001** · H · Press it → it is pressed.",
+      "> - **J-001** · H · **Another title.** Press it → it is pressed.",
+      "K-001 · H · **Another title.** Press it → it is pressed.",
       "* **J-001** · H · **Another title.** Press it → it is pressed.",
       "**J-001** · H · **Another title.** Press it → it is pressed.",
       "- **J-001** **Another title.** Press it → it is pressed.",
@@ -75,6 +82,20 @@ describe("the check of the QA journeys", () => {
       expect(faultsOf(line), line).toEqual([fault]);
       expect(faultsOf(live("J-001"), line), line).toEqual([fault]);
     }
+  });
+
+  it("passes text around the journeys that has bold words, dots or a J- in it", () => {
+    expect(
+      faultsOf(
+        "Use **bold** · not italics.",
+        'Write " · H · " for a hidden run, as in H · V · I.',
+        "- **Light and Dark:** as J-001 has it · in both.",
+        "J-001 is the first.",
+        "1. J-001 is the first.",
+        "- J-shaped corners, as old-J-109a had.",
+        live("J-001"),
+      ),
+    ).toEqual([]);
   });
 
   it("fails a reference to no journey, in a journey and in the text around it", () => {
@@ -134,9 +155,16 @@ describe("the check of the QA journeys", () => {
       "- **J-001** · H · **An arrow → in the title.** Press it →",
       live("J-001", "Press it →"),
       live("J-001", "Press it → ."),
+      live("J-001", 'Press it → "…", ``!'),
       live("J-001", "Press it → it is pressed. Press it again → "),
     ]) {
       expect(faultsOf(line), line).toEqual([fault]);
+    }
+  });
+
+  it("passes an outcome of a number or a sign alone", () => {
+    for (const outcome of ["0", "`0`.", "✓", "€", "+"]) {
+      expect(faultsOf(live("J-001", `Press it → ${outcome}`)), outcome).toEqual([]);
     }
   });
 
@@ -150,6 +178,7 @@ describe("the check of the QA journeys", () => {
     for (const rest of [
       `\`${testFile}\`.`,
       `\`${testFile}\`, \`${testFile}\` and \`${testFile}\`.`,
+      `\`${testFile}\` or \`${testFile}\`.`,
       `(1) \`${testFile}\`; (2) \`${testFile}\`.`,
     ]) {
       expect(faultsOf(testsOnly(rest)), rest).toEqual([

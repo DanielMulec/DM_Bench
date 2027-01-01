@@ -15,7 +15,7 @@ const shotNamesIn = (code: string): ReadonlyArray<string | undefined> => {
         );
       }
     },
-  }).visit(parseSync("shots.ts", code).program);
+  }).visit(parseSync("shots.ts", code, { preserveParens: false }).program);
   return names;
 };
 
@@ -45,10 +45,20 @@ describe("the names of the shots", () => {
       steps.map(() => shoot(opened, name));
       await shoot(opened, \`plan-\${name}\`);
       await shoot(opened);
+      await (shoot)(opened, dynamicName);
+      await shoot(opened, ("plan"));
       // await shoot(opened, "01-old");
     `;
 
-    expect(shotNamesIn(code)).toEqual(["empty", "sidebar-marks", undefined, undefined, undefined]);
+    expect(shotNamesIn(code)).toEqual([
+      "empty",
+      "sidebar-marks",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "plan",
+    ]);
   });
 
   it("of `pnpm shots` stand literally in its calls, and are all different", () => {

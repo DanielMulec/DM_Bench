@@ -6,16 +6,20 @@ const mostCharacters = 950;
 
 const lastBareNumber = 174;
 
-const likeAJourney = /^\s*(?:[-*+]\s+(?:\*\*)?|\*\*)J[-\d]|\*\* · | · [A-Za-z] · /u;
+const startsWithAnId = /^\s*(?:[-*+]\s+J-?\d|(?:[-*+]\s+)?\*\*\s*J[-\d])/u;
+const startsWithParts =
+  /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(?:\*\*[^*]+\*\*\s+· |(?:\*\*[^*·]+|[^\s*·]+) · [A-Za-z] · )/u;
 const partsOfAJourney =
-  /^- \*\*(?<id>[^*]+)\*\* · (?<mode>[^·]*) · \*\*(?<title>[^*]+)\*\*(?<body>.*)$/u;
+  /^- \*\*(?<id>[^*]+)\*\* · (?<mode>[^·]*) · \*\*(?<title>\s*[^*\s][^*]*)\*\*(?<body>.*)$/u;
 const bareId = /^J-(?<number>\d{3})$/u;
 const letteredId = /^J-\d+[a-z]+$/u;
-const idsNamed = /\bJ-[\w-]+/gu;
+const idsNamed = /(?<![\w-])J-\d[\w-]*/gu;
 const codeSpans = /`[^`]*`/gu;
 const markedExamples = /\(for example [^()]*\)/gu;
 const testPath = /\.test\.tsx?$/u;
-const words = /\p{L}/u;
+const pathJoiners = /\b(?:and|or)\b/gu;
+const letter = /\p{L}/u;
+const somethingSeen = /[\p{L}\p{N}\p{Sc}\p{Sm}\p{So}]/u;
 
 interface Line {
   readonly number: number;
@@ -47,6 +51,9 @@ const journeyIn = ({ number, text }: Line): Journey | undefined => {
         body: parts["body"] ?? "",
       };
 };
+
+const looksLikeAJourney = ({ text }: Line): boolean =>
+  startsWithAnId.test(text) || startsWithParts.test(text);
 
 const formFaults = (malformed: ReadonlyArray<Line>): ReadonlyArray<Fault> =>
   malformed.map(({ number }) => ({
@@ -109,7 +116,8 @@ const modeFaults = ({ body, id, mode, number }: Journey): ReadonlyArray<Fault> =
     ];
   }
   const outcomes = body.split("→").slice(1);
-  return mode === "T" || (outcomes.length > 0 && outcomes.every((outcome) => words.test(outcome)))
+  return mode === "T" ||
+    (outcomes.length > 0 && outcomes.every((outcome) => somethingSeen.test(outcome)))
     ? []
     : [{ line: number, what: `${id} has no "→" with what must then be seen after its title.` }];
 };
@@ -121,12 +129,12 @@ const testFileFaults = (
   const testFiles = (`${title} ${body}`.match(codeSpans) ?? [])
     .map((span) => span.slice(1, -1))
     .filter((span) => testPath.test(span));
-  const reason = body.replaceAll(codeSpans, "").replaceAll(/\band\b/gu, "");
+  const reason = body.replaceAll(codeSpans, "").replaceAll(pathJoiners, "");
   return [
     ...(mode === "T" && testFiles.length === 0
       ? [{ line: number, what: `${id} is for tests only and names no test file.` }]
       : []),
-    ...(mode === "T" && !words.test(reason)
+    ...(mode === "T" && !letter.test(reason)
       ? [{ line: number, what: `${id} is for tests only and does not say why it is not run live.` }]
       : []),
     ...testFiles
@@ -150,10 +158,19 @@ export const faultsInJourneys = (
   isFile: (path: string) => boolean,
 ): ReadonlyArray<Fault> => {
   const lines = markdown.split("\n").map((text, at) => ({ number: at + 1, text }));
-  const journeys = lines.flatMap((line) => journeyIn(line) ?? []);
-  const others = lines.filter((line) => journeyIn(line) === undefined);
-  const malformed = others.filter(({ text }) => likeAJourney.test(text));
-  const around = others.filter(({ text }) => !likeAJourney.test(text));
+  const journeys: Array<Journey> = [];
+  const malformed: Array<Line> = [];
+  const around: Array<Line> = [];
+  for (const line of lines) {
+    const journey = journeyIn(line);
+    if (journey !== undefined) {
+      journeys.push(journey);
+    } else if (looksLikeAJourney(line)) {
+      malformed.push(line);
+    } else {
+      around.push(line);
+    }
+  }
   if (journeys.length === 0 && malformed.length === 0) {
     return [{ line: 1, what: "No journey was found." }];
   }
