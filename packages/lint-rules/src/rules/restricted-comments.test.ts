@@ -1,5 +1,8 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { RuleTester } from "vite-plus/lint/plugins-dev";
-import { describe, it } from "vite-plus/test";
+import { afterAll, describe, it } from "vite-plus/test";
 
 import { restrictedComments } from "./restricted-comments.ts";
 
@@ -25,6 +28,90 @@ const lineRun = (count: number) =>
     ...Array.from({ length: count }, (_, index) => `// Line ${index + 1} (#52).`),
     "export const count = 1;",
   );
+
+const packageFolder = mkdtempSync(join(tmpdir(), "dm-bench-restricted-comments-"));
+
+afterAll(() => rmSync(packageFolder, { recursive: true, force: true }));
+
+const packageFile = (path: string, content = "") => {
+  const file = join(packageFolder, path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, content);
+  return file;
+};
+
+packageFile(
+  "package.json",
+  JSON.stringify({
+    exports: {
+      "./entry": "./src/entry.ts",
+      "./conditional": { types: "./src/types.ts", default: "./src/conditional.ts" },
+    },
+  }),
+);
+const entry = packageFile(
+  "src/entry.ts",
+  lines(
+    'export { passed, inner as renamed } from "./named.ts";',
+    'export type { Shape } from "./named.ts";',
+    'export { default as Main } from "./main.ts";',
+    'export * from "./whole.ts";',
+    'export * as space from "./space.ts";',
+    'export { nested, reached, starred } from "./barrel.ts";',
+    'import { own } from "./imported.ts";',
+    "export { own };",
+  ),
+);
+const conditional = packageFile("src/conditional.ts");
+const types = packageFile("src/types.ts");
+const named = packageFile("src/named.ts");
+const main = packageFile("src/main.ts");
+const whole = packageFile("src/whole.ts");
+const space = packageFile("src/space.ts");
+const imported = packageFile("src/imported.ts");
+packageFile(
+  "src/barrel.ts",
+  lines(
+    'export { reached, unreached } from "./deep.ts";',
+    'export * as nested from "./nested.ts";',
+    'export * from "./starred.ts";',
+  ),
+);
+const deep = packageFile("src/deep.ts");
+const nested = packageFile("src/nested.ts");
+const starred = packageFile("src/starred.ts");
+const internal = packageFile("src/internal.ts");
+const internalTest = packageFile("src/internal.test.ts");
+
+const documented = (declaration: string) =>
+  lines("export const first = 1;", "/** Counts. */", declaration);
+
+const notPublic = /its package's `exports` reach/u;
+
+const walks = /two or more of the declaration's own/u;
+
+const onEntry = (jsDoc: string, declaration: string) => ({
+  filename: entry,
+  code: lines("export const first = 1;", jsDoc, declaration),
+});
+
+const walkedDeclarations = {
+  "a function": "export function pair(one: number, two: number) { return one + two; }",
+  "an arrow function": "export const pair = (one: number, two = 1) => one + two;",
+  "a function expression": "export const pair = function (one: number, ...two: Array<number>) {};",
+  "a function given to a call":
+    "export const pair = memo((one: number, two: number) => one + two);",
+  "a component's props": "export const Pair = ({ one, two: three = 2 }: Props) => null;",
+  "an interface": "export interface Pair { readonly one: number; two(): void }",
+  "a type": "export type Pair = { readonly one: number; readonly two: number };",
+  "a type joined of two": "export type Pair = { one: number } & Readonly<{ two: number }>;",
+  "a function type": "export type Pair = (one: number, two: number) => void;",
+  "a class": "export class Pair { one = 1; two() {} }",
+  "a class on a schema": 'export class Pair extends Tagged<Pair>()("Pair", { one: 1, two: 2 }) {}',
+  "a class on a shape": "export class Pair extends Service<{ one: 1; two: 2 }> {}",
+  "a schema": 'export const Pair = Struct({ one: Number, "two": Number });',
+  "a default export": "export default function (one: number, two: number) {}",
+};
 
 new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
   "restricted-comments",
@@ -65,8 +152,145 @@ new RuleTester({ languageOptions: { parserOptions: { lang: "tsx" } } }).run(
         name: "two runs of 3 `//` lines apart",
         code: lines(lineRun(3), "", lineRun(3).replace("count", "other")),
       },
+      ...[
+        ["an entry point", entry, "export const count = 1;"],
+        ["a conditional entry point", conditional, "export const count = 1;"],
+        ["an entry point's types", types, "export interface Count {}"],
+        ["a file whose name an entry point passes on", named, "export const passed = 1;"],
+        ["a file whose name an entry point renames", named, "export const inner = 1;"],
+        ["a file whose type an entry point passes on", named, "export type Shape = string;"],
+        ["a file whose default an entry point passes on", main, "export default 1;"],
+        ["a file an entry point passes on whole", whole, "export function count() {}"],
+        ["a file an entry point passes on as one name", space, "export class Count {}"],
+        ["a file whose name an entry point imports and exports", imported, "export const own = 1;"],
+        ["a file behind two barrels", deep, "export const reached = 1;"],
+        ["a file the second barrel passes on as one name", nested, "export const count = 1;"],
+        ["a file the second barrel passes on whole", starred, "export const starred = 1;"],
+        ["a public file, on a type it keeps", named, "interface Kept {}"],
+      ].map(([where = "", filename = "", declaration = ""]) => ({
+        name: `an uncited JSDoc on a declaration of ${where}`,
+        filename,
+        code: documented(declaration),
+      })),
+      {
+        name: "a JSDoc on one field of an internal type, exported or not",
+        filename: internal,
+        code: lines(
+          "interface Kept {",
+          "  /** How far. */",
+          "  readonly count: number;",
+          "}",
+          "export const Shape = Struct({",
+          "  /** How far. */",
+          "  count: Number,",
+          "});",
+        ),
+      },
+      {
+        name: "a JSDoc on one field of a test's type",
+        filename: internalTest,
+        code: lines("interface Kept {", "  /** How far. */", "  readonly count: number;", "}"),
+      },
+      {
+        name: "a cited `//` line and a directive in an internal file",
+        filename: internal,
+        code: lines(
+          "// Found in #52.",
+          "export const stop = () => {",
+          "  // oxlint-disable-next-line eslint/no-debugger -- the planted pause",
+          "  debugger;",
+          "};",
+        ),
+      },
+      ...Object.entries(walkedDeclarations).flatMap(([name, declaration]) => [
+        {
+          name: `a JSDoc on ${name} that names none of its own names`,
+          ...onEntry("/** Adds, and never overflows: see `Number`. */", declaration),
+        },
+        {
+          name: `a JSDoc on ${name} that names one of them, twice`,
+          ...onEntry("/** Starts at `one`, never below `one`. */", declaration),
+        },
+      ]),
+      {
+        name: "a JSDoc that names two parameters without backticks, and two names not its own",
+        ...onEntry(
+          "/** Takes one and two, as `three` and `four` do. */",
+          "export const pair = (one: number, two: number) => one + two;",
+        ),
+      },
+      {
+        name: "a JSDoc on a field that names two fields beside it",
+        filename: entry,
+        code: lines(
+          "export interface Pair {",
+          "  readonly one: number;",
+          "  readonly two: number;",
+          "  /** `one` and `two`. */",
+          "  readonly sum: number;",
+          "}",
+        ),
+      },
+      {
+        name: "a JSDoc that names a class's private fields",
+        ...onEntry(
+          "/** `one` and `two`. */",
+          "export class Pair { private one = 1; private two = 2; }",
+        ),
+      },
     ],
     invalid: [
+      ...[
+        ["an internal file", internal, "export const count = 1;"],
+        ["an internal file, on an interface", internal, "export interface Count {}"],
+        ["an internal file, on a type it keeps", internal, "type Count = number;"],
+        ["a test file", internalTest, "export const count = 1;"],
+        ["an entry point, on a constant it keeps", entry, "const count = first;"],
+        ["a file whose other names an entry point passes on", named, "export const count = 1;"],
+        [
+          "a file behind two barrels, on a name the outer one leaves out",
+          deep,
+          "export const unreached = 1;",
+        ],
+        [
+          "a file passed on whole, on a name the outer barrel leaves out",
+          starred,
+          "export const other = 1;",
+        ],
+        ["a file whose default alone is passed on", main, "export const count = 1;"],
+      ].map(([where = "", filename = "", declaration = ""]) => ({
+        name: `a JSDoc on a declaration of ${where}`,
+        filename,
+        code: documented(declaration),
+        errors: [{ message: notPublic, line: 2 }],
+      })),
+      {
+        name: "a cited JSDoc on an internal declaration",
+        filename: internal,
+        code: documented("export const count = 1;").replace("Counts.", "Counts (#52)."),
+        errors: [notPublic],
+      },
+      {
+        name: "a narrated step and a restating block in a test file",
+        filename: internalTest,
+        code: lines(
+          'it("counts", () => {',
+          "  // Count up.",
+          "  count();",
+          "  /* Count down. */",
+          "  count();",
+          "});",
+        ),
+        errors: [
+          { message: /Say it in code/u, line: 2 },
+          { message: /Say it in code/u, line: 4 },
+        ],
+      },
+      ...Object.entries(walkedDeclarations).map(([name, declaration]) => ({
+        name: `a JSDoc on ${name} that names two of its own names`,
+        ...onEntry("/** From `one` to `two`. */", declaration),
+        errors: [walks],
+      })),
       {
         name: "a cited `//` line with a path into the clones, reported on its own line of the run",
         code: lines(

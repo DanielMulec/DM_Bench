@@ -23,10 +23,9 @@ Judgement calls for review. Anything mechanical belongs in a lint rule, an impor
 
 ## Comments
 
-- A comment says only what code cannot: an outside fact with its source. A comment that defends DM Bench's own workaround is a finding whatever it cites: fix the code, or make the constraint a lint rule, an import rule or a type. A citation makes a comment legal, not needed.
+- A comment that defends DM Bench's own workaround is a finding whatever it cites: fix the code, or make the constraint a lint rule, an import rule or a type. A citation makes a comment legal, not needed.
 - A comment holds no history: not what a version brought, not what the code did before. Git holds it.
-- A comment on a type or an object does not walk its fields one by one; a field that needs a word gets its own JSDoc.
-- A comment that says again what the name and the type say is deleted, not reworded. A JSDoc says what its signature cannot, such as a surprising invariant.
+- A JSDoc that says again what the name and the type say is deleted, not reworded. It says what its signature cannot, such as a surprising invariant.
 
 ## Edges
 

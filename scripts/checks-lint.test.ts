@@ -1,5 +1,6 @@
 import { harnessNames } from "@dm-bench/lint-rules/harness-names";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -504,7 +505,7 @@ describe("the lint", () => {
     expect(reportsOn(output, files.padded)).not.toContain("max-lines");
   });
 
-  it("fails a comment of the product's code or of a test's support file that code could say, and passes directives, citations and JSDoc on contracts", () => {
+  it("fails a comment of the product's code, a test or a test's support file that code could say, and passes directives, citations and JSDoc on contracts", () => {
     const fails = {
       line: "// Counts up.\nexport const count = 1;\n",
       block: "/* Counts up. */\nexport const count = 1;\n",
@@ -523,6 +524,8 @@ describe("the lint", () => {
       header: "/** The planted module. */\nconst count = 1;\nexport const counted = count;\n",
       reexportHeader:
         '/** The planted entry. */\nexport { count } from "./comments-exported.tsx";\n',
+      exportedInternal: "/** Counts. */\nexport const count = 1;\n",
+      internalType: "/** A counter. */\nexport interface Counter {\n  readonly count: number;\n}\n",
       longJsDoc: "/**\n * One (#52).\n * Two.\n * Three.\n * Four.\n */\nexport const count = 1;\n",
       longLineRun: "// One (#52).\n// Two.\n// Three.\n// Four.\nexport const count = 1;\n",
       localReference:
@@ -540,11 +543,10 @@ describe("the lint", () => {
       citedLineRun: "export const count = 1;\n// Counts up,\n// as #52 found.\n",
       citedHeader:
         "/** The planted module (ADR 0031). */\nconst count = 1;\nexport const counted = count;\n",
-      exported: "/** Counts. */\nexport const count = 1;\n",
       exportedMember:
         "export interface Counter {\n  /** How far. */\n  readonly count: number;\n}\n",
       typeMember:
-        'interface Counter {\n  /** How far. */\n  readonly count: number;\n}\n/** A counter\'s count. */\ntype Count = Counter["count"];\nexport const count: Count = 1;\n',
+        'interface Counter {\n  /** How far. */\n  readonly count: number;\n}\ntype Count = Counter["count"];\nexport const count: Count = 1;\n',
       publicMember: "export class Counter {\n  /** How far. */\n  readonly count = 1;\n}\n",
       serviceMember:
         "declare class Service<T> {\n  readonly shape: T;\n}\nexport class Counter extends Service<{\n  /** How far. */\n  readonly count: number;\n}> {}\n",
@@ -553,17 +555,34 @@ describe("the lint", () => {
       listEntry:
         'declare const make: (name: string) => object;\nexport const all = [\n  /** The first. */\n  make("first"),\n];\n',
     };
+    const inEntries = {
+      passes: { entry: "/** Counts. */\nexport const count = 1;\n" },
+      fails: {
+        entryWalk:
+          "/** From `one` to `two`. */\nexport const count = (one: number, two: number) => two - one;\n",
+      },
+    };
+    const entries = { ...inEntries.passes, ...inEntries.fails };
+    const manifest = "packages/core/package.json";
+    const exportingEntries = readFileSync(join(repo, manifest), "utf8").replace(
+      '"exports": {',
+      `"exports": {${Object.keys(entries)
+        .map((name) => `"./${name}": "./src/comments-${name}.tsx",`)
+        .join("")}`,
+    );
     const inTest = "packages/core/src/comments.test.ts";
     const inTestSupport = "programs/window/test-support/comments.ts";
 
     const { output } = lintPlanted({
-      ...plantedCases(commentFile, { ...fails, ...passes }),
+      ...plantedCases(commentFile, { ...fails, ...passes, ...entries }),
+      [manifest]: exportingEntries,
       [inTest]: "// Counts up.\nexport const count = 1;\n",
       [inTestSupport]: "// Counts up.\nexport const count = 1;\n",
     });
 
     expectRule(output, "restricted-comments", commentFile, { fails, passes });
-    expect(reportsOn(output, inTest)).not.toContain("restricted-comments");
+    expectRule(output, "restricted-comments", commentFile, inEntries);
+    expect(reportsOn(output, inTest)).toContain("restricted-comments");
     expect(reportsOn(output, inTestSupport)).toContain("restricted-comments");
   });
 

@@ -1,6 +1,9 @@
 import { defineRule } from "vite-plus/lint/plugins";
 import type { Comment, ESTree, SourceCode } from "vite-plus/lint/plugins";
 
+import { exportedNames, isPrivateMember, ownNames } from "../declaration-names.ts";
+import { hasPublicExports, isPublicExport } from "../public-exports.ts";
+
 const directive =
   /^\s*(?:(?:oxlint|eslint)-(?:disable|enable)(?:-next-line|-line)?|@ts-expect-error|@vite-ignore|[#@]__PURE__)(?![\w-])|^\/\s*<reference\s/u;
 const citation = /https?:\/\/\S|\bADRs? \d{4}\b|(?<![\w&])#\d+\b/u;
@@ -51,10 +54,6 @@ const isFunctionBody = (node: ESTree.Node): boolean =>
   "body" in node.parent &&
   node.parent.body === node;
 
-const isPrivateMember = (node: ESTree.Node): boolean =>
-  (node.type === "MethodDefinition" || node.type === "PropertyDefinition") &&
-  (node.key.type === "PrivateIdentifier" || node.accessibility === "private");
-
 const outermostStartingAt = (deepest: ESTree.Node, start: number): ESTree.Node => {
   let node = deepest;
   while (node.parent !== null && node.parent.type !== "Program" && node.parent.range[0] === start) {
@@ -74,28 +73,52 @@ const insideAContract = (node: ESTree.Node): boolean => {
   return contract;
 };
 
-const documentsAContract = (deepest: ESTree.Node | null, start: number): boolean => {
-  if (deepest === null) {
-    return false;
-  }
-  const attached = outermostStartingAt(deepest, start);
-  const documentable = isContract(attached) || memberTypes.has(attached.type) || isEntry(attached);
-  return documentable && insideAContract(attached);
-};
-
 const isJsDoc = (comment: Comment): boolean =>
   comment.type === "Block" && comment.value.startsWith("*");
 
-const jsDocAllowed = (comment: Comment, sourceCode: SourceCode): boolean => {
+const documentedBy = (comment: Comment, sourceCode: SourceCode): ESTree.Node | undefined => {
   const next = sourceCode.getTokenAfter(comment);
-  if (
-    next !== null &&
-    documentsAContract(sourceCode.getNodeByRangeIndex(next.range[0]), next.range[0])
-  ) {
-    return true;
+  const deepest = next === null ? null : sourceCode.getNodeByRangeIndex(next.range[0]);
+  return next === null || deepest === null
+    ? undefined
+    : outermostStartingAt(deepest, next.range[0]);
+};
+
+const walksItsOwnNames = (comment: Comment, declaration: ESTree.Node): boolean => {
+  const quoted = new Set([...comment.value.matchAll(/`([^`]+)`/gu)].map(([, name]) => name));
+  return new Set(ownNames(declaration).filter((name) => quoted.has(name))).size > 1;
+};
+
+const isPublicDeclaration = (declaration: ESTree.Node, file: string): boolean => {
+  const names = exportedNames(declaration);
+  return names.length === 0
+    ? declarationTypes.has(declaration.type) && hasPublicExports(file)
+    : names.some((name) => isPublicExport(file, name));
+};
+
+const internalJsDoc =
+  "JSDoc documents a declaration that its package's `exports` reach, or a member of an exported declaration or a type: give this a name that says it, or make an outside fact a `//` comment that cites its URL, ADR or #issue.";
+
+const jsDocProblem = (
+  comment: Comment,
+  sourceCode: SourceCode,
+  file: string,
+): string | undefined => {
+  const isCitedHeader = sourceCode.getTokenBefore(comment) === null && citation.test(comment.value);
+  const documented = documentedBy(comment, sourceCode);
+  if (documented !== undefined && isContract(documented)) {
+    if (isPublicDeclaration(documented, file)) {
+      return walksItsOwnNames(comment, documented)
+        ? "This JSDoc names two or more of the declaration's own parameters or fields: give a field that needs a word its own JSDoc, and say here only what the signature cannot."
+        : undefined;
+    }
+    return isCitedHeader ? undefined : internalJsDoc;
   }
-  const header = sourceCode.getTokenBefore(comment) === null;
-  return header && citation.test(comment.value);
+  const documentsMember =
+    documented !== undefined &&
+    (memberTypes.has(documented.type) || isEntry(documented)) &&
+    insideAContract(documented);
+  return documentsMember || isCitedHeader ? undefined : internalJsDoc;
 };
 
 const runsOfLineComments = (comments: ReadonlyArray<Comment>, text: string) => {
@@ -115,19 +138,15 @@ const runsOfLineComments = (comments: ReadonlyArray<Comment>, text: string) => {
   return runs;
 };
 
-const allowed = (
-  comment: Comment,
-  sourceCode: SourceCode,
-  run: ReadonlyArray<Comment>,
-): boolean => {
-  if (comment.type === "Shebang") {
-    return true;
-  }
-  if (isJsDoc(comment)) {
-    return jsDocAllowed(comment, sourceCode);
-  }
-  return directive.test(comment.value) || run.some((line) => citation.test(line.value));
-};
+const isDirectiveOrCited = (comment: Comment, run: ReadonlyArray<Comment>): boolean =>
+  comment.type === "Shebang" ||
+  directive.test(comment.value) ||
+  run.some((line) => citation.test(line.value));
+
+const plainProblem = (comment: Comment, run: ReadonlyArray<Comment>): string | undefined =>
+  isDirectiveOrCited(comment, run)
+    ? undefined
+    : "Say it in code (a name, a type, a test), or cite the outside fact this comment records: its URL, ADR or #issue.";
 
 const longest = 3;
 
@@ -149,11 +168,6 @@ const tooLong = (comment: Comment, run: ReadonlyArray<Comment>): boolean => {
   return comment.type === "Line" && comment === run[longest];
 };
 
-/**
- * A comment says only what code cannot: a tool's directive, an outside fact with its URL, ADR or
- * #issue, or JSDoc on a contract outside every function body; it holds at most three lines, and no
- * path into the local clones under `references` (#88).
- */
 export const restrictedComments = defineRule({
   meta: {
     type: "suggestion",
@@ -179,15 +193,12 @@ export const restrictedComments = defineRule({
               "A path under `references/` exists on one machine and its lines move: say the fact, and cite the #issue that holds the path.",
           });
         }
-        if (allowed(comment, sourceCode, run)) {
-          continue;
+        const problem = isJsDoc(comment)
+          ? jsDocProblem(comment, sourceCode, context.filename)
+          : plainProblem(comment, run);
+        if (problem !== undefined) {
+          context.report({ loc: comment.loc, message: problem });
         }
-        context.report({
-          loc: comment.loc,
-          message: isJsDoc(comment)
-            ? "JSDoc documents an exported declaration, a type or a member: give this a name that says it, or make an outside fact a `//` comment that cites its URL, ADR or #issue."
-            : "Say it in code (a name, a type, a test), or cite the outside fact this comment records: its URL, ADR or #issue.",
-        });
       }
     },
   }),

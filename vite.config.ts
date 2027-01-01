@@ -170,8 +170,8 @@ export default defineConfig({
         rules: switchedOff(["eslint/max-lines"]),
       },
       {
-        // The files that support the tests plant nothing, so they keep the rule on comments.
-        files: [...testFiles, "**/vite.config.ts", "scripts/fixtures/**"],
+        // The guardrails' own configuration keeps the reason for each rule.
+        files: ["**/vite.config.ts", "scripts/fixtures/**"],
         rules: switchedOff(["dm-bench/restricted-comments"]),
       },
       {
