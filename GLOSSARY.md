@@ -135,6 +135,10 @@ One stretch of work by a **Harness**, from when it starts working until it stops
 A **Turn** that DM Bench starts with a message of its own, so that a **Harness** goes on with the Turn that a stop or a crash of the **Host** cut.
 _Avoid_: Resume, retry, auto-continue
 
+**Wake Turn**:
+A **Turn** that a **Harness** starts by itself, with no message of the user's, because a **Background Task** ended or reported. A message the user sends into it makes it his.
+_Avoid_: Self-started turn, background turn, wake-up
+
 **Snapshot**:
 The state of a **Session**'s **Working Folder** as DM Bench captured it at one moment, before or after a **Turn**, kept as a commit in the **Project**'s Git repository that no branch points to and whose parent, when `HEAD` named a commit at capture, is that commit. The one after a Turn, where it was taken and a ref still holds it, is also the one before the **Session**'s next Turn in the same **Working Folder**.
 _Avoid_: Checkpoint

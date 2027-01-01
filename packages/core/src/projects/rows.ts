@@ -2,7 +2,6 @@ import { DateTime, Option, Schema } from "effect";
 
 import type { Database } from "../database/database.ts";
 import {
-  BackgroundTask,
   HarnessRequest,
   Project,
   ProjectId,
@@ -18,6 +17,7 @@ import {
 } from "../shapes.ts";
 import type { ListChange } from "../shapes.ts";
 import { shownTurnCondition } from "../session-records/shown-turns.ts";
+import { heldEndCondition, taskOpenIn, turnRunsIn } from "./held-end.ts";
 
 export const ProjectInDatabase = Schema.Struct({
   id: ProjectId,
@@ -45,6 +45,8 @@ export const RowInDatabase = Schema.Struct({
   turn_ended_id: Schema.NullOr(TurnId),
   turn_ended_at: Schema.NullOr(Schema.Int),
   turn_end_reason: Schema.NullOr(TurnEndReason),
+  /** 1 while that end is held, else 0. */
+  turn_end_held: Schema.Int,
   last_seen: Schema.NullOr(Schema.Int),
 });
 export type RowInDatabase = typeof RowInDatabase.Type;
@@ -75,6 +77,7 @@ export const toRow = (record: RowInDatabase) =>
             turn: record.turn_ended_id,
             at: DateTime.makeUnsafe(record.turn_ended_at),
             reason: record.turn_end_reason,
+            held: record.turn_end_held === 1,
           }),
     lastSeen: record.last_seen === null ? null : DateTime.makeUnsafe(record.last_seen),
   });
@@ -88,6 +91,7 @@ const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): bo
   before.value.turn_ended_id === after.turn_ended_id &&
   before.value.turn_ended_at === after.turn_ended_at &&
   before.value.turn_end_reason === after.turn_end_reason &&
+  before.value.turn_end_held === after.turn_end_held &&
   before.value.last_seen === after.last_seen;
 
 export const rowChangeOf = (
@@ -109,14 +113,12 @@ export const rowSource = `(SELECT s.*, s.rowid AS session_order,
 
 export const rowColumns = `sessions.id, sessions.project_id, sessions.title, sessions.last_activity,
   sessions.last_seen,
-  (EXISTS (SELECT 1 FROM turns t WHERE t.session_id = sessions.id AND t.end_reason IS NULL)
-    OR EXISTS (SELECT 1 FROM session_items i WHERE i.session_id = sessions.id
-      AND i.kind = '${BackgroundTask.identifier}' AND i.closing IS NULL)) AS working,
+  (${turnRunsIn("sessions.id")} OR ${taskOpenIn("sessions.id")}) AS working,
   (SELECT i.id FROM session_items i WHERE i.session_id = sessions.id
     AND i.kind = '${HarnessRequest.identifier}' AND i.closing IS NULL
     ORDER BY i.position LIMIT 1) AS open_request,
   ended.id AS turn_ended_id, ended.ended_at AS turn_ended_at,
-  ended.end_reason AS turn_end_reason`;
+  ended.end_reason AS turn_end_reason, ${heldEndCondition("ended")} AS turn_end_held`;
 
 export const risingLastActivity = (sql: Database["Service"], now: number) =>
   sql`MAX(${now}, COALESCE((SELECT MAX(last_activity) FROM sessions), -1) + 1)`;

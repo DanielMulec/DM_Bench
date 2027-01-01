@@ -15,6 +15,7 @@ import type {
   RowTurnEnd,
   SessionRow,
   SessionState,
+  TurnId,
 } from "../shapes.ts";
 
 export interface ProjectRef {
@@ -46,6 +47,11 @@ export interface HeldSession {
   readonly lastActivity: DateTime.Utc;
   /** How and when its newest Turn that ended ended, or null while none has. */
   readonly turnEnd: RowTurnEnd | null;
+  /**
+   * The newest Turn whose end this Client saw not held, or null while it saw none. An end can be held
+   * again after that, as once a request is answered or a next Turn begins.
+   */
+  readonly endSeenReleased: TurnId | null;
   /** When the user last saw it, by the Host's clock, or null while the user never has. */
   readonly lastSeen: DateTime.Utc | null;
 }
@@ -96,7 +102,11 @@ export const heldProjectOf = (
   projectTrust: project.projectTrust,
 });
 
-export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => ({
+export const heldSessionOf = (
+  hostId: HostId,
+  row: SessionRow,
+  before?: HeldSession,
+): HeldSession => ({
   ref: { hostId, sessionId: row.id },
   project: { hostId, projectId: row.projectId },
   title: row.title,
@@ -104,6 +114,8 @@ export const heldSessionOf = (hostId: HostId, row: SessionRow): HeldSession => (
   openRequest: row.openRequest,
   lastActivity: row.lastActivity,
   turnEnd: row.turnEnd,
+  endSeenReleased:
+    row.turnEnd === null || row.turnEnd.held ? (before?.endSeenReleased ?? null) : row.turnEnd.turn,
   lastSeen: row.lastSeen,
 });
 
@@ -126,6 +138,9 @@ const holdRow = (held: Held, session: HeldSession): Held => ({
   sessions: new Map([...held.sessions, [sessionKey(session.ref), session]]),
 });
 
+const nextHeld = (held: Held, hostId: HostId, row: SessionRow): HeldSession =>
+  heldSessionOf(hostId, row, held.sessions.get(sessionKey({ hostId, sessionId: row.id })));
+
 export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held => {
   switch (update._tag) {
     case "WholeList": {
@@ -144,7 +159,7 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
           ...withoutHost(held.sessions, hostId),
           ...update.projects.flatMap(({ sessions }) =>
             sessions.map((row) => {
-              const entry = heldSessionOf(hostId, row);
+              const entry = nextHeld(held, hostId, row);
               return [sessionKey(entry.ref), entry] as const;
             }),
           ),
@@ -161,7 +176,7 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
         : held;
     case "SessionStarted":
     case "SessionRowChanged":
-      return holdRow(held, heldSessionOf(hostId, update.row));
+      return holdRow(held, nextHeld(held, hostId, update.row));
     case "SessionGone": {
       const gone = sessionKey({ hostId, sessionId: update.sessionId });
       return {

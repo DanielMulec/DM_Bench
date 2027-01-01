@@ -36,6 +36,7 @@ const sessionWith = (facts: {
               turn: TurnId.make("a-turn"),
               reason: facts.ended[0],
               at: DateTime.makeUnsafe(facts.ended[1]),
+              held: false,
             }),
       lastSeen: facts.lastSeen === undefined ? null : DateTime.makeUnsafe(facts.lastSeen),
     }),

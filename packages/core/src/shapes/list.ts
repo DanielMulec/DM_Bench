@@ -18,6 +18,11 @@ export class RowTurnEnd extends Schema.Class<RowTurnEnd, { readonly brand: uniqu
   turn: TurnId,
   at: Schema.DateTimeUtcFromMillis,
   reason: TurnEndReason,
+  /**
+   * Whether the Host holds the end back because work of the Session goes on that the user waits for:
+   * no Client tells him that the Turn finished before it is not held. Only a completed Turn's end is.
+   */
+  held: Schema.Boolean,
 }) {}
 
 /**

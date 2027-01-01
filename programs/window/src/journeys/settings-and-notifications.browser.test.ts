@@ -27,6 +27,7 @@ import {
   allTurnsEnded,
   answerArriving,
   itsCommandRuns,
+  openTasksIn,
   requestWaiting,
   requestsIn,
   turnEnded,
@@ -242,6 +243,11 @@ const notificationOf = async (
   project: string,
 ) => ({ title: await titleAtHost(host, sessionId), body: text(what, { project }) });
 
+const finishedAs = (title: string) => ({
+  title,
+  body: text("notification.finished", { project: "app" }),
+});
+
 const turnElsewhere = async (
   host: RunningHost,
   folder: string,
@@ -427,6 +433,68 @@ describe("system notifications", () => {
     await expect
       .poll(notificationsAsked)
       .toEqual([first, await notificationOf(host, ended, "notification.finished", "app")]);
+  });
+
+  it("asks for nothing while a subagent runs on after its Turn, for one once it is stopped, and after the Turn its end starts for the next only once the watch and the workflow run have ended too", async () => {
+    const recording = "background-tasks-of-each-kind-stopped";
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({ recording });
+    setInFront(false);
+    await sendIn(window, (await commands.recordedMessages(recording))[0] ?? "");
+    const ended = await playUntil((saved) => turnEnded(saved) && openTasksIn(saved).length === 3);
+    const stopTask = (kind: "subagent" | "watch" | "workflowRun") =>
+      askHost(host, (client) =>
+        client.StopBackgroundTask({
+          sessionId: sessionId(),
+          itemId:
+            openTasksIn(ended).find(
+              ({ content }) => content._tag === "BackgroundTask" && content.kind === kind,
+            )?.id ?? expect.fail(`No ${kind} runs.`),
+        }),
+      );
+    const askedOnceTheRenameArrived = async (title: string) => {
+      await renamedByHost(host, all, sessionId(), title);
+      return notificationsAsked();
+    };
+    expect(await askedOnceTheRenameArrived("Three run")).toEqual([]);
+    await stopTask("subagent");
+    await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
+    await expect.poll(notificationsAsked).toEqual([finishedAs("Three run")]);
+    expect(await askedOnceTheRenameArrived("Two run")).toEqual([finishedAs("Three run")]);
+    await stopTask("watch");
+    await playUntil((saved) => openTasksIn(saved).length === 1);
+    expect(await askedOnceTheRenameArrived("One runs")).toEqual([finishedAs("Three run")]);
+    await stopTask("workflowRun");
+    await playUntil((saved) => openTasksIn(saved).length === 0);
+
+    await expect
+      .poll(notificationsAsked)
+      .toEqual([finishedAs("Three run"), finishedAs("One runs")]);
+  });
+
+  it("asks for none for a Turn the Harness started whose end was still held as its next Turn began, and for one for each other", async () => {
+    const recording = "background-watch-and-commands";
+    const { all, host, playUntil, sessionId, window } = await sessionInWindow({ recording });
+    setInFront(false);
+    await sendIn(window, await commands.recordedMessage(recording));
+    const endedAs = async (turns: number, title: string) => {
+      await playUntil((saved) => saved.turns.length === turns && allTurnsEnded(saved));
+      await renamedByHost(host, all, sessionId(), title);
+    };
+
+    await endedAs(1, "The user's Turn ended");
+    await expect.poll(notificationsAsked).toHaveLength(1);
+    await endedAs(2, "The watch's Turn ended");
+    expect(notificationsAsked()).toHaveLength(1);
+    await endedAs(3, "The first command's Turn ended");
+    await endedAs(4, "The second command's Turn ended");
+
+    await expect
+      .poll(() =>
+        notificationsAsked()
+          .map(({ title }) => title)
+          .slice(1),
+      )
+      .toEqual(["The watch's Turn ended", "The first command's Turn ended"]);
   });
 
   it("asks for nothing for a Turn the user stopped", async () => {

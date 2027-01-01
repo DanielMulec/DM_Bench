@@ -60,7 +60,7 @@ const reasonsToNotify = (
     !notified.has(requestKey(after, after.openRequest))
       ? ["notification.waitingForUser"]
       : [];
-  if (after.turnEnd === null || after.turnEnd.turn === was?.turnEnd?.turn) {
+  if (after.turnEnd === null || after.turnEnd.held || after.turnEnd.turn === was?.endSeenReleased) {
     return waits;
   }
   switch (after.turnEnd.reason) {
