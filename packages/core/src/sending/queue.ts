@@ -108,7 +108,8 @@ const startNextOrSayWhatToAsk = Effect.fnUntraced(function* (
   if (Result.isFailure(handed)) {
     const { detail, reason } = handed.failure;
     yield* Effect.logWarning("A Queued Message was handed to no Harness.", detail);
-    yield* failQueued(state, sessionId, { harness, message, setTo }, reason);
+    const { folder } = here.value;
+    yield* failQueued(state, sessionId, { folder, harness, message, setTo }, reason);
     return undefined;
   }
   const next = yield* nextTurnOf(state, sessionId, setTo, asked);

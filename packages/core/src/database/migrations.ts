@@ -8,6 +8,7 @@ import { continuingCutTurns } from "./continuing-cut-turns.ts";
 import { loginShellEnvironment } from "./login-shell-environment.ts";
 import { owedWorkOfEveryKind } from "./owed-work-of-every-kind.ts";
 import { queuedMessagesPastAHold } from "./queued-messages-past-a-hold.ts";
+import { workingFoldersOfTurns } from "./working-folders-of-turns.ts";
 
 /**
  * The one numbered list of migrations that tells the format of the Core's data. A step is
@@ -450,4 +451,5 @@ export const coreMigrations: ReadonlyArray<Migration> = [
   continuingCutTurns,
   queuedMessagesPastAHold,
   loginShellEnvironment,
+  workingFoldersOfTurns,
 ];

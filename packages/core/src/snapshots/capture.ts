@@ -8,7 +8,7 @@ import { git, recordsOf, unreadable } from "./git.ts";
 import type { GitFailed, GitRun } from "./git.ts";
 import { filtersOf, repositoryOf, whereNoRepository } from "./repository.ts";
 
-export type TurnSide = "before" | "after";
+type TurnSide = "before" | "after";
 
 export interface PlaceOfTurn {
   readonly folder: string;
@@ -185,6 +185,22 @@ export const commitAtRef = (
     whereNoRepository(place.folder, Option.none<string>()),
   );
 };
+
+// `for-each-ref --points-at` lists only refs at that object
+// (https://git-scm.com/docs/git-for-each-ref#Documentation/git-for-each-ref.txt---points-atobject).
+export const isHeldByARef = (
+  { folder, sessionId }: Omit<PlaceOfTurn, "turnId">,
+  commit: string,
+): Effect.Effect<boolean> =>
+  git(folder, [
+    "for-each-ref",
+    "--count=1",
+    `--points-at=${commit}`,
+    refsOfSession(sessionId),
+  ]).pipe(
+    Effect.map((listed) => listed !== ""),
+    Effect.orElseSucceed(() => false),
+  );
 
 export const dropRefAt = (place: SnapshotPlace, commit: string) =>
   Effect.asVoid(git(place.folder, ["update-ref", "--no-deref", "-d", refOf(place), commit]));

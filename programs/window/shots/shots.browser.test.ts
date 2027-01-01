@@ -395,7 +395,9 @@ const twoTurnsChanging = async ({
   ];
   for (const [at, changes] of changing.entries()) {
     await sendTo(host, id, messages[at] ?? "");
-    await expect.poll(() => commands.snapshotsIn(folder)).toBe(2 * at + 1);
+    if (at === 0) {
+      await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+    }
     await commands.changeRepository(folder, changes);
     await playUntil(host, id, (saved) => (saved.turns[at]?.changes ?? null) !== null);
   }

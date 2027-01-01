@@ -71,7 +71,6 @@ const removeOnceStopped = (
         yield* state.owedWork.endRemoved(sessionId);
         yield* state.startPlaces.expectNoMore(sessionId);
         state.owedMessages.delete(sessionId);
-        state.secondSnapshots.delete(sessionId);
         yield* state.owedWork.wake(sessionId);
       }),
     );

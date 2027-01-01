@@ -40,17 +40,6 @@ export const handingOverOn =
       ),
     );
 
-export const capturingBefore =
-  (before: Effect.Effect<void>) =>
-  (turn: StreamTurn): Effect.Effect<void> => {
-    const { first, started, stopAsked } = turn;
-    return first === null
-      ? started.captureBefore(before)
-      : Effect.raceFirst(Effect.as(before, true), Effect.as(Deferred.await(stopAsked), false)).pipe(
-          Effect.flatMap((goesOn) => (goesOn ? started.captureBefore(Effect.void) : Effect.void)),
-        );
-  };
-
 interface Declined {
   /** The message that was to start the Turn, which was stopped before. */
   readonly start: (turn: StreamTurn) => Effect.Effect<void>;

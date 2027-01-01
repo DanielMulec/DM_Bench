@@ -35,8 +35,9 @@ export const SnapshotOutcome = Schema.Union([SnapshotTaken, NoSnapshot]);
 export type SnapshotOutcome = typeof SnapshotOutcome.Type;
 
 /**
- * A Turn's two Snapshots: the one before its message was handed to the Harness, and the one
- * after its end was saved, null until it is captured and for a Turn that had none before.
+ * A Turn's two Snapshots: the one before its message was handed to the Harness, which is the one after
+ * the Turn before where that was taken, and the one after its end was saved, null until it is captured
+ * and for a Turn that had none before.
  */
 export class TurnSnapshots extends Schema.Class<TurnSnapshots, { readonly brand: unique symbol }>(
   "TurnSnapshots",

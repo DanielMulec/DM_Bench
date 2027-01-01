@@ -18,7 +18,7 @@ import type { TurnStarted } from "./open-streams.ts";
 import { leaveTheList, owedAnew, owedMessage } from "./owed-message.ts";
 import type { FirstMessage, HandedStart } from "./owed-message.ts";
 import { dropContinuation } from "./continuation-pieces.ts";
-import { afterTheSecondSnapshot, oweSecondSnapshot } from "./second-snapshots.ts";
+import { capturingBefore, oweSecondSnapshot } from "./second-snapshots.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 import { giveTurn, messagesOf, newStream, tellOutcome } from "./stream-state.ts";
@@ -56,9 +56,11 @@ const planOffOnceApproved = (state: SendingState, sessionId: SessionId) =>
 export const newTurn = (
   conversation: ConversationWrite,
   permissionMode: PermissionMode | null,
+  workingFolder: string,
 ): Effect.Effect<TurnWrite> =>
   Effect.map(Clock.currentTimeMillis, (startedAt) => ({
     id: TurnId.make(randomUUID()),
+    workingFolder,
     conversation: conversation.id,
     startedAt,
     end: null,
@@ -122,7 +124,7 @@ const startHarnessTurnUnlessGone = Effect.fnUntraced(function* (
   }
   const conversation = stream.turn.started.conversation();
   const turn: TurnWrite = {
-    ...(yield* newTurn(conversation, stream.turn.started.permissionMode())),
+    ...(yield* newTurn(conversation, stream.turn.started.permissionMode(), folder)),
     harnessStarted: new HarnessStarted({ task }),
   };
   yield* state.records.save(sessionId, { turns: [turn] }).pipe(Effect.orDie);
@@ -165,7 +167,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     state.holding.set(sessionId, stream);
   });
   const run = runStream(stream, harness.adapter, start, {
-    afterTheSecondSnapshot: afterTheSecondSnapshot(state, sessionId),
+    captureBefore: capturingBefore(state, sessionId, folder),
     whileTaking: (step) => taking.withPermit(step),
     beside: (recording) => FiberSet.run(running, recording),
     harnessWait: harness.readyWait,

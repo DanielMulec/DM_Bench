@@ -3,7 +3,14 @@ import type { Scope } from "effect";
 
 import { NoSnapshot, SnapshotTaken } from "../shapes.ts";
 import type { SessionId, SnapshotOutcome } from "../shapes.ts";
-import { commitAtRef, commitOf, dropRefAt, pointRefAt, removeRefsOf } from "./capture.ts";
+import {
+  commitAtRef,
+  commitOf,
+  dropRefAt,
+  isHeldByARef,
+  pointRefAt,
+  removeRefsOf,
+} from "./capture.ts";
 import type { PlaceOfTurn, SnapshotPlace } from "./capture.ts";
 import { GitFailed } from "./git.ts";
 import { folderOfItsRepository, physicalPathOf, topOfRepositoryAt } from "./repository.ts";
@@ -89,25 +96,29 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     place: SnapshotPlace,
     physical: string,
     publishing: Publishing,
-    after: Effect.Effect<void>,
   ): Effect.Effect<Option.Option<SnapshotOutcome>, CaptureFailure> =>
-    Effect.andThen(
-      after,
-      permitFor(physical).withPermit(
+    permitFor(physical)
+      .withPermit(
         Effect.flatMap(commitOf(place, indexFolder), (commit) =>
           published(place, commit, publishing),
         ),
-      ),
-    ).pipe(
-      Effect.timeoutOrElse({ duration: captureRunsAtMost, orElse: () => Effect.fail(ranAMinute) }),
-    );
+      )
+      .pipe(
+        Effect.timeoutOrElse({
+          duration: captureRunsAtMost,
+          orElse: () => Effect.fail(ranAMinute),
+        }),
+      );
 
   const captureFirst = Effect.fnUntraced(function* (
     ofTurn: PlaceOfTurn,
     wanted: Effect.Effect<boolean>,
-    after: Effect.Effect<void>,
+    earlier: SnapshotTaken | null,
   ) {
     const place: SnapshotPlace = { ...ofTurn, side: "before" };
+    if (earlier !== null && (yield* isHeldByARef(place, earlier.commit))) {
+      return Option.some<SnapshotOutcome>(earlier);
+    }
     const physical = physicalPathOf(place.folder);
     if (!pauses.mayTry(physical, yield* Clock.currentTimeMillis)) {
       yield* Effect.logInfo("No first Snapshot tried: the folder's last ones timed out.", {
@@ -133,7 +144,7 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
       return claim === "gaveUp";
     });
     const capturing = yield* Effect.forkIn(
-      Effect.catch(captured(place, physical, publishing, after), outcomeOf),
+      Effect.catch(captured(place, physical, publishing), outcomeOf),
       background,
     );
     const waited = yield* Fiber.join(capturing).pipe(
@@ -160,12 +171,10 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     wanted: Effect.Effect<boolean>,
     keep: (taken: SnapshotTaken) => Effect.Effect<void>,
   ) =>
-    captured(
-      { ...ofTurn, side: "after" },
-      physicalPathOf(ofTurn.folder),
-      { begin: wanted, keep: (taken) => Effect.as(keep(taken), true) },
-      Effect.void,
-    ).pipe(
+    captured({ ...ofTurn, side: "after" }, physicalPathOf(ofTurn.folder), {
+      begin: wanted,
+      keep: (taken) => Effect.as(keep(taken), true),
+    }).pipe(
       Effect.catchTag("NotARepository", outcomeOf),
       Effect.catchIf((failure) => noSnapshotFor(failure).reason === "gitMissing", outcomeOf),
     );

@@ -265,7 +265,7 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   );
 
   const captureBefore = capturingOnce(
-    (after) => snapshots.captureFirst(place, turnHere, after),
+    (earlier) => snapshots.captureFirst(place, turnHere, earlier),
     (taken) =>
       saving.withPermit(
         Effect.sync(() => {

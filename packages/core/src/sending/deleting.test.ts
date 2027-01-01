@@ -62,7 +62,6 @@ const sendingState = Effect.gen(function* () {
     waitingForTheFile: new Set(),
     namings: new Map(),
     titleCalls: new Map(),
-    secondSnapshots: new Map(),
     deletions: new Map(),
     startPlaces: makeStartPlaces(1),
     hostStops: false,

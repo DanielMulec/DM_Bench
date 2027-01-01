@@ -4,11 +4,12 @@ import { owedPieces } from "../owed-work/kinds.ts";
 import type { OwedWork } from "../owed-work.ts";
 import type { OwedWorkKind } from "../owed-work/kinds.ts";
 import { NoSnapshot, SnapshotTaken, TurnId } from "../shapes.ts";
-import type { SessionId, SnapshotOutcome, Turn } from "../shapes.ts";
+import type { SessionId, SnapshotOutcome, Turn, TurnSnapshots } from "../shapes.ts";
 import { secondIsWorthTrying } from "../snapshots.ts";
 import type { PlaceOfTurn } from "../snapshots/capture.ts";
 import { joinedUnlessHostStops } from "./on-its-way.ts";
 import type { SendingState } from "./state.ts";
+import type { StreamTurn } from "./stream-state.ts";
 
 const SecondSnapshot = Schema.Struct({
   turn: TurnId,
@@ -25,16 +26,10 @@ const owes = (turn: TurnId, captured: SnapshotTaken | null = null) =>
   secondSnapshotPieces.owes({ turn, captured });
 
 export const oweSecondSnapshot = (
-  { owedWork, secondSnapshots }: Pick<SendingState, "owedWork" | "secondSnapshots">,
+  { owedWork }: Pick<SendingState, "owedWork">,
   sessionId: SessionId,
   turn: TurnId,
-): Effect.Effect<void> =>
-  Effect.andThen(
-    owedWork.owe(sessionId, owes(turn)),
-    Effect.sync(() => {
-      secondSnapshots.set(sessionId, { turn, settled: Deferred.makeUnsafe() });
-    }),
-  );
+): Effect.Effect<void> => owedWork.owe(sessionId, owes(turn));
 
 export const oweSecondSnapshotsOf =
   (owedWork: OwedWork["Service"]) =>
@@ -45,22 +40,37 @@ export const oweSecondSnapshotsOf =
       { discard: true },
     );
 
-export const afterTheSecondSnapshot = (
-  { secondSnapshots }: SendingState,
-  sessionId: SessionId,
-): Effect.Effect<void> =>
-  Effect.suspend(() => {
-    const newest = secondSnapshots.get(sessionId);
-    return newest === undefined ? Effect.void : Deferred.await(newest.settled);
-  });
+const onceSettled = ({ owedWork }: SendingState, sessionId: SessionId) =>
+  Effect.forEach(
+    [secondSnapshotPieces, standingSnapshotPieces],
+    ({ name }) => owedWork.onceNoneOf(sessionId, name, Effect.void),
+    { discard: true },
+  );
 
-const settled = ({ secondSnapshots }: SendingState, sessionId: SessionId, turn: TurnId) =>
-  Effect.sync(() => {
-    const newest = secondSnapshots.get(sessionId);
-    if (newest?.turn === turn) {
-      secondSnapshots.delete(sessionId);
-      Deferred.doneUnsafe(newest.settled, Effect.void);
+const isAwaited = (snapshots: TurnSnapshots | undefined) =>
+  snapshots?.after === null && secondIsWorthTrying(snapshots.before);
+
+// T3 Code starts no turn while the capture after the one before is still owed, however long that
+// takes, and its limit of 5 seconds is that of a capture before a turn alone (#121).
+export const capturingBefore = (state: SendingState, sessionId: SessionId, folder: string) =>
+  Effect.fnUntraced(function* ({ started, stopAsked }: StreamTurn) {
+    const ofTheTurnBefore = Effect.map(
+      state.records.snapshotsOfTurnBefore(sessionId, started.id, folder),
+      Option.getOrUndefined,
+    );
+    let earlier = yield* ofTheTurnBefore;
+    if (isAwaited(earlier)) {
+      const goesOn = yield* Effect.raceFirst(
+        Effect.as(onceSettled(state, sessionId), true),
+        Effect.as(Deferred.await(stopAsked), false),
+      );
+      if (!goesOn) {
+        return;
+      }
+      earlier = yield* ofTheTurnBefore;
     }
+    const after = earlier?.after ?? null;
+    yield* started.captureBefore(after?._tag === "SnapshotTaken" ? after : null);
   });
 
 const takenBefore = (
@@ -118,14 +128,13 @@ const saveWithoutChanges = (
   turn: TurnId,
   taken: SnapshotTaken | null,
 ) =>
-  Effect.andThen(
+  Effect.asVoid(
     state.records.saveSecondSnapshot(
       sessionId,
       turn,
       taken ?? new NoSnapshot({ reason: "failed" }),
       null,
     ),
-    settled(state, sessionId, turn),
   );
 
 const turnIsShown = ({ records }: SendingState, sessionId: SessionId, turn: TurnId) =>
@@ -139,10 +148,7 @@ export const takingSecondSnapshots = (state: SendingState): OwedWorkKind =>
         state.hostStops
           ? Effect.never
           : FiberSet.run(state.running, captureFromRecord(state, sessionId, piece)),
-      ).pipe(
-        Effect.flatMap((capturing) => joinedUnlessHostStops(state, capturing)),
-        Effect.andThen(settled(state, sessionId, piece.turn)),
-      ),
+      ).pipe(Effect.flatMap((capturing) => joinedUnlessHostStops(state, capturing))),
     onGivenUp: (sessionId, { captured, turn }) =>
       captured === null
         ? Effect.map(turnIsShown(state, sessionId, turn), (shown) =>

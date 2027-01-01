@@ -17,8 +17,9 @@ import type {
   Turn,
   SnapshotOutcome,
   TurnChanges,
+  TurnSnapshots,
 } from "./shapes.ts";
-import { changedTurnsStatements, sameChangedTurns } from "./session-records/changed-turns.ts";
+import { changedTurnsStatements } from "./session-records/changed-turns.ts";
 import type {
   Changes,
   ConversationWrite,
@@ -37,26 +38,16 @@ import { queueStatements } from "./session-records/queue.ts";
 import type { NextOfQueue, WaitingMessage } from "./session-records/queue.ts";
 import { sortingOut } from "./session-records/sorting-out.ts";
 import type { OwedAtTheStart } from "./session-records/sorting-out.ts";
+import { openingChangedTurns } from "./session-records/open-changed-turns.ts";
+import type { Published } from "./session-records/open-changed-turns.ts";
 import { inOneStepOf, recordStatements } from "./session-records/statements.ts";
+import { turnSnapshotStatements } from "./session-records/turn-snapshots.ts";
 import { writingOf } from "./session-records/writing.ts";
 
 export interface SavedChange {
   readonly sessionId: SessionId;
   readonly change: SessionChange;
 }
-
-type Published =
-  | {
-      readonly _tag: "Changed";
-      readonly sessionId: SessionId;
-      readonly change: SessionChange;
-      readonly changedTurns: ChangedTurns | null;
-    }
-  | { readonly _tag: "Gone"; readonly sessionId: SessionId };
-
-type Listed =
-  | (Extract<Published, { readonly _tag: "Changed" }> & { readonly changedTurns: ChangedTurns })
-  | Extract<Published, { readonly _tag: "Gone" }>;
 
 export class SessionRecords extends Context.Service<
   SessionRecords,
@@ -170,6 +161,15 @@ export class SessionRecords extends Context.Service<
     /** The Turn with that id, as saved, if the Session holds one. */
     readonly turn: (sessionId: SessionId, id: TurnId) => Effect.Effect<Option.Option<Turn>>;
     /**
+     * The Snapshots of the Session's Turn before a Turn, as saved, where it ran in that Working Folder:
+     * of the newest other Turn, as a Turn that starts has no later one.
+     */
+    readonly snapshotsOfTurnBefore: (
+      sessionId: SessionId,
+      turn: TurnId,
+      workingFolder: string,
+    ) => Effect.Effect<Option.Option<TurnSnapshots>>;
+    /**
      * Sorts out what the last run left, Session by Session, as `sortingOut` says. From then on this run counts
      * as one that crashed, until what stands on these records has ended as the Host stops.
      */
@@ -208,6 +208,7 @@ export class SessionRecords extends Context.Service<
       const inOneStep = inOneStepOf(sql);
       const names = conversationNames(sql, statements);
       const leftOpen = leftOpenStatements(sql, statements, queue);
+      const turnSnapshots = turnSnapshotStatements(sql);
       const { changedTurnsOf } = changedTurnsStatements(sql, statements);
       const hostRuns = hostRunStatements(sql);
       const sortOut = sortingOut(leftOpen, cutTurns, owedWork);
@@ -376,32 +377,6 @@ export class SessionRecords extends Context.Service<
           }),
         );
 
-      const openChangedTurns = (
-        sessionId: SessionId,
-      ): Stream.Stream<ChangedTurns, SessionNotFound> =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const subscription = yield* PubSub.subscribe(published);
-            const first = yield* listedTurns(sessionId);
-            const later = Stream.fromSubscription(subscription).pipe(
-              Stream.filter(
-                (entry): entry is Listed =>
-                  entry.sessionId === sessionId &&
-                  (entry._tag === "Gone" ||
-                    (entry.changedTurns !== null && entry.change.number > first.newestChange)),
-              ),
-              Stream.mapEffect((entry) =>
-                entry._tag === "Gone"
-                  ? Effect.fail(new SessionNotFound({ sessionId }))
-                  : Effect.succeed(entry.changedTurns),
-              ),
-            );
-            return Stream.concat(Stream.succeed(first.listed), later).pipe(
-              Stream.changesWith(sameChangedTurns),
-            );
-          }),
-        );
-
       let isSortedOut = false;
       yield* Effect.addFinalizer(() =>
         isSortedOut ? Effect.orDie(hostRuns.noteCleanStop) : Effect.void,
@@ -466,7 +441,7 @@ export class SessionRecords extends Context.Service<
         queuedMessage: (...asked) => Effect.orDie(queue.messageOf(...asked)),
         queuedWasSent: (...asked) => Effect.orDie(queue.wasSent(...asked)),
         open,
-        openChangedTurns,
+        openChangedTurns: openingChangedTurns(published, listedTurns),
         conversationOf,
         conversationNameOf: names.of,
         keepNameWritten: names.keepWritten,
@@ -482,6 +457,7 @@ export class SessionRecords extends Context.Service<
         item,
         inOneStep,
         turn,
+        snapshotsOfTurnBefore: turnSnapshots.ofTurnBefore,
         closeLeftOpen,
         stillToContinue: cutTurns.stillToContinue,
         saveSecondSnapshot,

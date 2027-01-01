@@ -112,14 +112,14 @@ export const recordStatements = (sql: Database["Service"]) => {
   const writeTurn = (sessionId: SessionId, turn: TurnWrite) =>
     sql`INSERT INTO turns (id, session_id, harness_conversation_id, started_at, ended_at,
           end_reason, end_message, stop_reason, not_sent, usage, snapshots, changes,
-          harness_started, permission_mode, continues)
+          harness_started, permission_mode, continues, working_folder)
         VALUES (${turn.id}, ${sessionId}, ${turn.conversation}, ${turn.startedAt},
           ${turn.end?.at ?? null}, ${turn.end?.reason ?? null}, ${turn.end?.message ?? null},
           ${encodeStopReason(turn.end?.stopReason ?? null)},
           ${encodeNotSent(turn.end?.notSent ?? null)}, ${encodeUsage(turn.usage)},
           ${encodeSnapshots(turn.snapshots)}, ${encodeChanges(turn.changes)},
           ${encodeHarnessStarted(turn.harnessStarted)}, ${turn.permissionMode},
-          ${turn.continues ?? null})
+          ${turn.continues ?? null}, ${turn.workingFolder})
         ON CONFLICT (id) DO UPDATE SET
           harness_conversation_id = excluded.harness_conversation_id,
           ended_at = excluded.ended_at, end_reason = excluded.end_reason,

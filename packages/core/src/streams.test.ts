@@ -418,7 +418,7 @@ describe("a Harness's stream that outlives its Turn", () => {
   );
 
   it.effect(
-    "each Turn on a held stream gets its two Snapshots and its own list of changes: the next Turn's first Snapshot is captured after the second of the Turn before and before its message reaches the Harness",
+    "each Turn on a held stream gets its two Snapshots and its own list of changes: the next Turn's first Snapshot is the second of the Turn before",
     () =>
       Effect.gen(function* () {
         const harness = holdingHarness();
@@ -442,6 +442,7 @@ describe("a Harness's stream that outlives its Turn", () => {
           assert.strictEqual(turn?.snapshots?.before._tag, "SnapshotTaken");
           assert.strictEqual(turn?.snapshots?.after?._tag, "SnapshotTaken");
         }
+        assert.deepStrictEqual(second?.snapshots?.before, first?.snapshots?.after);
         assert.deepStrictEqual(
           [first, second].map((turn) =>
             turn?.changes?.files.map((file) => [file.path, file.change]),

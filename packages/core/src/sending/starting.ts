@@ -66,7 +66,7 @@ export const startTurnFor = Effect.fnUntraced(function* (
   const conversation =
     onOpen?.turn.started.conversation() ??
     (yield* conversationToResume(state, sessionId, toStart.harness.id));
-  const turn = yield* newTurn(conversation, setTo.permissionMode);
+  const turn = yield* newTurn(conversation, setTo.permissionMode, toStart.folder);
   const { owed, saved: userMessage } = savedAndOwed(message, images, turn.id);
   yield* records
     .save(
@@ -119,7 +119,10 @@ export const startContinuation = Effect.fnUntraced(function* (
   toStart: ContinuationToStart,
 ) {
   const { conversation, cut, isLastTry, keep, sessionId, setTo, text } = toStart;
-  const turn = { ...(yield* newTurn(conversation, setTo.permissionMode)), continues: cut };
+  const turn = {
+    ...(yield* newTurn(conversation, setTo.permissionMode, toStart.folder)),
+    continues: cut,
+  };
   const id = SessionItemId.make(randomUUID());
   const begins = Deferred.makeUnsafe<void>();
   Deferred.doneUnsafe(begins, Effect.void);
@@ -149,10 +152,12 @@ export const failQueued = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
   {
+    folder,
     harness,
     message,
     setTo,
   }: {
+    readonly folder: string;
     readonly harness: SlotFilling;
     readonly message: QueuedMessage;
     readonly setTo: SessionSettings;
@@ -161,7 +166,7 @@ export const failQueued = Effect.fnUntraced(function* (
 ) {
   yield* endUnhandedContinuation(state, sessionId);
   const conversation = yield* conversationToResume(state, sessionId, harness.id);
-  const turn = yield* newTurn(conversation, setTo.permissionMode);
+  const turn = yield* newTurn(conversation, setTo.permissionMode, folder);
   const { id: queuedAs, images, sentBy, text } = message;
   const itemId = SessionItemId.make(randomUUID());
   const saved = savedInTurn({ itemId, queuedAs, sentBy, text }, images, turn.id, {

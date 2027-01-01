@@ -2006,7 +2006,7 @@ describe("what a deleted Session left", () => {
         const streamsThen = fixture.seen.open;
         yield* untilThere(client, () => owedIn(dataFolder).length === 0);
 
-        assert.deepStrictEqual(before, { owed: ["handOver"], refs: 3 });
+        assert.deepStrictEqual(before, { owed: ["handOver"], refs: 2 });
         assert.strictEqual(streamsThen, 1);
         assert.deepStrictEqual(refs(), []);
         assert.deepStrictEqual(readdirSync(join(dataFolder, filesFolderName)), []);

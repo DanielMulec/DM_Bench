@@ -192,7 +192,6 @@ export class Sending extends Context.Service<
         waitingForTheFile: new Set(),
         namings: new Map(),
         titleCalls: new Map(),
-        secondSnapshots: new Map(),
         deletions: new Map(),
         startPlaces: makeStartPlaces(continuationsStartingAtOnce),
         hostStops: false,

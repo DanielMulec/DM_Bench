@@ -236,8 +236,8 @@ describe("the message DM Bench hands the Harness to go on", () => {
           ],
         );
         assert.deepStrictEqual(
-          [goesOn?.snapshots?.before._tag, goesOn?.snapshots?.after?._tag],
-          ["SnapshotTaken", "SnapshotTaken"],
+          [goesOn?.snapshots?.before, goesOn?.snapshots?.after?._tag],
+          [whole.turns[1]?.snapshots?.after, "SnapshotTaken"],
         );
         assert.deepStrictEqual(
           goesOn?.changes?.files.map(({ path }) => path),

@@ -610,6 +610,7 @@ describe("the first Snapshot of a Turn that was to go on", () => {
       execFileSync("git", ["-C", folder, ...args], { encoding: "utf8", timeout: 10_000 });
     git("init", "-q");
     const { dataFolder, sessionId } = yield* killedWhileATurnRuns(worksOn, folder);
+    inDatabase(dataFolder, (db) => db.exec("UPDATE turns SET snapshots = NULL"));
     const turnsWithSnapshots = () =>
       new Set(
         git("for-each-ref", "--format=%(refname)", `refs/dm-bench/snapshots/${sessionId}/`)

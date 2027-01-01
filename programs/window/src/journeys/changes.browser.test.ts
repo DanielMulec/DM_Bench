@@ -147,6 +147,32 @@ describe("the card of the files a Turn changed", () => {
     await expect.poll(() => fileRowsOf(again.all, "1 file changed")).toEqual(["a.txt+1"]);
   });
 
+  it("lists the files the user edited between two Turns on the next Turn's card, with their lines in the diff panel, and leaves the card of the Turn before as it was", async () => {
+    const { all, folder, playUntil, window } = await turnChangingFiles(
+      { "a.txt": "a\n" },
+      { write: { "a.txt": "a\nb\n" } },
+      { recording: secondTurn },
+    );
+    await expect.element(changesCardIn(window, "1 file changed")).toBeVisible();
+
+    await commands.changeRepository(folder, {
+      write: { "a.txt": "a\nb\nmine\n", "notes.md": "# Mine\n" },
+    });
+    const [, second = ""] = await commands.recordedMessages(secondTurn);
+    await sendIn(window, second);
+    await playUntil((saved) => (saved.turns[1]?.changes ?? null) !== null);
+
+    const card = changesCardIn(window, "2 files changed");
+    await expect.element(card).toBeVisible();
+    await expect
+      .poll(() => fileRowsOf(all, "2 files changed"))
+      .toEqual(["a.txt+1", "notes.mdnew+1"]);
+    expect(fileRowsOf(all, "1 file changed")).toEqual(["a.txt+1"]);
+    await card.getByRole("button", { name: text("session.changes.show") }).click();
+    await expect.poll(() => panelLinesOf(all, "a.txt")).toEqual(["1 a", "2 b", "3+mine"]);
+    await expect.poll(() => panelLinesOf(all, "notes.md")).toEqual(["1+# Mine"]);
+  });
+
   it("shows no card under a Turn that changed nothing", async () => {
     const { reload, window } = await turnChangingFiles({ "a.txt": "a\n" }, {});
 
@@ -403,7 +429,9 @@ const twoTurnsChangingFiles = async ({
   ];
   for (const [at, changes] of changing.entries()) {
     await sendIn(opened.window, messages[at] ?? "");
-    await expect.poll(() => commands.snapshotsIn(folder)).toBe(2 * at + 1);
+    if (at === 0) {
+      await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+    }
     await commands.changeRepository(folder, changes);
     await playUntil((saved) => (saved.turns[at]?.changes ?? null) !== null);
   }

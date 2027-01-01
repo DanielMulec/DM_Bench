@@ -16,6 +16,7 @@ import type {
   RequestAnswer,
   SessionId,
   SessionItemId,
+  SnapshotTaken,
   StopReason,
   TurnEndReason,
   TurnId,
@@ -147,11 +148,11 @@ export interface StartedTurn {
     tasks: ReadonlySet<SessionItemId>,
   ) => Effect.Effect<void>;
   /**
-   * Captures the Turn's first Snapshot, or why it has none, for its next save, once `after` is
-   * done within the first Snapshot's limit, before the message is handed to the Harness; once only,
-   * and to its end once begun. A Snapshot of a Turn that is gone keeps no ref.
+   * Notes the Turn's first Snapshot for its next save, as `Snapshots.captureFirst` has it, or why it has
+   * none, before the message is handed to the Harness; once only, and to its end once begun. A
+   * Snapshot of a Turn that is gone keeps no ref.
    */
-  readonly captureBefore: (after: Effect.Effect<void>) => Effect.Effect<void>;
+  readonly captureBefore: (earlier: SnapshotTaken | null) => Effect.Effect<void>;
   /**
    * Saves that a message is about to be handed to the Harness Adapter, from when it
    * counts as possibly handed over (ADR 0025); false, and nothing is saved, once the Turn is over.

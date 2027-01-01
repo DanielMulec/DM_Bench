@@ -194,7 +194,7 @@ describe("the saves of a stream's text", () => {
             holdsTheConversation: Effect.void,
             turnSaved: Effect.void,
             hostStops: () => false,
-            afterTheSecondSnapshot: Effect.void,
+            captureBefore: () => Effect.void,
             handOver: () => Effect.succeed(false),
             startNeverRead: (save) => save(Effect.void),
             planApproved: Effect.void,

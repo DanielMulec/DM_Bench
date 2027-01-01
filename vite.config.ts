@@ -219,6 +219,7 @@ export default defineConfig({
           "packages/core/src/session-records/queue.ts",
           "packages/core/src/session-records/changed-turns.ts",
           "packages/core/src/session-records/cut-turns.ts",
+          "packages/core/src/session-records/turn-snapshots.ts",
           "packages/core/src/settings.ts",
           "packages/core/src/bench-settings.ts",
           "packages/core/src/database/*.ts",

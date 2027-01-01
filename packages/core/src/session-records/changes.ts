@@ -34,6 +34,7 @@ export interface ItemWrite {
 
 export interface TurnWrite {
   readonly id: TurnId;
+  readonly workingFolder: string;
   readonly conversation: string;
   /** Milliseconds since 1970. */
   readonly startedAt: number;

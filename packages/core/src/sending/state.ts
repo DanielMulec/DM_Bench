@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { Deferred, Fiber, FiberSet, Semaphore } from "effect";
+import type { Fiber, FiberSet, Semaphore } from "effect";
 
 import type { BenchSettingsStore } from "../bench-settings.ts";
 import type { OwedWork } from "../owed-work.ts";
@@ -10,7 +10,7 @@ import type { Receipts } from "../receipts.ts";
 import type { SessionRecords } from "../session-records.ts";
 import type { Settings } from "../settings.ts";
 import type { Snapshots } from "../snapshots.ts";
-import type { SessionId, SessionItemId, TurnId } from "../shapes.ts";
+import type { SessionId, SessionItemId } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
 import type { OwedMessage } from "./owed-message.ts";
 import type { SendLane } from "./send-lane.ts";
@@ -61,11 +61,6 @@ export interface SendingState {
   readonly namings: Map<SessionId, Fiber.Fiber<unknown, unknown>>;
   /** The title call on its way of each Session, from its start. */
   readonly titleCalls: Map<SessionId, Fiber.Fiber<unknown, unknown>>;
-  /** The newest second Snapshot owed of each Session, from the save of its Turn's end until `settled`. */
-  readonly secondSnapshots: Map<
-    SessionId,
-    { readonly turn: TurnId; readonly settled: Deferred.Deferred<void> }
-  >;
   /** The delete on its way of each Session, from its start until the Session is removed. */
   readonly deletions: Map<SessionId, Fiber.Fiber<void>>;
   readonly startPlaces: StartPlaces;

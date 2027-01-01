@@ -12,13 +12,7 @@ import { recordProjectTrust } from "../project-trust.ts";
 import type { ProjectTrustOn } from "../project-trust.ts";
 import { leaveTheList } from "./owed-message.ts";
 import type { FirstMessage } from "./owed-message.ts";
-import {
-  capturingBefore,
-  givingTheInputs,
-  handingOverOn,
-  inputsTaken,
-  takeBackNotTaken,
-} from "./handing.ts";
+import { givingTheInputs, handingOverOn, inputsTaken, takeBackNotTaken } from "./handing.ts";
 import { takingItemReports } from "./item-reports.ts";
 import { takingMessageReports } from "./message-reports.ts";
 import type { SavingStartNeverRead } from "./message-reports.ts";
@@ -90,8 +84,8 @@ export interface StreamRun {
   /** Follows the end of a Turn on the stream, once it is saved. Run under the permit of `taking`. */
   readonly turnSaved: Effect.Effect<void>;
   readonly hostStops: () => boolean;
-  /** Waits for the second Snapshot owed of the Session's Turn before. */
-  readonly afterTheSecondSnapshot: Effect.Effect<void>;
+  /** Notes the Turn's first Snapshot, once the second one owed of the Session's Turn before is settled. */
+  readonly captureBefore: (turn: StreamTurn) => Effect.Effect<void>;
   /**
    * Hands the Turn whose first message the Harness never read to a new stream, unless the user
    * stopped it, the Session is being deleted or the Host stops; whether it did. Run under the
@@ -117,10 +111,9 @@ export const runStream = (
   run: StreamRun,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
-    const { beside, projectTrustOn, whileTaking } = run;
+    const { beside, captureBefore, projectTrustOn, whileTaking } = run;
     const withTasks = adapter.capabilities.includes("backgroundTasks");
     const handsOver = handingOverOn(stream, whileTaking);
-    const captureBefore = capturingBefore(run.afterTheSecondSnapshot);
     const cutByHost = () => run.hostStops() && !stream.endedBeforeTheHostStop;
     const answersUnconfirmed = (is: (given: AnsweredRequest) => boolean) =>
       Effect.suspend(() => tellEachUnconfirmed(stream, is, cutByHost()));

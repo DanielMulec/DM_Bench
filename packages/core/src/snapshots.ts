@@ -10,8 +10,8 @@ import type {
   TurnChanges,
   TurnId,
 } from "./shapes.ts";
-import { commitAtRef } from "./snapshots/capture.ts";
-import type { PlaceOfTurn, TurnSide } from "./snapshots/capture.ts";
+import { isHeldByARef } from "./snapshots/capture.ts";
+import type { PlaceOfTurn } from "./snapshots/capture.ts";
 import { makeCaptures } from "./snapshots/captures.ts";
 import type { SnapshotNotTaken } from "./snapshots/captures.ts";
 import type { GitFailed } from "./snapshots/git.ts";
@@ -38,13 +38,11 @@ export interface TurnOfFolder {
 
 // The objects of a Snapshot whose ref is gone stay until Git's own cleanup
 // (https://git-scm.com/docs/git-gc); the Snapshot counts as gone with its ref (#63).
-const stillThere = (turn: TurnOfFolder, side: TurnSide) => {
-  const { commit } = turn[side];
-  return commitAtRef({ ...turn, side }).pipe(
-    Effect.map(Option.exists((standing) => standing === commit)),
-    Effect.orElseSucceed(() => false),
+const bothStillThere = ({ after, before, ...turn }: TurnOfFolder) =>
+  Effect.map(
+    Effect.all([isHeldByARef(turn, before.commit), isHeldByARef(turn, after.commit)]),
+    ([first, second]) => first && second,
   );
-};
 
 const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
   Effect.gen(function* () {
@@ -54,7 +52,7 @@ const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
       return yield* unavailable;
     }
     const there = { ...turn, folder: folder.value };
-    if (!(yield* stillThere(there, "before")) || !(yield* stillThere(there, "after"))) {
+    if (!(yield* bothStillThere(there))) {
       return yield* unavailable;
     }
     return yield* linesBetween(there.folder, turn.before, turn.after, changes);
@@ -64,14 +62,14 @@ export class Snapshots extends Context.Service<
   Snapshots,
   {
     /**
-     * Captures the Working Folder before a Turn, once `after` is done, or tells why there is no
-     * Snapshot; none once `wanted`, asked under the folder's permit, no longer holds. One not done in 5
+     * The Snapshot before a Turn: `earlier` while a ref holds it, else a capture, or why there is none;
+     * none once `wanted`, asked under the folder's permit, no longer holds. A capture not done in 5
      * seconds goes on without a ref, for a minute at most, and the Turn has none. A failure is logged.
      */
     readonly captureFirst: (
       turn: PlaceOfTurn,
       wanted: Effect.Effect<boolean>,
-      after: Effect.Effect<void>,
+      earlier: SnapshotTaken | null,
     ) => Effect.Effect<Option.Option<SnapshotOutcome>>;
     /**
      * As `captureFirst`, after a Turn and within a minute, with `keep` run as the Snapshot's ref stands.
