@@ -1,4 +1,5 @@
-import type { Turn } from "@dm-bench/core/shapes";
+import { ChangesUnavailable } from "@dm-bench/core/shapes";
+import type { Turn, TurnChangeLines } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
@@ -61,6 +62,11 @@ const repositoryWithUpstream = Effect.gen(function* () {
 const pull = (folder: string) => gitIn(folder, "pull", "--quiet", "--ff-only");
 
 const pathsOf = (turn: Turn | undefined) => turn?.changes?.files.map(({ path }) => path);
+
+const pathsIn = ({ changes, files }: TurnChangeLines) => ({
+  listed: changes.files.map(({ path }) => path),
+  withLines: files.map(({ path }) => path),
+});
 
 const parentsOf = (folder: string, snapshot: Parameters<typeof commitOf>[0]) =>
   gitIn(folder, "log", "-1", "--format=%P", commitOf(snapshot)).trim();
@@ -400,6 +406,75 @@ describe("a commit made here that a fetch brought back", () => {
       }),
     );
   }
+});
+
+describe("the diff panel of a Turn during which a pull happened", () => {
+  for (const { at, below } of [
+    { at: "the repository's top", below: "" },
+    { at: "a subfolder of the repository", below: "app" },
+  ]) {
+    it.effect(`gets the files of the Turn's list, with its totals, in a Project at ${at}`, () =>
+      Effect.gen(function* () {
+        const { folder: top, upstream } = yield* repositoryWithUpstream;
+        const folder = join(top, below);
+        commit(top, { [join(below, "both.txt")]: "one\n" });
+        gitIn(top, "push", "--quiet");
+
+        const { client, sessionId, turn } = yield* turnIn(folder, () => {
+          upstream.gets({
+            [join(below, "both.txt")]: "zero\none\n",
+            [join(below, "theirs.txt")]: "theirs\n",
+          });
+          pull(top);
+          commit(folder, { "mine.txt": "mine\n" });
+          write(folder, { "both.txt": "zero\none\ntwo\n" });
+        });
+        const panel = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+        assert.deepStrictEqual(pathsOf(turn), ["both.txt", "mine.txt"]);
+        assert.deepStrictEqual(pathsIn(panel).withLines, pathsOf(turn));
+        assert.deepStrictEqual(panel.changes, turn?.changes);
+      }),
+    );
+  }
+
+  const pullThat = Effect.fnUntraced(function* (gitWhileListing: string) {
+    const { folder, upstream } = yield* repositoryWithUpstream;
+    return yield* withGit(gitWhileListing, () =>
+      turnIn(folder, () => {
+        upstream.gets({ "theirs.txt": "theirs\n" });
+        pull(folder);
+        write(folder, { "n.txt": "new\n" });
+      }),
+    );
+  });
+
+  it.effect("gets no pulled file either where Git's logs could not be read for the list", () =>
+    Effect.gen(function* () {
+      const { client, sessionId, turn } = yield* pullThat(
+        `case "$*" in *--walk-reflogs*) exit 1;; esac\nexec "$realGit" "$@"`,
+      );
+      const panel = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+      assert.deepStrictEqual(pathsOf(turn), ["n.txt", "theirs.txt"]);
+      assert.deepStrictEqual(pathsIn(panel), { listed: ["n.txt"], withLines: ["n.txt"] });
+    }),
+  );
+
+  it.effect("is told that the changes are not available while Git fails to compare them", () =>
+    Effect.gen(function* () {
+      const { client, sessionId, turn } = yield* pullThat(`exec "$realGit" "$@"`);
+      const asking = client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+      const refused = yield* withGit(
+        `case "$*" in *--numstat*) exit 1;; esac\nexec "$realGit" "$@"`,
+        () => Effect.flip(asking),
+      );
+
+      assert.deepStrictEqual(refused, new ChangesUnavailable({ turnId: turn!.id }));
+      assert.deepStrictEqual(pathsIn(yield* asking).withLines, ["n.txt"]);
+    }),
+  );
 });
 
 describe("every file is listed after a pull", () => {

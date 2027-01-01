@@ -277,6 +277,26 @@ describe("the diff panel", () => {
       .toEqual(["long.txt true", "a.txt false", "z.txt false"]);
   });
 
+  it("shows the files of the card, and none that a pull during the Turn brought in", async () => {
+    const { all, window } = await turnChangingFiles(
+      { "a.txt": "a\n", "b.txt": "b\n" },
+      { write: { "a.txt": "theirs\na\nmine\n", "mine.txt": "mine\n" } },
+      {
+        pulled: {
+          write: { "a.txt": "theirs\na\n", "b.txt": "theirs\n", "theirs.txt": "theirs\n" },
+        },
+      },
+    );
+    const head = "2 files changed";
+    await expect.element(changesCardIn(window, head)).toBeVisible();
+    await expect.poll(() => fileRowsOf(all, head)).toEqual(["a.txt+2", "mine.txtnew+1"]);
+
+    await window.getByRole("button", { name: text("session.changes.show") }).click();
+
+    await expect.poll(() => panelPartsOf(all)).toEqual(["a.txt true", "mine.txt true"]);
+    await expect.poll(() => panelLinesOf(all, "mine.txt")).toEqual(["1+mine"]);
+  });
+
   it("says so in place for a binary file and a file the Host cut, and in the panel's place when the changes are no longer available, and Try again asks the Host again", async () => {
     const { all, folder, window } = await turnChangingFiles(
       { "a.txt": "a\n" },

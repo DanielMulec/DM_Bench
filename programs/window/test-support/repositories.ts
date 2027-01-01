@@ -24,6 +24,7 @@ const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
   });
 
 const made = new Map<string, string>();
+const upstreamOf = new Map<string, string>();
 
 export interface FileChanges {
   readonly write?: Readonly<Record<string, string>>;
@@ -114,6 +115,22 @@ const snapshotsIn = (folder: string): number => {
     .filter((line) => line.length > 0).length;
 };
 
+const pullInto = ({ sessionId }: TestPage, folder: string, changes: FileChanges) => {
+  refuseOtherFolder(folder);
+  let upstream = upstreamOf.get(folder);
+  if (upstream === undefined) {
+    upstream = mkdtempSync(join(tmpdir(), "dm-bench-window-upstream-"));
+    made.set(upstream, sessionId);
+    upstreamOf.set(folder, upstream);
+    gitIn(upstream, "clone", "--quiet", folder, ".");
+    gitIn(folder, "remote", "add", "origin", upstream);
+  }
+  apply(upstream, changes);
+  gitIn(upstream, "add", "--all");
+  gitIn(upstream, "commit", "--quiet", "--message", "A commit of the upstream");
+  gitIn(folder, "pull", "--quiet", "--ff-only", "origin", "main");
+};
+
 const removeSnapshots = (folder: string): ReadonlyArray<readonly [string, string]> => {
   refuseOtherFolder(folder);
   const refs = gitIn(folder, "for-each-ref", "--format=%(refname) %(objectname)", "refs/dm-bench/")
@@ -159,6 +176,7 @@ export const endRepositories = (sessionId: string): void => {
     if (madeBy === sessionId) {
       rmSync(folder, { recursive: true, force: true });
       made.delete(folder);
+      upstreamOf.delete(folder);
     }
   }
 };
@@ -171,6 +189,8 @@ export const repositoryCommands = {
     refuseOtherFolder(folder);
     apply(folder, changes);
   },
+  pullInto: (page: TestPage, folder: string, changes: FileChanges) =>
+    pullInto(page, folder, changes),
   snapshotsIn: (_context: unknown, folder: string) => snapshotsIn(folder),
   unmakeRepository: (_context: unknown, folder: string) => unmakeRepository(folder),
   removeSnapshots: (_context: unknown, folder: string) => removeSnapshots(folder),

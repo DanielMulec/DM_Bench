@@ -18,16 +18,14 @@ export const makeChangeLines = Effect.gen(function* () {
     const turn = Option.getOrUndefined(yield* records.turn(sessionId, turnId));
     const before = turn?.snapshots?.before;
     const after = turn?.snapshots?.after;
-    const changes = turn?.changes;
     if (
-      changes === null ||
-      changes === undefined ||
+      (turn?.changes ?? null) === null ||
       before?._tag !== "SnapshotTaken" ||
       after?._tag !== "SnapshotTaken"
     ) {
       return yield* new ChangesUnavailable({ turnId });
     }
     const { folder } = found.value;
-    return yield* snapshots.linesOf({ folder, sessionId, turnId, before, after }, changes);
+    return yield* snapshots.linesOf({ folder, sessionId, turnId, before, after });
   });
 });

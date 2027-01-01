@@ -45,7 +45,17 @@ const bothStillThere = ({ after, before, ...turn }: TurnOfFolder) =>
     Effect.orElseSucceed(() => false),
   );
 
-const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
+const changesIn = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
+  Effect.flatMap(folderOfItsRepository(folder), (found) =>
+    changesBetween(
+      Option.getOrElse(found, () => folder),
+      before,
+      after,
+      pathsNotBroughtIn(folder, before, after),
+    ),
+  );
+
+const linesOfTurn = (turn: TurnOfFolder) =>
   Effect.gen(function* () {
     const unavailable = new ChangesUnavailable({ turnId: turn.turnId });
     const folder = yield* Effect.orElseSucceed(folderOfItsRepository(turn.folder), Option.none);
@@ -56,6 +66,12 @@ const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
     if (!(yield* bothStillThere(there))) {
       return yield* unavailable;
     }
+    const changes = yield* changesIn(turn.folder, turn.before, turn.after).pipe(
+      Effect.tapError((failed) =>
+        Effect.logWarning("The files a Turn changed could not be told again.", failed),
+      ),
+      Effect.mapError(() => unavailable),
+    );
     return yield* linesBetween(there.folder, turn.before, turn.after, changes);
   });
 
@@ -121,14 +137,10 @@ export class Snapshots extends Context.Service<
       after: SnapshotTaken,
     ) => Effect.Effect<TurnChanges, GitFailed>;
     /**
-     * The list with the lines of each of its files from the Turn's Snapshot before to the one
-     * after, also once the folder itself is gone, or that they are no longer available, as the
-     * Turn's refs are gone.
+     * The list as `changesBetween` tells it now, with the lines of each of its files, or that they
+     * are no longer available, as the Turn's refs are gone or Git fails to tell the list.
      */
-    readonly linesOf: (
-      turn: TurnOfFolder,
-      changes: TurnChanges,
-    ) => Effect.Effect<TurnChangeLines, ChangesUnavailable>;
+    readonly linesOf: (turn: TurnOfFolder) => Effect.Effect<TurnChangeLines, ChangesUnavailable>;
   }
 >()("dm-bench/core/Snapshots") {
   static readonly layer = (dataFolder: string) =>
@@ -139,15 +151,7 @@ export class Snapshots extends Context.Service<
         return Snapshots.of({
           ...captures,
           earlierHeld,
-          changesBetween: (folder, before, after) =>
-            Effect.flatMap(folderOfItsRepository(folder), (found) =>
-              changesBetween(
-                Option.getOrElse(found, () => folder),
-                before,
-                after,
-                pathsNotBroughtIn(folder, before, after),
-              ),
-            ),
+          changesBetween: changesIn,
           linesOf: linesOfTurn,
         });
       }),

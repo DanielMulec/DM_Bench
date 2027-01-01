@@ -155,10 +155,13 @@ export const turnChangingFiles = async (
   changes: FileChanges,
   {
     beforeTheMessage = async () => {},
+    pulled,
     recording,
     width = "100%",
   }: {
     readonly beforeTheMessage?: () => Promise<void>;
+    /** What a pull brings in during the Turn, before its own changes. */
+    readonly pulled?: FileChanges;
     readonly recording?: string;
     readonly width?: string;
   } = {},
@@ -173,6 +176,9 @@ export const turnChangingFiles = async (
   await beforeTheMessage();
   await sendIn(opened.window, await commands.recordedMessage(recording));
   await expect.poll(() => commands.snapshotsIn(folder)).toBe(1);
+  if (pulled !== undefined) {
+    await commands.pullInto(folder, pulled);
+  }
   await commands.changeRepository(folder, changes);
   const playUntil = playUntilIn(host, sessionId);
   await playUntil((saved) => (saved.turns[0]?.changes ?? null) !== null);

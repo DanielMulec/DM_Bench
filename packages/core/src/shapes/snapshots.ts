@@ -96,8 +96,8 @@ export class FileLines extends Schema.Class<FileLines, { readonly brand: unique 
 }) {}
 
 /**
- * The list of a Turn's changes as saved, with the lines of each file it holds, in the list's
- * order.
+ * The list of a Turn's changes, worked out again by the rule of the saved one, with the lines of
+ * each file it holds, in the list's order.
  */
 export class TurnChangeLines extends Schema.Class<
   TurnChangeLines,
@@ -109,7 +109,7 @@ export class TurnChangeLines extends Schema.Class<
 
 /**
  * The changes of a Turn are no longer available: its Snapshots are gone from the repository,
- * the Turn had none, or the Host does not hold the Turn.
+ * the Turn had none, Git fails to tell what differs between them, or the Host does not hold the Turn.
  */
 export class ChangesUnavailable extends Schema.TaggedError<
   ChangesUnavailable,

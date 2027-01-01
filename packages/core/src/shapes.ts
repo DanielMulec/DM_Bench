@@ -442,7 +442,7 @@ export const HostRpcs = RpcGroup.make(
     stream: true,
   }),
   /**
-   * The list of a Turn's changes with each file's lines, worked out from its two Snapshots when
+   * The list of a Turn's changes with each file's lines, both worked out from its two Snapshots when
    * asked: a binary file has none, a file's are cut at 2,000 lines or 100,000 characters, and past
    * 5 MB in all the rest come without; with the Snapshots gone the changes are unavailable.
    */
