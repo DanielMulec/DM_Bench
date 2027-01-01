@@ -49,7 +49,7 @@ export interface HeldSession {
   readonly turnEnd: RowTurnEnd | null;
   /**
    * The newest Turn whose end this Client saw not held, or null while it saw none. An end can be held
-   * again after that, as once a request is answered or a next Turn begins.
+   * again after that, as once a request opens or a next Turn begins.
    */
   readonly endSeenReleased: TurnId | null;
   /** When the user last saw it, by the Host's clock, or null while the user never has. */

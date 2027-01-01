@@ -11,19 +11,31 @@ import { TurnEndReason } from "./turns.ts";
 export const SessionState = Schema.Literals(["idle", "working", "waitingForUser"]);
 export type SessionState = typeof SessionState.Type;
 
-/** How and when a Session's newest Turn that ended ended, as its row carries it. */
+/**
+ * How and when a Session's newest Turn that ended ended, as its row carries it. Only a completed
+ * Turn's end is held; one that says otherwise is refused whole.
+ */
 export class RowTurnEnd extends Schema.Class<RowTurnEnd, { readonly brand: unique symbol }>(
   "RowTurnEnd",
-)({
-  turn: TurnId,
-  at: Schema.DateTimeUtcFromMillis,
-  reason: TurnEndReason,
-  /**
-   * Whether the Host holds the end back because work of the Session goes on that the user waits for:
-   * no Client tells him that the Turn finished before it is not held. Only a completed Turn's end is.
-   */
-  held: Schema.Boolean,
-}) {}
+)(
+  Schema.Struct({
+    turn: TurnId,
+    at: Schema.DateTimeUtcFromMillis,
+    reason: TurnEndReason,
+    /**
+     * Whether the Host holds the end back because work of the Session goes on that the user waits
+     * for, or a Harness Request waits for the user: no Client tells him that the Turn finished
+     * before it is not held.
+     */
+    held: Schema.Boolean,
+  }).check(
+    Schema.makeFilter(
+      (end: { readonly reason: TurnEndReason; readonly held: boolean }) =>
+        !end.held || end.reason === "completed" || "Only a completed Turn's end is held",
+      { expected: "an end that is held only where the Turn completed" },
+    ),
+  ),
+) {}
 
 /**
  * A Session's row in the list of Projects and Sessions: light, and drawn without any Session

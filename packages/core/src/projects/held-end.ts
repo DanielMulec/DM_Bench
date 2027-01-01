@@ -27,10 +27,11 @@ const isWakeTurn = (turn: string) =>
   )})`;
 
 // Orca's rule (#128): a command, a watch or a workflow run may never end, so it holds no Turn of the
-// user's, but a Wake Turn, whose Harness it would wake again.
+// user's, but a Wake Turn, whose Harness it would wake again. An open Harness Request holds it as in
+// T3 Code, so that the user is told of the request alone.
 export const heldEndCondition = (ended: string) => {
   const session = `${ended}.session_id`;
-  return `(${ended}.end_reason IS 'completed' AND NOT ${requestOpenIn(session)}
-    AND (${turnRunsIn(session)} OR ${agentWorkOpenIn(session)}
+  return `(${ended}.end_reason IS 'completed'
+    AND (${turnRunsIn(session)} OR ${requestOpenIn(session)} OR ${agentWorkOpenIn(session)}
       OR (${isWakeTurn(ended)} AND ${taskOpenIn(session)})))`;
 };

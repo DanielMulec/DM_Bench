@@ -14,6 +14,7 @@ import type {
 import { rowOf } from "./test-support/sessions.ts";
 import { untilHolds } from "./test-support/waits.ts";
 import {
+  asksAQuestionInATask,
   backgroundTask,
   connect,
   ended,
@@ -21,12 +22,14 @@ import {
   hostWith,
   newSession,
   send,
+  subagentsQuestionId,
   throwawayDataFolder,
   untilEnded,
   untilSeen,
   untilTurns,
   untilWhole,
   warmAdapterFixture,
+  wholeOf,
   worksOn,
 } from "./test-support/warm-streams.ts";
 
@@ -170,7 +173,7 @@ describe("whether a Session's row says that its newest ended Turn's end is held"
   );
 
   it.effect(
-    "an open Harness Request holds nothing, and the subagent holds it again after the answer",
+    "an open Harness Request holds it while it waits for the user, and the subagent still does after the answer",
     () =>
       Effect.gen(function* () {
         const { client, fixture, sessionId } = yield* turnEndedWith(["subagent"]);
@@ -190,9 +193,54 @@ describe("whether a Session's row says that its newest ended Turn's end is held"
           ({ state }) => state === "working",
         );
 
-        assert.deepStrictEqual(endOf(waiting), ["completed", false]);
+        yield* Queue.offer(fixture.control, taskReport("subagent", "completed"));
+        const afterwards = yield* untilRow(
+          client,
+          sessionId,
+          "the row after the subagent's end",
+          ({ state }) => state === "idle",
+        );
+
+        assert.isNotNull(waiting.openRequest);
+        assert.deepStrictEqual(endOf(waiting), ["completed", true]);
         assert.deepStrictEqual(endOf(answered), ["completed", true]);
+        assert.deepStrictEqual(endOf(afterwards), ["completed", false]);
       }),
+  );
+
+  it.effect("a question that a restart left open alone holds it, until it is closed", () =>
+    Effect.gen(function* () {
+      const dataFolder = yield* throwawayDataFolder;
+      const fixture = warmAdapterFixture();
+      const before = yield* hostOfItsOwn(fixture, dataFolder);
+      const sessionId = yield* newSession(before.client);
+      yield* send(before.client, sessionId, asksAQuestionInATask);
+      yield* untilWhole(before.client, sessionId, ({ items }) =>
+        items.some(({ id }) => id === subagentsQuestionId),
+      );
+      yield* Queue.offer(fixture.control, "endsItsTurn");
+      yield* untilEnded(before.client, sessionId, 1);
+      yield* before.stopHost;
+      const { client } = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
+
+      const { items } = yield* wholeOf(client, sessionId);
+      const waiting = yield* rowOf(client, sessionId);
+      yield* client.StopTurn({ sessionId });
+      const closed = yield* untilRow(
+        client,
+        sessionId,
+        "the row after the question",
+        ({ state }) => state === "idle",
+      );
+
+      assert.deepStrictEqual(
+        items.filter(({ closing }) => closing === null).map(({ id }) => id),
+        [subagentsQuestionId],
+      );
+      assert.strictEqual(waiting?.openRequest, subagentsQuestionId);
+      assert.deepStrictEqual(endOf(waiting), ["completed", true]);
+      assert.deepStrictEqual(endOf(closed), ["completed", false]);
+    }),
   );
 
   for (const reason of ["failed", "interrupted"] as const) {

@@ -10,12 +10,13 @@ import {
   HostRpcs,
   ImageId,
   ItemContent,
+  RowTurnEnd,
   SessionRow,
 } from "./shapes.ts";
 
 const committed = {
   version: 48,
-  shape: "9fb0ad89a16e74a01b35340a4c6bc8acd150db9eaf133a06c01d44f40634c499",
+  shape: "c5e2e0c498e5535314124cf1cefdd719521fa6b39b91eef50b31b4b7368fb30d",
 };
 
 const versionToCommit =
@@ -396,6 +397,12 @@ describe("a value that a check of our own refuses", () => {
       SessionRow,
       waitingWithoutARequest,
       "A row waits for the user exactly when it names an open Harness Request",
+    ],
+    [
+      "a failed Turn's end that is held",
+      RowTurnEnd,
+      { turn: "a-turn", at: 0, reason: "failed", held: true },
+      "Only a completed Turn's end is held",
     ],
   ] as const) {
     it(`is refused with the reason: ${what}`, () => {

@@ -471,7 +471,7 @@ describe("system notifications", () => {
       .toEqual([finishedAs("Three run"), finishedAs("One runs")]);
   });
 
-  it("asks for none for a Turn the Harness started whose end was still held as its next Turn began, and for one for each other", async () => {
+  it("asks for none for a Wake Turn whose end was still held as its next Turn began, and for one for each other", async () => {
     const recording = "background-watch-and-commands";
     const { all, host, playUntil, sessionId, window } = await sessionInWindow({ recording });
     setInFront(false);

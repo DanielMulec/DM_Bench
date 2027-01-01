@@ -146,10 +146,16 @@ describe("what a Client notifies of a Turn's end", () => {
     );
   });
 
-  it("is waiting for the user at once, beside an end that is held", () => {
+  it("is waiting for the user alone and at once while a request holds the end, and finished once it is released", () => {
     assert.deepStrictEqual(
-      toldAfterEach([whole({}), changed({ ended: "first", held: true, asks: "a-request" })]),
-      [[], [waiting]],
+      toldAfterEach([
+        whole({}),
+        changed({ ended: "first", held: true }),
+        changed({ ended: "first", held: true, asks: "a-request" }),
+        changed({ ended: "first", held: true }),
+        changed({ ended: "first" }),
+      ]),
+      [[], [], [waiting], [], [finished]],
     );
   });
 });
