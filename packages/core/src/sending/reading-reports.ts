@@ -16,6 +16,7 @@ interface ReadingReports {
 export const readingReports = (): ReadingReports => {
   const atTheEnd = Deferred.makeUnsafe<void>();
   let mayReadOn = false;
+  let isReadingOn = false;
   let readOn: Effect.Effect<void> = Effect.void;
   const goesOn = () => mayReadOn && !Deferred.isDoneUnsafe(atTheEnd);
   const reading: ReadingReports["reading"] = (reports) =>
@@ -26,17 +27,28 @@ export const readingReports = (): ReadingReports => {
         const oneAtATime = yield* Semaphore.make(1);
         const readAhead: Array<Exit.Exit<Arr.NonEmptyReadonlyArray<HarnessReport>, Cause.Done>> =
           [];
-        const readNext = oneAtATime.withPermit(
-          Effect.map(Effect.exit(pull), (read) => {
-            readAhead.push(read);
-            if (Exit.isFailure(read)) {
-              Deferred.doneUnsafe(atTheEnd, Effect.void);
-            }
+        const readNext = Effect.map(Effect.exit(pull), (read) => {
+          readAhead.push(read);
+          if (Exit.isFailure(read)) {
+            Deferred.doneUnsafe(atTheEnd, Effect.void);
+          }
+        });
+        const readNextIfItGoesOn = oneAtATime.withPermit(
+          Effect.suspend(() => {
+            isReadingOn = goesOn();
+            return isReadingOn ? Effect.as(readNext, true) : Effect.succeed(false);
           }),
         );
-        const readOnFrom = (): Effect.Effect<void> =>
-          goesOn() ? Effect.andThen(readNext, Effect.suspend(readOnFrom)) : Effect.void;
-        readOn = Effect.asVoid(Effect.forkIn(Effect.suspend(readOnFrom), scope));
+        const readOnToTheEnd: Effect.Effect<void> = Effect.flatMap(readNextIfItGoesOn, (again) =>
+          again ? readOnToTheEnd : Effect.void,
+        );
+        readOn = Effect.suspend(() => {
+          if (isReadingOn) {
+            return Effect.void;
+          }
+          isReadingOn = true;
+          return Effect.asVoid(Effect.forkIn(readOnToTheEnd, scope));
+        });
         const taken = Effect.suspend(() => readAhead.shift() ?? pull);
         return Stream.fromPull(
           Effect.succeed(

@@ -57,6 +57,7 @@ export const capturingBefore = (state: SendingState, sessionId: SessionId, folde
     { started, stopAsked }: StreamTurn,
     reportsOver: Effect.Effect<void> = Effect.never,
   ) {
+    const cancelled = Effect.raceFirst(Deferred.await(stopAsked), reportsOver);
     const ofTheTurnBefore = Effect.map(
       state.records.snapshotsOfTurnBefore(sessionId, started.id, folder),
       Option.getOrUndefined,
@@ -65,7 +66,7 @@ export const capturingBefore = (state: SendingState, sessionId: SessionId, folde
     if (isAwaited(earlier)) {
       const goesOn = yield* Effect.raceFirst(
         Effect.as(onceSettled(state, sessionId), true),
-        Effect.as(Effect.raceFirst(Deferred.await(stopAsked), reportsOver), false),
+        Effect.as(cancelled, false),
       );
       if (!goesOn) {
         return;
@@ -77,10 +78,10 @@ export const capturingBefore = (state: SendingState, sessionId: SessionId, folde
       after?._tag === "SnapshotTaken"
         ? yield* Effect.raceFirst(
             state.snapshots.earlierHeld({ folder, sessionId, turnId: started.id }, after),
-            Effect.as(Deferred.await(stopAsked), "stopped" as const),
+            Effect.as(cancelled, "cancelled" as const),
           )
         : null;
-    if (known !== "stopped") {
+    if (known !== "cancelled") {
       yield* started.captureBefore(known);
     }
   });

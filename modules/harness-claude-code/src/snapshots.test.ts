@@ -2504,7 +2504,25 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
       }),
   );
 
+  const holdingTheSecondCapture = [
+    `case " $* " in *" update-ref "*)`,
+    `  if [ -e "$folder/second" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
+    `  if [ -e "$folder/first" ]; then : > "$folder/second"; fi`,
+    `  : > "$folder/first";;`,
+    `esac`,
+    `exec "$realGit" "$@"`,
+  ].join("\n");
+
+  const holdingTheSecondLook = [
+    `case " $* " in *" --points-at="*)`,
+    `  if [ -e "$folder/looked" ]; then echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
+    `  : > "$folder/looked";;`,
+    `esac`,
+    `exec "$realGit" "$@"`,
+  ].join("\n");
+
   const whileAWakeTurnWaits = Effect.fnUntraced(function* (
+    holdingGit: string,
     meanwhileDoes: (waiting: {
       readonly endClaudeCode: Effect.Effect<unknown>;
       readonly follower: Follower;
@@ -2513,14 +2531,6 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
     }) => Effect.Effect<void>,
   ) {
     const folder = yield* repository(committed);
-    const holdingGit = [
-      `case " $* " in *" update-ref "*)`,
-      `  if [ -e "$folder/second" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
-      `  if [ -e "$folder/first" ]; then : > "$folder/second"; fi`,
-      `  : > "$folder/first";;`,
-      `esac`,
-      `exec "$realGit" "$@"`,
-    ].join("\n");
     const claudeCodeEnds = yield* Deferred.make<void>();
     const playback = replayRecording(backgroundCommand);
     const ending: AgentSdk = {
@@ -2567,6 +2577,7 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
       Effect.gen(function* () {
         let whileHeld: ReadonlyArray<Turn> = [];
         const { turns } = yield* whileAWakeTurnWaits(
+          holdingTheSecondCapture,
           Effect.fnUntraced(function* ({ endClaudeCode, follower, goOn, soFar }) {
             yield* endClaudeCode;
             while ((soFar()[2]?.end ?? null) === null) {
@@ -2586,11 +2597,38 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
   );
 
   it.effect(
+    "a Turn Claude Code started by itself ends with Claude Code's stream also while the `git` that looks for the ref of the one after the Turn before does not return, which ends with it, and has no Snapshot",
+    () =>
+      Effect.gen(function* () {
+        let endedAfter = -1;
+        const { turns } = yield* whileAWakeTurnWaits(
+          holdingTheSecondLook,
+          Effect.fnUntraced(function* ({ endClaudeCode, follower, soFar }) {
+            const from = yield* Clock.currentTimeMillis;
+            yield* endClaudeCode;
+            while ((soFar()[2]?.end ?? null) === null) {
+              yield* follower.next;
+            }
+            endedAfter = (yield* Clock.currentTimeMillis) - from;
+            assert.isFalse(hostRunsGit());
+          }),
+        );
+
+        assert.strictEqual(endedAfter, 0);
+        assert.isNotNull(turns[2]?.harnessStarted ?? null);
+        assert.strictEqual(turns[2]?.end?.reason, "failed");
+        assert.isNull(turns[2]?.snapshots ?? null);
+        assert.strictEqual(turns[1]?.snapshots?.after?._tag, "SnapshotTaken");
+      }),
+  );
+
+  it.effect(
     "a Turn Claude Code started by itself loses nothing of what Claude Code reports while it waits for the Turn before's second Snapshot, at which it then begins",
     () =>
       Effect.gen(function* () {
         let whileHeld: ReadonlyArray<Turn> = [];
         const { items, turns } = yield* whileAWakeTurnWaits(
+          holdingTheSecondCapture,
           Effect.fnUntraced(function* ({ follower, goOn, soFar }) {
             yield* TestClock.adjust("30 seconds");
             yield* follower.takeWaiting;
