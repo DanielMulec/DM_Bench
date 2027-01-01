@@ -1,8 +1,23 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseSync, Visitor } from "vite-plus";
 import { describe, expect, it } from "vite-plus/test";
 
 import { newShotNames } from "./shot-names.ts";
+
+const shotNamesIn = (code: string): ReadonlyArray<string | undefined> => {
+  const names: Array<string | undefined> = [];
+  new Visitor({
+    CallExpression: ({ arguments: [, name], callee }) => {
+      if (callee.type === "Identifier" && callee.name === "shoot") {
+        names.push(
+          name?.type === "Literal" && typeof name.value === "string" ? name.value : undefined,
+        );
+      }
+    },
+  }).visit(parseSync("shots.ts", code).program);
+  return names;
+};
 
 describe("the names of the shots", () => {
   it("are taken once each, and a second shot of one name is refused by that name", () => {
@@ -20,17 +35,32 @@ describe("the names of the shots", () => {
     expect(() => newShotNames().take("image-refused-21st")).not.toThrow();
   });
 
+  it("are read from every call, however it is written, and only from a literal", () => {
+    const code = `
+      await shoot(opened, "empty");
+      void shoot(
+        await openWindow("a, b"),
+        'sidebar-marks',
+      );
+      steps.map(() => shoot(opened, name));
+      await shoot(opened, \`plan-\${name}\`);
+      await shoot(opened);
+      // await shoot(opened, "01-old");
+    `;
+
+    expect(shotNamesIn(code)).toEqual(["empty", "sidebar-marks", undefined, undefined, undefined]);
+  });
+
   it("of `pnpm shots` stand literally in its calls, and are all different", () => {
-    const code = readFileSync(join(import.meta.dirname, "shots.browser.test.ts"), "utf8");
-    const calls = code.match(/\bawait shoot\(/gu) ?? [];
-    const literal = [...code.matchAll(/\bawait shoot\([^"]*, "(?<name>[^"]*)"\);/gu)];
+    const inCalls = shotNamesIn(
+      readFileSync(join(import.meta.dirname, "shots.browser.test.ts"), "utf8"),
+    );
     const names = newShotNames();
 
-    for (const { groups } of literal) {
-      names.take(groups?.["name"] ?? "");
+    expect(inCalls.length).toBeGreaterThan(0);
+    expect(inCalls).not.toContain(undefined);
+    for (const name of inCalls) {
+      names.take(name ?? "");
     }
-
-    expect(literal.length).toBeGreaterThan(0);
-    expect(literal).toHaveLength(calls.length);
   });
 });

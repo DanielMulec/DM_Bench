@@ -4,13 +4,18 @@ import { stderr, stdout } from "node:process";
 const journeysFile = "docs/agents/qa-journeys.md";
 const mostCharacters = 950;
 
-const journeyLine = /^- \*\*(?:J|[^*]+\*\* · )/u;
-const partsOfALine = /^- \*\*(?<id>[^*]*)\*\*(?: · (?<mode>[^·]*) · )?/u;
-const wellFormedId = /^J-(?:\d{3}|\d+[a-z]+)$/u;
-const idsNamed = /\bJ-\d\w*/gu;
+const lastBareNumber = 174;
+
+const likeAJourney = /^\s*(?:[-*+]\s+(?:\*\*)?|\*\*)J[-\d]|\*\* · | · [A-Za-z] · /u;
+const partsOfAJourney =
+  /^- \*\*(?<id>[^*]+)\*\* · (?<mode>[^·]*) · \*\*(?<title>[^*]+)\*\*(?<body>.*)$/u;
+const bareId = /^J-(?<number>\d{3})$/u;
+const letteredId = /^J-\d+[a-z]+$/u;
+const idsNamed = /\bJ-[\w-]+/gu;
 const codeSpans = /`[^`]*`/gu;
-const sourcePath = /^(?:packages|modules|programs|scripts)\/|\.test\.tsx?$/u;
+const markedExamples = /\(for example [^()]*\)/gu;
 const testPath = /\.test\.tsx?$/u;
+const words = /\p{L}/u;
 
 interface Line {
   readonly number: number;
@@ -19,7 +24,9 @@ interface Line {
 
 interface Journey extends Line {
   readonly id: string;
-  readonly mode: string | undefined;
+  readonly mode: string;
+  readonly title: string;
+  readonly body: string;
 }
 
 interface Fault {
@@ -27,21 +34,39 @@ interface Fault {
   readonly what: string;
 }
 
-const journeyIn = ({ number, text }: Line): ReadonlyArray<Journey> => {
-  const parts = journeyLine.test(text) ? partsOfALine.exec(text)?.groups : undefined;
+const journeyIn = ({ number, text }: Line): Journey | undefined => {
+  const parts = partsOfAJourney.exec(text)?.groups;
   return parts === undefined
-    ? []
-    : [{ number, text, id: parts["id"] ?? "", mode: parts["mode"]?.trim() }];
+    ? undefined
+    : {
+        number,
+        text,
+        id: parts["id"] ?? "",
+        mode: parts["mode"] ?? "",
+        title: parts["title"] ?? "",
+        body: parts["body"] ?? "",
+      };
+};
+
+const formFaults = (malformed: ReadonlyArray<Line>): ReadonlyArray<Fault> =>
+  malformed.map(({ number }) => ({
+    line: number,
+    what: 'This looks like a journey and is not in a journey\'s form: write "- **J-109a** · H · **Its title.** What the user does → what must then be seen.", with nothing before the "-".',
+  }));
+
+const isJourneyId = (id: string): boolean => {
+  const bare = Number(bareId.exec(id)?.groups?.["number"] ?? 0);
+  return letteredId.test(id) || (bare >= 1 && bare <= lastBareNumber);
 };
 
 const idFaults = (journeys: ReadonlyArray<Journey>): ReadonlyArray<Fault> => {
   const first = new Map<string, number>();
   return journeys.flatMap(({ id, number }) => {
-    if (!wellFormedId.test(id)) {
+    if (!isJourneyId(id)) {
       return [
         {
           line: number,
-          what: `"${id}" is no journey id: write J- and the ticket's number with a letter, such as J-109a; only the journeys from before that rule have three digits alone.`,
+          what: `"${id}" is no journey id: write J- and the ticket's number with a letter, such as J-109a; only the journeys from before that rule, J-001 to J-${lastBareNumber}, have a number alone.`,
         },
       ];
     }
@@ -54,26 +79,28 @@ const idFaults = (journeys: ReadonlyArray<Journey>): ReadonlyArray<Fault> => {
   });
 };
 
-const withoutExamples = (text: string): string => text.replaceAll(codeSpans, "");
+const withoutExamples = (text: string): string =>
+  text.replaceAll(markedExamples, (example) => example.replaceAll(codeSpans, ""));
 
 const referenceFaults = (
-  lines: ReadonlyArray<Line>,
+  around: ReadonlyArray<Line>,
   journeys: ReadonlyArray<Journey>,
 ): ReadonlyArray<Fault> => {
   const defined = new Set(journeys.map(({ id }) => id));
-  const ofJourneys = new Set(journeys.map(({ number }) => number));
-  return lines.flatMap(({ number, text }) => {
-    const read = ofJourneys.has(number) ? text.replace(partsOfALine, "") : withoutExamples(text);
-    return [...new Set(read.match(idsNamed))].flatMap((id) =>
+  const faultsIn = (number: number, referenceText: string) =>
+    [...new Set(referenceText.match(idsNamed))].flatMap((id) =>
       defined.has(id)
         ? []
         : [{ line: number, what: `${id} is named, but no journey has that id.` }],
     );
-  });
+  return [
+    ...around.flatMap(({ number, text }) => faultsIn(number, withoutExamples(text))),
+    ...journeys.flatMap(({ body, number, title }) => faultsIn(number, `${title} ${body}`)),
+  ];
 };
 
-const modeFaults = ({ id, mode, number, text }: Journey): ReadonlyArray<Fault> => {
-  if (mode === undefined || !["H", "V", "I", "T"].includes(mode)) {
+const modeFaults = ({ body, id, mode, number }: Journey): ReadonlyArray<Fault> => {
+  if (!["H", "V", "I", "T"].includes(mode)) {
     return [
       {
         line: number,
@@ -81,24 +108,31 @@ const modeFaults = ({ id, mode, number, text }: Journey): ReadonlyArray<Fault> =
       },
     ];
   }
-  return mode === "T" || text.includes("→")
+  const outcomes = body.split("→").slice(1);
+  return mode === "T" || (outcomes.length > 0 && outcomes.every((outcome) => words.test(outcome)))
     ? []
-    : [{ line: number, what: `${id} has no "→" with what must then be seen.` }];
+    : [{ line: number, what: `${id} has no "→" with what must then be seen after its title.` }];
 };
 
-const pathFaults = (
-  { id, mode, number, text }: Journey,
+const testFileFaults = (
+  { body, id, mode, number, title }: Journey,
   isFile: (path: string) => boolean,
 ): ReadonlyArray<Fault> => {
-  const paths = (text.match(codeSpans) ?? [])
+  const testFiles = (`${title} ${body}`.match(codeSpans) ?? [])
     .map((span) => span.slice(1, -1))
-    .filter((span) => sourcePath.test(span));
-  const missing = paths
-    .filter((path) => !isFile(path))
-    .map((path) => ({ line: number, what: `${id} names ${path}, which is no file here.` }));
-  return mode === "T" && !paths.some((path) => testPath.test(path))
-    ? [{ line: number, what: `${id} is for tests only and names no test file.` }, ...missing]
-    : missing;
+    .filter((span) => testPath.test(span));
+  const reason = body.replaceAll(codeSpans, "").replaceAll(/\band\b/gu, "");
+  return [
+    ...(mode === "T" && testFiles.length === 0
+      ? [{ line: number, what: `${id} is for tests only and names no test file.` }]
+      : []),
+    ...(mode === "T" && !words.test(reason)
+      ? [{ line: number, what: `${id} is for tests only and does not say why it is not run live.` }]
+      : []),
+    ...testFiles
+      .filter((path) => !isFile(path))
+      .map((path) => ({ line: number, what: `${id} names ${path}, which is no file here.` })),
+  ];
 };
 
 const lengthFaults = ({ id, number, text }: Journey): ReadonlyArray<Fault> =>
@@ -116,15 +150,19 @@ export const faultsInJourneys = (
   isFile: (path: string) => boolean,
 ): ReadonlyArray<Fault> => {
   const lines = markdown.split("\n").map((text, at) => ({ number: at + 1, text }));
-  const journeys = lines.flatMap(journeyIn);
-  if (journeys.length === 0) {
+  const journeys = lines.flatMap((line) => journeyIn(line) ?? []);
+  const others = lines.filter((line) => journeyIn(line) === undefined);
+  const malformed = others.filter(({ text }) => likeAJourney.test(text));
+  const around = others.filter(({ text }) => !likeAJourney.test(text));
+  if (journeys.length === 0 && malformed.length === 0) {
     return [{ line: 1, what: "No journey was found." }];
   }
   return [
+    ...formFaults(malformed),
     ...idFaults(journeys),
-    ...referenceFaults(lines, journeys),
+    ...referenceFaults(around, journeys),
     ...journeys.flatMap(modeFaults),
-    ...journeys.flatMap((journey) => pathFaults(journey, isFile)),
+    ...journeys.flatMap((journey) => testFileFaults(journey, isFile)),
     ...journeys.flatMap(lengthFaults),
   ].toSorted((one, other) => one.line - other.line);
 };
