@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { ChangedLine, ChangeHunk, FileLines, TurnChangeLines } from "../shapes.ts";
 import type { ChangedFile, SnapshotTaken, TurnChanges } from "../shapes.ts";
-import { gitReadingAtMost } from "./git.ts";
+import { gitReadingAtMost, textIn } from "./git.ts";
 import type { Printed } from "./git.ts";
 
 // The limits of spec 4 (#63): 2,000 lines or 100,000 characters a file, 5 MB an answer.
@@ -147,17 +147,9 @@ const readPatch = (patch: string, whole: boolean): PatchRead => {
     : { held: "unread" };
 };
 
-const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
-
-// A patch read in part ends at its last whole line; a text DM Bench cannot decode as UTF-8
-// (https://encoding.spec.whatwg.org/#utf-8-decoder) is not read.
 const patchText = ({ out, whole }: Printed): string | undefined => {
-  const end = whole ? out.length : out.lastIndexOf(0x0a) + 1;
-  try {
-    return strictUtf8.decode(out.subarray(0, end));
-  } catch {
-    return undefined;
-  }
+  const endOfItsLastWholeLine = whole ? out.length : out.lastIndexOf(0x0a) + 1;
+  return textIn(out.subarray(0, endOfItsLastWholeLine));
 };
 
 // A blank line kept as it was prints as a space, not as nothing

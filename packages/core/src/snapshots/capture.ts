@@ -4,7 +4,7 @@ import { copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { SessionId, TurnId } from "../shapes.ts";
-import { git, recordsOf, unreadable } from "./git.ts";
+import { git, isObjectId, recordsOf, unreadable } from "./git.ts";
 import type { GitFailed, GitRun } from "./git.ts";
 import { filtersOf, repositoryOf, whereNoRepository } from "./repository.ts";
 
@@ -30,11 +30,9 @@ const refsOfSession = (sessionId: SessionId) => `refs/dm-bench/snapshots/${sessi
 const refOf = ({ sessionId, side, turnId }: Omit<SnapshotPlace, "folder">): string =>
   `${refsOfSession(sessionId)}${turnId}/${side}`;
 
-const objectId = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
-
 const objectIdOf = (args: ReadonlyArray<string>, printed: string) => {
   const id = printed.endsWith("\n") ? printed.slice(0, -1) : printed;
-  return objectId.test(id) ? Effect.succeed(id) : Effect.fail(unreadable(args, printed));
+  return isObjectId(id) ? Effect.succeed(id) : Effect.fail(unreadable(args, printed));
 };
 
 const objectIdPrinted = (folder: string, args: ReadonlyArray<string>, run: GitRun = {}) =>

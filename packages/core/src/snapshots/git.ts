@@ -26,6 +26,21 @@ export const recordsOf = (
     : Effect.fail(unreadable(args, printed));
 };
 
+const objectId = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u;
+
+export const isObjectId = (text: string) => objectId.test(text);
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+
+// Text DM Bench cannot decode as UTF-8 (https://encoding.spec.whatwg.org/#utf-8-decoder) is none.
+export const textIn = (bytes: Uint8Array): string | undefined => {
+  try {
+    return strictUtf8.decode(bytes);
+  } catch {
+    return undefined;
+  }
+};
+
 // A capture writes objects and DM Bench's own ref alone; `update-ref` runs the
 // `reference-transaction` hook (https://git-scm.com/docs/githooks#_reference_transaction).
 const settings = [
@@ -220,3 +235,19 @@ export const gitReadingAtMost = (
   args: ReadonlyArray<string>,
   bytes: number,
 ): Effect.Effect<Printed, GitFailed> => runGit(folder, args, {}, bytes);
+
+// With `--parents`, `rev-list` prints each commit's parents after it on its line, and else the
+// commit alone (https://git-scm.com/docs/git-rev-list#_commit_formatting).
+export const commitsListed = Effect.fnUntraced(function* (
+  folder: string,
+  args: ReadonlyArray<string>,
+  revisions: ReadonlyArray<string> = [],
+) {
+  const listing = ["rev-list", ...args];
+  const input = revisions.map((revision) => `${revision}\n`).join("");
+  const printed = yield* git(folder, listing, { input });
+  const rows = (yield* recordsOf(listing, printed, "\n")).map((line) => line.split(" "));
+  return rows.flat().every(isObjectId)
+    ? new Map(rows.map(([commit = "", ...parents]) => [commit, parents]))
+    : yield* unreadable(listing, printed);
+});

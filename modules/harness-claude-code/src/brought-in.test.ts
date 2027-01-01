@@ -45,10 +45,10 @@ const withUpstream = Effect.fnUntraced(function* (folder: string) {
   gitIn(folder, "remote", "set-head", "origin", "main");
   gitIn(beside, "clone", "--quiet", remote, theirs);
   return {
-    gets: (files: Files, git = gitIn) => {
+    gets: (files: Files, git = gitIn, branch = "main") => {
       gitIn(theirs, "pull", "--quiet", "--ff-only");
       commit(theirs, files, git);
-      gitIn(theirs, "push", "--quiet");
+      gitIn(theirs, "push", "--quiet", "origin", `HEAD:refs/heads/${branch}`);
     },
   };
 });
@@ -132,6 +132,42 @@ describe("the files Git brought in during a Turn", () => {
         ]);
         assert.deepStrictEqual(totalsOf(turn), [3, 4, 0]);
       }),
+  );
+
+  for (const { from, upstreamsBranch } of [
+    { from: "the upstream's branch", upstreamsBranch: "main" },
+    { from: "a branch whose name holds U+FFFD", upstreamsBranch: "\uFFFD" },
+  ]) {
+    it.effect(`of a fetch and a fast-forward to ${from} are not in its list`, () =>
+      Effect.gen(function* () {
+        const { folder, upstream } = yield* repositoryWithUpstream;
+
+        const { turn } = yield* turnIn(folder, () => {
+          upstream.gets({ "theirs.txt": "theirs\n" }, gitIn, upstreamsBranch);
+          gitIn(folder, "fetch", "--quiet");
+          gitIn(folder, "merge", "--quiet", "--ff-only", `origin/${upstreamsBranch}`);
+          commit(folder, { "mine.txt": "mine\n" });
+        });
+
+        assert.deepStrictEqual(pathsOf(turn), ["mine.txt"]);
+      }),
+    );
+  }
+
+  it.effect("are not in its list either where only the logs of remote-tracking refs are kept", () =>
+    Effect.gen(function* () {
+      const { folder, upstream } = yield* repositoryWithUpstream;
+
+      const { turn } = yield* turnIn(folder, () => {
+        upstream.gets({ "theirs.txt": "theirs\n" });
+        pull(folder);
+        write(folder, { "n.txt": "new\n" });
+        rmSync(join(folder, ".git", "logs", "HEAD"));
+        rmSync(join(folder, ".git", "logs", "refs", "heads"), { recursive: true });
+      });
+
+      assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+    }),
   );
 
   it.effect("leave an empty list where the Turn did nothing but pull", () =>
@@ -250,6 +286,11 @@ describe("a commit made here that a fetch brought back", () => {
       commit(folder, { "mine.txt": "mine\n" });
       gitIn(folder, "push", "--quiet");
     },
+    "the Working Folder and amended there": (folder: string) => {
+      commit(folder, { "mine.txt": "mine\n" });
+      gitIn(folder, "commit", "--quiet", "--amend", "--message", "Amended");
+      gitIn(folder, "push", "--quiet");
+    },
     "a worktree on a branch, which is gone since": (folder: string, worktree: string) => {
       gitIn(folder, "worktree", "add", "--quiet", "-b", "beside", worktree);
       commit(worktree, { "mine.txt": "mine\n" });
@@ -274,6 +315,34 @@ describe("a commit made here that a fetch brought back", () => {
           upstream.gets({ "theirs.txt": "theirs\n" });
           pull(folder);
         });
+
+        assert.deepStrictEqual(pathsOf(turn), ["mine.txt"]);
+      }),
+    );
+  }
+
+  for (const { kind, names } of [
+    { kind: "remote-tracking ref", names: "refs/remotes" },
+    { kind: "branch", names: "refs/heads" },
+  ]) {
+    it.effect(`is listed, and what came with it is not, where a ${kind}'s name is no UTF-8`, () =>
+      Effect.gen(function* () {
+        const { folder, upstream } = yield* repositoryWithUpstream;
+        const worktree = join(yield* throwawayFolder("dm-bench-snapshot-worktree-"), "linked");
+        const git = [
+          `case "$*" in *for-each-ref*--contains*" ${names}") printf '${names}/\\377\\n'; exit 0;; esac`,
+          `exec "$realGit" "$@"`,
+        ].join("\n");
+
+        const { turn } = yield* withGit(git, () =>
+          Effect.scoped(
+            turnIn(folder, () => {
+              madeIn["a worktree on a branch, which is gone since"](folder, worktree);
+              upstream.gets({ "theirs.txt": "theirs\n" });
+              pull(folder);
+            }),
+          ),
+        );
 
         assert.deepStrictEqual(pathsOf(turn), ["mine.txt"]);
       }),
@@ -345,9 +414,8 @@ describe("every file is listed after a pull", () => {
     return turn;
   });
 
-  // Every Snapshot made before #122 is a commit without a parent.
   for (const which of ["before", "after"]) {
-    it.effect(`where the Snapshot ${which} the Turn holds no \`HEAD\``, () =>
+    it.effect(`where the Snapshot ${which} the Turn holds no \`HEAD\`, and no more is asked`, () =>
       Effect.gen(function* () {
         const withoutItsParent = [
           `case "$*" in *commit-tree*"Side: ${which}"*)`,
@@ -355,32 +423,80 @@ describe("every file is listed after a pull", () => {
           `    shift`,
           `    if [ "$arg" = -p ]; then skip=1; elif [ -n "$skip" ]; then skip=; else set -- "$@" "$arg"; fi`,
           `  done;;`,
+          `*..* | *--name-only*) echo >> "$folder/called";;`,
           `esac`,
           `exec "$realGit" "$@"`,
         ].join("\n");
 
-        const turn = yield* withGit(withoutItsParent, () => Effect.scoped(pulling()));
+        const { asked, turn } = yield* withGit(withoutItsParent, (wrapper) =>
+          Effect.map(Effect.scoped(pulling()), (ended) => ({
+            asked: callsNotedIn(wrapper),
+            turn: ended,
+          })),
+        );
 
         assert.deepStrictEqual(pathsOf(turn), ["n.txt", "theirs.txt"]);
+        assert.strictEqual(asked, 0);
       }),
     );
   }
 
-  for (const [which, fails] of [
-    ["Git's logs", "--walk-reflogs"],
-    ["the refs that hold a pulled commit", "for-each-ref --format=%(refname) --contains"],
-    ["the commits `HEAD` gained", "rev-list --parents"],
-    ["the files of a Snapshot that were not committed", "diff-tree*--name-only"],
-  ] as const) {
-    it.effect(`where ${which} cannot be read`, () =>
+  const snapshots = `*"rev-list --no-walk"*`;
+  const gained = `*"rev-list --parents"*`;
+  const remoteLogs = `*--walk-reflogs*--ignore-missing*`;
+  const everyHeadsLog = `*--walk-reflogs*--all*`;
+  const printed = `"$realGit" "$@"`;
+  for (const { calls, does, what } of [
+    { what: "Git fails to read its logs", calls: `*--walk-reflogs*`, does: "false" },
+    { what: "Git fails to list the refs", calls: `*for-each-ref*--contains*`, does: "false" },
+    { what: "Git fails to list the commits `HEAD` gained", calls: gained, does: "false" },
+    { what: "Git fails to compare files", calls: `*diff-tree*--name-only*`, does: "false" },
+    {
+      what: "a Snapshot is listed with what is no date",
+      calls: snapshots,
+      does: `${printed} | sed 's/^/+/'`,
+    },
+    {
+      what: "another commit is listed for a Snapshot",
+      calls: snapshots,
+      does: `${printed} | sed -E 's/^([0-9]+) [0-9a-f]+/\\1 ${"0".repeat(40)}/'`,
+    },
+    {
+      what: "a Snapshot is listed with more than ids",
+      calls: snapshots,
+      does: `${printed} | sed 's/$/ more/'`,
+    },
+    {
+      what: "more is listed than the two Snapshots",
+      calls: snapshots,
+      does: `${printed}; echo more`,
+    },
+    {
+      what: "a commit `HEAD` gained is listed with more than ids",
+      calls: gained,
+      does: `${printed} | sed 's/$/ more/'`,
+    },
+    {
+      what: "a log's line holds no reason",
+      calls: everyHeadsLog,
+      does: `${printed}; echo ${"0".repeat(40)}`,
+    },
+    {
+      what: "a log's line holds more than a commit and a reason",
+      calls: remoteLogs,
+      does: `${printed} | perl -pe 's/$/\\0more/'`,
+    },
+    {
+      what: "a log's line names no commit",
+      calls: everyHeadsLog,
+      does: `${printed}; printf 'none\\0commit: more\\n'`,
+    },
+  ]) {
+    it.effect(`where ${what}`, () =>
       Effect.gen(function* () {
-        const pattern = fails
-          .split("*")
-          .map((part) => `"${part}"`)
-          .join("*");
-        const failing = `case "$*" in *${pattern}*) exit 1;; esac\nexec "$realGit" "$@"`;
+        const spoiling = `case "$*" in ${calls}) ${does}; exit;; esac\nexec "$realGit" "$@"`;
 
-        const turn = yield* withGit(failing, () => Effect.scoped(pulling()));
+        const turn = yield* withGit(spoiling, () => Effect.scoped(pulling()));
 
         assert.deepStrictEqual(pathsOf(turn), ["n.txt", "theirs.txt"]);
       }),
@@ -417,20 +533,13 @@ describe("every file is listed after a pull", () => {
       }),
   );
 
-  for (const [which, removed] of [
-    ["no log is kept", ["logs"]],
-    ["only the logs of remote-tracking refs are kept", ["logs/HEAD", "logs/refs/heads"]],
-  ] as const) {
-    it.effect(`where ${which}`, () =>
-      Effect.gen(function* () {
-        const turn = yield* pulling((folder) => {
-          for (const log of removed) {
-            rmSync(join(folder, ".git", log), { recursive: true });
-          }
-        });
+  it.effect("where no log is kept", () =>
+    Effect.gen(function* () {
+      const turn = yield* pulling((folder) => {
+        rmSync(join(folder, ".git", "logs"), { recursive: true });
+      });
 
-        assert.deepStrictEqual(pathsOf(turn), ["n.txt", "theirs.txt"]);
-      }),
-    );
-  }
+      assert.deepStrictEqual(pathsOf(turn), ["n.txt", "theirs.txt"]);
+    }),
+  );
 });

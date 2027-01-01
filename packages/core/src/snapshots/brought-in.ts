@@ -4,13 +4,18 @@ import type { SnapshotTaken } from "../shapes.ts";
 import { treeBelow } from "./capture.ts";
 import { commitsMadeHere } from "./commits-made-here.ts";
 import type { MovedHead } from "./commits-made-here.ts";
-import { git, recordsOf } from "./git.ts";
+import { commitsListed, git, isObjectId, recordsOf, unreadable } from "./git.ts";
 import { diffOptions } from "./list.ts";
 import { repositoryOf } from "./repository.ts";
 
 // `rev-list --parents --timestamp` prints a commit's date, its id and its parents
 // (https://git-scm.com/docs/git-rev-list#_commit_formatting).
-const snapshotWithHead = /^(\d+) [0-9a-f]+ ([0-9a-f]+)(?: |$)/u;
+const readSnapshot = (line: string, { commit }: SnapshotTaken) => {
+  const [madeAt = "", id, ...parents] = line.split(" ");
+  return /^\d+$/u.test(madeAt) && id === commit && parents.every(isObjectId)
+    ? { madeAt, head: parents[0] }
+    : undefined;
+};
 
 const movedHeadBetween = Effect.fnUntraced(function* (
   folder: string,
@@ -19,12 +24,15 @@ const movedHeadBetween = Effect.fnUntraced(function* (
 ) {
   const listing = ["rev-list", "--no-walk=unsorted", "--parents", "--timestamp"];
   const printed = yield* git(folder, [...listing, before.commit, after.commit, "--"]);
-  const lines = yield* recordsOf(listing, printed, "\n");
-  const [, since, from] = snapshotWithHead.exec(lines[0] ?? "") ?? [];
-  const [, , to] = snapshotWithHead.exec(lines[1] ?? "") ?? [];
-  return since === undefined || from === undefined || to === undefined || from === to
+  const [first = "", second = "", ...more] = yield* recordsOf(listing, printed, "\n");
+  const [start, end] = [readSnapshot(first, before), readSnapshot(second, after)];
+  if (start === undefined || end === undefined || more.length > 0) {
+    return yield* unreadable(listing, printed);
+  }
+  const [from, to] = [start.head, end.head];
+  return from === undefined || to === undefined || from === to
     ? null
-    : ({ since, from, to } satisfies MovedHead);
+    : ({ since: start.madeAt, from, to } satisfies MovedHead);
 });
 
 const pathsPrinted = Effect.fnUntraced(function* (
@@ -46,10 +54,8 @@ const uncommittedIn = Effect.fnUntraced(function* (
   return yield* pathsPrinted(folder, [committed, commit]);
 });
 
-const commitsLeftBehind = Effect.fnUntraced(function* (folder: string, { from, to }: MovedHead) {
-  const listing = ["rev-list", `${to}..${from}`, "--"];
-  return yield* recordsOf(listing, yield* git(folder, listing), "\n");
-});
+const commitsLeftBehind = (folder: string, { from, to }: MovedHead) =>
+  Effect.map(commitsListed(folder, [`${to}..${from}`, "--"]), (commits) => [...commits.keys()]);
 
 // `-m` compares a merge with each of its parents, so that none of its files is missed, and `--root`
 // a commit without a parent with nothing (https://git-scm.com/docs/git-diff-tree).
