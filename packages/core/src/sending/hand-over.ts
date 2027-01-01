@@ -22,10 +22,6 @@ const forgetUnlessOwedAnew = (
     }
   });
 
-/**
- * Handing a message to a Harness, as the start of a Turn or into a running one, by the message's
- * id: it is lost with the stream that was to take it.
- */
 export const handingOver = (
   state: Pick<SendingState, "owedMessages" | "taking">,
   owedWork: OwedWork["Service"],
@@ -62,14 +58,9 @@ export const handingOver = (
   return kind;
 };
 
-/** Puts the hand-over of a message on the list, inside the transaction that saves the message. */
 export const oweHandOver = (state: SendingState, sessionId: SessionId, message: SessionItemId) =>
   state.owedWork.owe(sessionId, state.handingOver.owes({ message }));
 
-/**
- * Puts the hand-overs of messages on the list anew, in their order and in place of what it still
- * holds of them, inside a transaction.
- */
 export const oweHandOversAnew = (
   state: SendingState,
   sessionId: SessionId,
@@ -82,10 +73,6 @@ export const oweHandOversAnew = (
     { discard: true },
   );
 
-/**
- * Has the list hand over messages just saved as owed, their stream set to them. Run under the
- * permit of `taking`.
- */
 export const handOverNext = (
   state: SendingState,
   sessionId: SessionId,

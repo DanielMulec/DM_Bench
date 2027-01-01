@@ -51,10 +51,6 @@ const decodeCompaction = Schema.decodeUnknownOption(
   }),
 );
 
-/**
- * A conversation whose title is to be read, and what settles once the user stops the Turn
- * meanwhile, which gives the read up.
- */
 export interface TitleToRead {
   readonly conversation: string;
   readonly stopped: Promise<void>;
@@ -67,11 +63,6 @@ const opensATurn = (message: SDKMessage): boolean =>
   ((message.type === "assistant" || message.type === "stream_event") &&
     message.parent_tool_use_id === null);
 
-/**
- * Reads Claude Code's messages along one stream into reports of the Harness Contract: of the Turn
- * whose user message has the id `messageId`, of each Turn after it, and of the Turns Claude Code
- * starts by itself while none runs. It passes over a message with no kind of Session Item.
- */
 export class Translation {
   readonly #messageId: string;
   readonly #toolCalls = new ToolCalls();

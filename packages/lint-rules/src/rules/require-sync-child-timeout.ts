@@ -67,10 +67,6 @@ const isBounded = (options: ESTree.Node | undefined): boolean => {
 
 type SyncCall = { readonly name: string; readonly callee: ESTree.Node };
 
-/**
- * Each `execFileSync`, `spawnSync` and `execSync` of `node:child_process` is given a `timeout`.
- * Options the rule cannot see into, a variable or a spread, pass.
- */
 export const requireSyncChildTimeout = defineRule({
   meta: {
     type: "problem",

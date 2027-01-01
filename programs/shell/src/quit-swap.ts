@@ -61,10 +61,6 @@ const swapReadyIn = (given: {
     : `the new copy in ${ready} was not swapped in: ${swapFailureText(swap, app)}.`;
 };
 
-/**
- * At the end of an ordinary quit of a packaged Shell, swaps in the complete new copy that waits
- * beside its own app. Returns the line for the log, or undefined when nothing waits; never throws.
- */
 export const swapAtQuit = (given: {
   readonly packaged: boolean;
   readonly afterFailure: boolean;
@@ -81,7 +77,6 @@ export const swapAtQuit = (given: {
   }
 };
 
-/** At the start of a packaged Shell, removes the copies replaced beside its own app. */
 export const cleanUpAtStart = async (given: {
   readonly packaged: boolean;
   readonly executable: string;

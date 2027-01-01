@@ -1,8 +1,3 @@
-/**
- * The names of the messages that travel between the Window's page and the Shell. The preload
- * sends the host address, the folder picker and a notification to show for the channel it
- * offers, and the Shell answers them; the Shell sends the other two by itself.
- */
 export const channelMessages = {
   hostAddress: "dm-bench:host-address",
   pickFolder: "dm-bench:pick-folder",

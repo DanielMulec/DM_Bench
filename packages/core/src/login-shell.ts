@@ -84,7 +84,6 @@ interface Capture {
   readonly fiber: Fiber.Fiber<void>;
 }
 
-/** The Host's environment as the user's login shell gave it, for the Harness to start with. */
 export interface ShellEnvironment extends AdapterHost {
   /** Ends once the first capture has, at once after it; the capture's limit bounds the wait. */
   readonly ready: Effect.Effect<void>;
@@ -92,7 +91,6 @@ export interface ShellEnvironment extends AdapterHost {
   readonly readyWait: () => Effect.Effect<void> | null;
 }
 
-/** Starts the first capture in the background, in the scope, whose close ends every capture. */
 export const startShellEnvironment = Effect.fnUntraced(function* (
   shell: LoginShell,
 ): Effect.fn.Return<ShellEnvironment, never, Scope.Scope> {
@@ -155,7 +153,6 @@ export const startShellEnvironment = Effect.fnUntraced(function* (
   };
 });
 
-/** The adapter, asking what it offers and making titles only once the environment is ready. */
 export const startingWhenReady = (
   adapter: HarnessAdapter,
   environment: ShellEnvironment,

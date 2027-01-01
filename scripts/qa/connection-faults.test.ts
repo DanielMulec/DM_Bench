@@ -1,4 +1,3 @@
-/** The faults in real Chromium, on a page whose WebSockets reach a stand-in for the Host. */
 import { chromium } from "playwright";
 import type { Browser, Page, WebSocketRoute } from "playwright";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -8,7 +7,6 @@ import type { ConnectionFaults } from "./connection-faults.ts";
 
 const connection = "ws://127.0.0.1:9/connection";
 
-/** Has a socket in the page as `socket`, and what it was told as `told`. */
 const connecting = `new Promise((settle) => {
   globalThis.told = [];
   globalThis.socket = new WebSocket("${connection}");
@@ -27,7 +25,6 @@ let host: WebSocketRoute | undefined;
 let heard: Array<unknown> = [];
 
 const told = () => page.evaluate<unknown>("globalThis.told");
-/** Has the page send the messages, and waits until the stand-in has them. */
 const sends = async (...messages: ReadonlyArray<object>) => {
   const before = heard.length;
   await page.evaluate(`socket.send(${JSON.stringify(JSON.stringify(messages))})`);

@@ -70,10 +70,6 @@ const withoutTheNoticeTurn: PlaybackOptions = {
   edit: (lines) => lines.slice(0, lines.findIndex((line) => isLiveSet(line, true)) + 1),
 };
 
-/**
- * Leaves out Claude Code's own Turn for the command's notice, as when the user's message
- * overtook it.
- */
 const endingBeforeTheSecondMessage: PlaybackOptions = {
   edit: (lines) => {
     const ends = lines.filter(isTaskEnd);
@@ -85,7 +81,6 @@ const endingBeforeTheSecondMessage: PlaybackOptions = {
   },
 };
 
-/** The recording up to the second Turn's start, then an interrupt Claude Code never answers. */
 const silentAfterTheInterrupt: PlaybackOptions = {
   edit: (lines) => {
     const second = lines.flatMap((line, place) => ("in" in line ? [place] : []))[1] ?? 0;
@@ -105,7 +100,6 @@ const silentAfterTheInterrupt: PlaybackOptions = {
   },
 };
 
-// The time Claude Code reported the command started, on the clock of a query started at 0.
 const recordedTaskStart = readRecording(recording).flatMap((entry) =>
   "out" in entry && entry.out.type === "system" && entry.out.subtype === "task_started"
     ? [entry.t]
@@ -314,7 +308,6 @@ describe("a background command in the Claude Code Harness Adapter", () => {
         const sessionId = yield* startSession(client, recording);
         yield* send(client, sessionId, startsTheCommand);
         yield* playUntilHeld(client, sessionId, turnsEnded(1));
-        // The title made for the first message reached the query while the first Turn ran.
         yield* client.RenameSession({ sessionId, title: "Waiting on a sleep" });
         const named = yield* playback.namesUpTo(3);
         const taskOpenWhenNamed = tasksIn(yield* wholeOf(client, sessionId))[0]?.closing;
@@ -484,7 +477,6 @@ describe("a background command in the Claude Code Harness Adapter", () => {
 const stopped = "background-task-stopped";
 const [startsTwoAndWrites = "", writesNotes = ""] = recordedMessages(stopped);
 
-/** Claude Code's line at the end of each task of the recording, in the recording's order. */
 const taskNotificationSummaries = (played: string) =>
   readRecording(played).flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "task_notification"
@@ -494,8 +486,6 @@ const taskNotificationSummaries = (played: string) =>
 
 const stoppedSummaries = taskNotificationSummaries(stopped);
 
-// The recording of a Turn stopped while a subagent and a command it started run in the background,
-// and a message after it.
 const turnStopped = "background-turn-stopped";
 const [startsBothAndCounts = "", afterTheStop = ""] = recordedMessages(turnStopped);
 
@@ -504,7 +494,6 @@ const turnStoppedSummaries = taskNotificationSummaries(turnStopped);
 const requestsIn = (held: Held, turnId: string | undefined) =>
   held.items.filter((item) => item.turnId === turnId && item.content._tag === "HarnessRequest");
 
-/** Plays the recording of the tasks the user stopped until its Turn asks, and allows that. */
 const allowingTheWrite = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -522,23 +511,17 @@ const allowingTheWrite = Effect.fnUntraced(function* (
   return yield* playUntilHeld(client, sessionId, turnsEnded(turns));
 });
 
-/**
- * Plays the recording of the tasks the user stopped through its first Turn, which starts two
- * commands in the background and asks to write a file under "Ask for approval", allowed.
- */
 const firstTurnOfTheStops = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   yield* send(client, sessionId, startsTwoAndWrites);
   return yield* allowingTheWrite(client, sessionId, 1);
 });
 
-/** Plays both Turns of the recording of the tasks the user stopped; the two commands run on. */
 const turnsOfTheStops = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   yield* firstTurnOfTheStops(client, sessionId);
   yield* send(client, sessionId, writesNotes);
   return yield* allowingTheWrite(client, sessionId, 2);
 });
 
-/** Notes each message handed in as it is handed in, before the recording takes it. */
 const refusingTheMode = (sdk: AgentSdk) => {
   const handedIn: Array<unknown> = [];
   const gate = Deferred.makeUnsafe<void>();

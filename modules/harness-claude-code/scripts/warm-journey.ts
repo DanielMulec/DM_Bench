@@ -25,7 +25,6 @@ const warmMessages = [
   "What was the code word I asked you to remember? Reply with that word only.",
 ] as const;
 
-/** What the journey saw of Claude Code's processes. */
 export interface WarmResult {
   readonly updates: ReadonlyArray<SessionUpdate>;
   /** Claude Code itself, once each Turn had ended, by the Turn's place. */
@@ -65,11 +64,6 @@ const sendAndAwait = Effect.fnUntraced(function* (
   return claudeItself();
 });
 
-/**
- * Sends `warmMessages` in one Session on the Harness behind `sdk`, with Project Trust off: the
- * third after `idleFor` of real time, the fourth after the journey ended Claude Code's process,
- * found as a child of this process, which runs the Host, by its id. It spends the user's usage.
- */
 export const liveWarmJourney = Effect.fn("liveWarmJourney")(function* (
   sdk: AgentSdk,
   idleFor: Duration.Duration,

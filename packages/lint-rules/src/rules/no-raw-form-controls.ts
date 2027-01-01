@@ -38,11 +38,6 @@ const mayBeAChoice = (element: ESTree.JSXOpeningElement): boolean => {
   return type === undefined || choiceTypes.has(type);
 };
 
-/**
- * A control of the Window comes from `@dm-bench/ui`, in Variant A's look (#10): outside
- * `packages/ui` no raw `<select>`, checkbox or radio is drawn, nor an `<input>` whose type is
- * not written out, through a value or a spread, and so may be one.
- */
 export const noRawFormControls = defineRule({
   meta: {
     type: "problem",

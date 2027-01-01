@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 
-/** A process as `ps` listed it; its id and start time tell it from a later process of that id. */
 export interface SeenProcess {
   readonly pid: number;
   readonly started: string;
@@ -40,10 +39,6 @@ const rowOf = (line: string): ProcessRow => {
   };
 };
 
-/**
- * Every process of the machine now, read within `limitMillis`. Fails when `ps` fails, takes
- * longer or prints a line it cannot read.
- */
 export const readProcesses = async (
   limitMillis = psLimitMillis,
 ): Promise<ReadonlyArray<ProcessRow>> => {
@@ -63,11 +58,8 @@ export const readProcesses = async (
   return rows;
 };
 
-/**
- * Adds to `seen` the root, when named, and every process below it or below a process seen
- * before. A process whose parent ended gets another parent:
- * https://pubs.opengroup.org/onlinepubs/9799919799/functions/_exit.html
- */
+// A process whose parent ended gets another parent:
+// https://pubs.opengroup.org/onlinepubs/9799919799/functions/_exit.html
 export const addDescendants = (
   rows: ReadonlyArray<ProcessRow>,
   root: number | undefined,
@@ -91,13 +83,11 @@ export const addDescendants = (
   }
 };
 
-/** The processes of `seen` that still run, a zombie left out. */
 export const stillRunning = (
   rows: ReadonlyArray<ProcessRow>,
   seen: ReadonlyMap<string, SeenProcess>,
 ): ReadonlyArray<SeenProcess> => rows.filter((row) => !row.zombie && seen.has(identityOf(row)));
 
-/** Whether a signal failed because its process had ended. */
 export const hasEndedAlready = (error: unknown): boolean =>
   error instanceof Error && "code" in error && error.code === "ESRCH";
 
@@ -111,16 +101,11 @@ const killEach = (targets: ReadonlyArray<SeenProcess>): ReadonlyArray<string> =>
     }
   });
 
-/** What was still running at the deadline, and each reading or killing that failed. */
 export interface Unconfirmed {
   readonly running: ReadonlyArray<SeenProcess>;
   readonly errors: ReadonlyArray<string>;
 }
 
-/**
- * Until `deadline` (of `performance.now()`): kills each of `targets` that still runs as the
- * process that was seen, and reads again until none runs. A failed reading is tried again.
- */
 export const killAndConfirm = async (
   targets: ReadonlyMap<string, SeenProcess>,
   deadline: number,
@@ -148,10 +133,6 @@ export const killAndConfirm = async (
   return { running, errors: [...errors] };
 };
 
-/**
- * Follows the processes below `root` from now on, until `stop`. The root counts only from a
- * reading begun while `rootUnreaped` holds, so that its id is not yet free for another process.
- */
 export const followTree = (root: number, rootUnreaped: () => boolean) => {
   const seen = new Map<string, SeenProcess>();
   let failure: string | undefined;

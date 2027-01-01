@@ -25,7 +25,6 @@ const nodeRuns = (start: string): Command => [
    process.stdin.on("end", () => process.exit()).resume();`,
 ];
 
-/** Starts the command and prints its process's id; ends as its own input does. */
 const parentOf = ([file, ...args]: Command): Command =>
   nodeRuns(`
     const options = { stdio: ["pipe", "ignore", "ignore"] };
@@ -43,7 +42,6 @@ const grandparentOf = (command: Command): Command => {
 const sleeps: Command = ["/bin/sleep", "60"];
 const sleepsOnceItsParentEnds: Command = ["/bin/sh", "-c", "read line; exec /bin/sleep 60"];
 
-/** What `ps` says of the process, asked apart from the code under test; undefined when there is none. */
 const psSays = (
   what: "command" | "lstart",
   pid: number,
@@ -70,7 +68,6 @@ const psSays = (
   return said === "" ? undefined : said;
 };
 
-/** When the process of that id started; undefined when there is none. */
 type ReadsStartTime = (pid: number) => string | undefined;
 
 const startTimeSaid: ReadsStartTime = (pid) => psSays("lstart", pid);
@@ -85,11 +82,6 @@ const killUnlessEnded = (pid: number) => {
   }
 };
 
-/**
- * Starts the command as the first of a process group of its own, with a `cat` in that group that is
- * below no process of it. The `cat` ends once its pipe closes, by `letGroupGo` or with this process,
- * and until then the group's id is no other group's.
- */
 const startInItsGroup = ([file, ...args]: Command) => {
   const keepsTheGroup = "(/bin/cat <&3 >/dev/null 2>&1 &)";
   const root = spawn("/bin/sh", ["-c", `${keepsTheGroup}; exec "$@" 3<&-`, "sh", file, ...args], {
@@ -120,11 +112,6 @@ const groupIsGone = ({ pid }: ChildProcess): boolean => {
 
 const decodeProcessId = Schema.decodeUnknownSync(PrintedProcessId);
 
-/**
- * Runs a parent or grandparent of a process that prints its id, all in a process group of their own.
- * The root and that process are killed as the scope closes, and the whole group at once when the
- * process does not become known by its id and start time, or cannot be looked for as the scope closes.
- */
 const treeOf = Effect.fnUntraced(function* (
   command: Command,
   readStartTime: ReadsStartTime = startTimeSaid,
@@ -175,7 +162,6 @@ const treeOf = Effect.fnUntraced(function* (
   return { root, lastId: last.pid, endRoot };
 }, Effect.uninterruptible);
 
-/** A folder with a `ps` that runs the shell script. */
 const folderWithPs = Effect.fnUntraced(function* (script: string) {
   const folder = yield* Effect.acquireRelease(
     Effect.sync(() => mkdtempSync(join(tmpdir(), "dm-bench-ps-"))),
@@ -185,7 +171,6 @@ const folderWithPs = Effect.fnUntraced(function* (script: string) {
   return folder;
 });
 
-/** Has the code under test find a `ps` that fails at its call of that number, counted from now. */
 const psFailsAtCall = Effect.fnUntraced(function* (failing: number) {
   const folder = yield* folderWithPs(`echo call >> "$0.calls"
 [ "$(grep -c call "$0.calls")" -eq ${failing} ] && exit 1
@@ -426,9 +411,8 @@ describe("the processes these tests start", () => {
           const startedAt = startTimeSaid(pid);
           if (looks === 2) {
             process.kill(pid, "SIGKILL");
-            while (startTimeSaid(pid) !== undefined) {
-              // Each look takes a process of its own.
-            }
+            // oxlint-disable-next-line eslint/no-empty -- each look takes a process of its own
+            while (startTimeSaid(pid) !== undefined) {}
           }
           return startedAt;
         };

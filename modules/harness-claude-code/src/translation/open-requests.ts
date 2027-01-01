@@ -20,7 +20,6 @@ interface OpenRequest {
   readonly subagent: SubagentOfItem | null;
 }
 
-/** The Harness Requests of Claude Code's asks, by the tool call each asks about. */
 export class OpenRequests {
   readonly #toolCalls: ToolCalls;
   readonly #open = new Map<string, OpenRequest>();

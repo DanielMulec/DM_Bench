@@ -40,16 +40,11 @@ import type { OwedAtTheStart } from "./session-records/sorting-out.ts";
 import { inOneStepOf, recordStatements } from "./session-records/statements.ts";
 import { writingOf } from "./session-records/writing.ts";
 
-/** A saved change with the Session it is of. */
 export interface SavedChange {
   readonly sessionId: SessionId;
   readonly change: SessionChange;
 }
 
-/**
- * A saved change of a Session, with the Session's Turns that changed files as the change left
- * them when it changed a Turn, or that the Session was deleted.
- */
 type Published =
   | {
       readonly _tag: "Changed";
@@ -63,11 +58,6 @@ type Listed =
   | (Extract<Published, { readonly _tag: "Changed" }> & { readonly changedTurns: ChangedTurns })
   | Extract<Published, { readonly _tag: "Gone" }>;
 
-/**
- * The Session Records in the Core's database (ADRs 0004 and 0028). Every save is one change of its
- * Session, numbered one more than the change before it, told to the Clients in the order of the
- * numbers.
- */
 export class SessionRecords extends Context.Service<
   SessionRecords,
   {

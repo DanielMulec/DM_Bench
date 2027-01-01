@@ -1,8 +1,3 @@
-/**
- * Small scripts stand in for the login shell and for `claude`, which the real Harness Adapter
- * looks up on the Host's `PATH`; that `PATH` names only the test's own folders, so the user's
- * shell and Claude Code never run.
- */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { startHost } from "@dm-bench/core/host";
@@ -26,7 +21,6 @@ import { isRunning } from "./test-support/processes.ts";
 const access = Redacted.make("the-windows-access-for-this-test");
 const recorded = ["PATH", "ELECTRON_RUN_AS_NODE", "LANG", "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK"];
 
-/** The Host's own environment as the test sets it, put back as it was once the test ends. */
 const hostEnvironment = (set: Readonly<Record<string, string>>) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -67,7 +61,6 @@ const folderIn = (folder: string, name: string) => {
   return made;
 };
 
-/** A folder for one test: its Host's own `PATH` is `inherited`, and `claude` notes each run. */
 const standIns = Effect.gen(function* () {
   const folder = yield* throwawayFolder("dm-bench-login-shell-test-");
   const inherited = folderIn(folder, "inherited");
@@ -188,7 +181,6 @@ const endedTurn = Effect.fnUntraced(function* (
   }
 });
 
-/** Whether the process has ended, its parent having taken note of that (`wait`) or not. */
 const hasEnded = (pid: number): boolean => {
   const looked = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], {
     encoding: "utf8",
@@ -198,7 +190,6 @@ const hasEnded = (pid: number): boolean => {
   if (looked.error === undefined && looked.status === 0 && state !== "") {
     return state.startsWith("Z");
   }
-  // Where no process has the id, `ps` ends with 1 and prints nothing (seen on macOS 27.2.1).
   if (looked.error === undefined && looked.status === 1 && state === "" && looked.stderr === "") {
     return true;
   }
@@ -207,10 +198,6 @@ const hasEnded = (pid: number): boolean => {
   );
 };
 
-/**
- * Which of the killed processes still run after at most 200 looks. What a killed shell had started
- * is no child of the Host: it ends on its own time, and `init` takes note of that.
- */
 const leftRunning = (pids: ReadonlyArray<number>): ReadonlyArray<number> => {
   let left = pids;
   for (let looks = 0; looks < 200 && left.length > 0; looks += 1) {

@@ -61,11 +61,6 @@ const helpersIn = ({ code, file }: Source) =>
     }),
   );
 
-/**
- * The places of each function body of four lines or more that stands in several of the files, at
- * their top level, however it is laid out; also the body of a function handed to a call, as to
- * `Effect.fnUntraced`.
- */
 export const duplicateHelpers = (
   sources: ReadonlyArray<Source>,
 ): ReadonlyArray<ReadonlyArray<string>> =>

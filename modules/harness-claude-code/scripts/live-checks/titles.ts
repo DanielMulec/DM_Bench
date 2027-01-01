@@ -49,11 +49,6 @@ const awaitListed = (conversationId: string, folder: string, name: string | unde
   );
 };
 
-/**
- * What Claude Code listed the first Turn's conversation under, between the Session's first
- * Turn and its second: once the made title came, and after the rename; and the Claude Code
- * processes of this run that ran once it listed each.
- */
 export interface ListedNames {
   made?: string | undefined;
   afterMade?: string | undefined;
@@ -64,10 +59,6 @@ export interface ListedNames {
 
 const claudeCodeRunning = () => claudeProcesses().filter(isClaudeCodeItself);
 
-/**
- * Between the first Turn and the second: finds the made title, and then the Session's rename,
- * where Claude Code lists its conversations.
- */
 export const renamedBetween =
   (listed: ListedNames) =>
   ({ awaitTitle, client, conversationId, sessionId, workingFolder }: BetweenTurns) =>
@@ -223,7 +214,6 @@ export const conversationNameChecks = (
   ];
 };
 
-/** Logs what the title call cost in time and usage. */
 export const titleCost = Effect.fnUntraced(function* (
   result: JourneyResult,
   entries: ReadonlyArray<Entry>,

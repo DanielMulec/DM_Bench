@@ -32,7 +32,6 @@ refuseTheUsersFolder(process.env["CLAUDE_CONFIG_DIR"]);
 const access = Redacted.make("the-access-of-this-test");
 const text = "Reply with the single word lighthouse.";
 
-/** Has the connection close in place of sending the first message, and no other one to be had. */
 const cutForGoodAtTheMessage = () => {
   const dialledAgain = Promise.withResolvers<void>();
   let cut = false;
@@ -61,10 +60,6 @@ const cutForGoodAtTheMessage = () => {
   return dialledAgain.promise;
 };
 
-/**
- * Has the Host never hear of the request of that name, so that its reply does not come, on a
- * connection that lives on: its pings are answered at once, whatever the test clock says.
- */
 const withNoReplyTo = (name: string) => {
   const asked = Promise.withResolvers<WebSocket>();
   const Native = globalThis.WebSocket;
@@ -106,7 +101,6 @@ const throwawayFolder = Effect.acquireRelease(
   (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true })),
 );
 
-/** A throwaway folder of Claude Code's own until the test ends, and what leaves a plan there. */
 const planOfItsOwn = Effect.gen(function* () {
   const folder = yield* throwawayFolder;
   vi.stubEnv("CLAUDE_CONFIG_DIR", folder);
@@ -121,7 +115,6 @@ const planOfItsOwn = Effect.gen(function* () {
 
 const planToRemove = (plan: string) => `Plan mode left this plan file; remove it: ${plan}`;
 
-/** The lines told on the console that start so, without what the Host logs there. */
 const toldFrom = (start: string) =>
   Effect.map(TestConsole.logLines, (lines) =>
     lines.filter((line) => typeof line === "string" && line.startsWith(start)),
@@ -131,12 +124,10 @@ const toldPlans = toldFrom(planToRemove(""));
 
 const toldFailedLooks = toldFrom("Could not look for processes left: ");
 
-/** Has every look at the processes fail from now until the test ends: no `ps` is to be found. */
 const withNoPs = (folder: string) => {
   vi.stubEnv("PATH", folder);
 };
 
-/** Claude Code that writes that line in its conversation and leaves what it does, and fails the Turn. */
 const claudeCodeWriting = (line: object, leave: () => void): AgentSdk => ({
   ...replayRecording("picked-model"),
   query: ({ options }) =>

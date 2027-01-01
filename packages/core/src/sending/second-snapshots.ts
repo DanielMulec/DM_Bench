@@ -24,7 +24,6 @@ const standingSnapshotPieces = owedPieces("standingSnapshot", Schema.Struct({ tu
 const owes = (turn: TurnId, captured: SnapshotTaken | null = null) =>
   secondSnapshotPieces.owes({ turn, captured });
 
-/** Owes a Turn its second Snapshot, in the transaction that saves the Turn's end. */
 export const oweSecondSnapshot = (
   { owedWork, secondSnapshots }: Pick<SendingState, "owedWork" | "secondSnapshots">,
   sessionId: SessionId,
@@ -37,7 +36,6 @@ export const oweSecondSnapshot = (
     }),
   );
 
-/** Owes the second Snapshots of the Turns that the Host's start ended, where one is worth trying. */
 export const oweSecondSnapshotsOf =
   (owedWork: OwedWork["Service"]) =>
   (sessionId: SessionId, ended: ReadonlyArray<Turn>): Effect.Effect<void> =>
@@ -47,7 +45,6 @@ export const oweSecondSnapshotsOf =
       { discard: true },
     );
 
-/** Done once no second Snapshot is owed any more of a Turn that ended in this run of the Host. */
 export const afterTheSecondSnapshot = (
   { secondSnapshots }: SendingState,
   sessionId: SessionId,
@@ -134,11 +131,6 @@ const saveWithoutChanges = (
 const turnIsShown = ({ records }: SendingState, sessionId: SessionId, turn: TurnId) =>
   Effect.map(records.turn(sessionId, turn), Option.isSome);
 
-/**
- * A Turn's second Snapshot with the list of its changes, which this list alone starts. It is captured
- * among the Host's running work, so that a delete leaves Git to end what it began; the refs that a
- * deleted Session left are removed after it (`Snapshots`).
- */
 export const takingSecondSnapshots = (state: SendingState): OwedWorkKind =>
   secondSnapshotPieces.kind({
     atHostStart: "takenUpAgain",
@@ -159,10 +151,6 @@ export const takingSecondSnapshots = (state: SendingState): OwedWorkKind =>
         : saveWithoutChanges(state, sessionId, turn, captured),
   });
 
-/**
- * Looking whether Git holds the second Snapshot of a Turn whose capture was given up, as a crash right
- * after Git wrote it leaves it. It captures and compares nothing.
- */
 export const lookingForSecondSnapshots = (state: SendingState): OwedWorkKind =>
   standingSnapshotPieces.kind({
     atHostStart: "takenUpAgain",

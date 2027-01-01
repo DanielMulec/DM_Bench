@@ -9,7 +9,6 @@ const decodeTag = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ tag: Schema.Literal("SendMessage") })),
 );
 
-/** Whether a WebSocket frame is one that sends a message, be it well formed or not. */
 export const isMessageFrame = (frame: unknown): boolean => Option.isSome(decodeTag(frame));
 
 const sendMessage = HostRpcs.requests.get("SendMessage");
@@ -31,7 +30,6 @@ const MessageFrame = Schema.fromJsonString(
   }),
 );
 
-/** What the frames of `isMessageFrame` send. It fails when one of them is malformed. */
 export const messagesSentBy = Effect.fnUntraced(function* (frames: ReadonlyArray<unknown>) {
   const sent = yield* Schema.decodeUnknownEffect(Schema.Array(MessageFrame))(frames);
   return sent.map(({ payload }) => payload);
@@ -59,7 +57,6 @@ const textIn = (content: (typeof UserLine.Type)["message"]["content"]): string =
     ? content
     : content.map((block) => ("text" in block ? block.text : "")).join("");
 
-/** Fails when a line has no type, or is a user's and malformed. */
 export const userEntriesIn = Effect.fnUntraced(function* (lines: ReadonlyArray<string>) {
   const written = lines.filter((line) => line !== "");
   const typed = yield* Schema.decodeEffect(Schema.Array(Line))(written);
@@ -73,7 +70,6 @@ const answered = (updates: ReadonlyArray<SessionUpdate>): boolean => {
   return turns.length > 0 && turns.every((turn) => turn.end !== null);
 };
 
-/** Sends the message as the Window does, and gives what the Session was told until its Turns ended. */
 export const sentAndAnswered = <A, E>(
   message: Pick<Parameters<typeof askAgainOnceBack<A, E>>[0], "ask" | "connectionOpen">,
   received: Queue.Dequeue<SessionUpdate>,
@@ -87,6 +83,5 @@ export const sentAndAnswered = <A, E>(
     return updates;
   });
 
-/** Gives up a live journey after three minutes, wherever it is then, and lets go of all it holds. */
 export const withinThreeMinutes = <A, E, R>(journey: Effect.Effect<A, E, R>) =>
   journey.pipe(Effect.scoped, Effect.timeout("3 minutes"));

@@ -20,10 +20,6 @@ import {
 import { SwitchPill } from "@dm-bench/ui/switch";
 import type { ReactNode } from "react";
 
-/**
- * What the controls of what the Session is set to are given. They draw only what the Harness
- * Adapter declares.
- */
 export interface SettingsControlsProps {
   readonly shown: SettingsOfSession;
   readonly onChange: (change: SettingsChange) => void;
@@ -175,7 +171,6 @@ const PermissionModePicker = ({ shown, onChange }: SettingsControlsProps) => {
   );
 };
 
-/** The Permission Mode and Plan, at the message box's start. */
 export const ModeControls = ({ onChange, shown }: SettingsControlsProps) => {
   const { declared, settings } = shown;
   return (
@@ -193,7 +188,6 @@ export const ModeControls = ({ onChange, shown }: SettingsControlsProps) => {
   );
 };
 
-/** The Harness Options, at the message box's end, beside Send. */
 export const OptionControls = ({ onChange, shown }: SettingsControlsProps) => (
   <>
     {shown.declared.options.map((option) => (

@@ -48,7 +48,6 @@ const namesOf = (
 
 describe("what the Window holds of the list", () => {
   it("keeps a Project the Host answered with after those the list told, until the list tells it in its place", () => {
-    // The Host added app and then site; the answer for site arrives before the list tells app.
     const start = heldWith(nothingHeld, hostId, new WholeList({ projects: [] }));
     const answered = holdAnswered(start, {
       project: heldProjectOf(hostId, project("site")),

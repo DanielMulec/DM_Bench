@@ -31,11 +31,8 @@ const answerWithinMillis = 5000;
 const canUnref = (stream: object): stream is { readonly unref: () => void } =>
   "unref" in stream && typeof stream.unref === "function";
 
-/**
- * The guard of a run of the Host, which ends Claude Code's processes however the Host ended. On
- * Claude Code 2.1.358 (#52), one whose starter is killed mid-Turn runs the Turn to its end, its
- * tools unattended; its input ending does not stop it.
- */
+// Claude Code 2.1.358 whose starter is killed mid-Turn runs the Turn to its end, its tools
+// unattended; its input ending does not stop it (#52).
 export interface OrphanGuard {
   /**
    * Tells the guard of the process group of a Claude Code process that starts; whether the
@@ -50,10 +47,6 @@ export interface OrphanGuard {
   readonly process: ChildProcess;
 }
 
-/**
- * Starts a guard. It keeps neither the Host's process alive nor the Host waiting for it, and a
- * guard that is gone, or never started, answers for no group and leaves the Host running.
- */
 export const startOrphanGuard = (): OrphanGuard => {
   const guard = spawn("/bin/sh", ["-c", guardProgram], {
     stdio: ["pipe", "pipe", "ignore"],
@@ -131,7 +124,6 @@ export const startOrphanGuard = (): OrphanGuard => {
 
 let guardOfThisHost: OrphanGuard | undefined;
 
-/** The guard of this run of the Host, started when first asked for and again once it is gone. */
 export const orphanGuard = (): OrphanGuard => {
   if (guardOfThisHost === undefined || !guardOfThisHost.runs()) {
     guardOfThisHost = startOrphanGuard();
@@ -139,11 +131,6 @@ export const orphanGuard = (): OrphanGuard => {
   return guardOfThisHost;
 };
 
-/**
- * The start of a guarded process, for `sh -c` with the command and its arguments after it: it
- * reads one line, the gate, from descriptor 3, and only then becomes the command in the same
- * process and group. A gate that ends first, as when the Host is killed, starts nothing.
- */
 export const gatedStart = 'IFS= read -r gate <&3 || exit 1; exec 3<&-; exec "$@"';
 
 const hasStreams = (child: ChildProcess): child is ChildProcessWithoutNullStreams =>
@@ -159,11 +146,6 @@ const isGate = (
   "destroy" in stream &&
   typeof stream.destroy === "function";
 
-/**
- * Starts the command in a process group of its own, and opens its gate only once the guard
- * answered for the group in time, else ends without starting it; input written meanwhile waits. A
- * process that did not start is returned as it is, and tells it by its error.
- */
 export const spawnGuarded = (
   command: string,
   args: ReadonlyArray<string>,

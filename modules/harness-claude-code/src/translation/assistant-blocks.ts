@@ -13,7 +13,6 @@ type StreamEvent = Extract<SDKMessage, { type: "stream_event" }>["event"];
 
 const blockKey = (message: string, block: number): string => `${message}/${block}`;
 
-/** The blocks of Claude Code's answers along one stream, as Session Items. */
 export class AssistantBlocks {
   readonly #toolCalls: ToolCalls;
   readonly #todos: TodoTracking;

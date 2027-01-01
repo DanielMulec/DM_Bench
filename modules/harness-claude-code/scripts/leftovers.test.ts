@@ -55,7 +55,6 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** What Claude Code leaves of one conversation in `folder`, with a plan where one is named. */
 const converse = (folder: string, { plan, says = "" }: { plan?: string; says?: string } = {}) => {
   const id = randomUUID();
   const own = projectFolderName(folder);

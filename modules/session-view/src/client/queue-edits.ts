@@ -47,10 +47,6 @@ interface EditedIn {
   readonly record: RecordAtom;
 }
 
-/**
- * The atoms that edit a Session's Queued Messages, one at a time. An edit is a draft of its own, so
- * `follow` opens it again after a reload, and closes it once its message no longer waits.
- */
 export const makeQueueEdits = (
   runtime: Atom.AtomRuntime<WindowClient>,
   { messageBox, record }: EditedIn,

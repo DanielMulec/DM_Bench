@@ -8,7 +8,6 @@ class NotARepository extends Data.TaggedError("NotARepository")<{
   readonly folder: string;
 }> {}
 
-/** Where a Working Folder stands in the Git repository it belongs to. */
 interface RepositoryOfFolder {
   /** The top of the work tree, as an absolute path. */
   readonly top: string;
@@ -59,7 +58,6 @@ const realPathAt = (path: string) => unlessNothingIsThere(() => realpathSync(pat
 
 // Git finds a repository from a folder by looking for `.git` in it and in each folder above it
 // (https://git-scm.com/docs/git#Documentation/git.txt-GITCEILINGDIRECTORIES).
-/** None only where no folder on the way up holds a `.git`; it fails where one of them may. */
 export const topOfRepositoryAt = Effect.fnUntraced(function* (folder: string) {
   let at = folder;
   let physical = yield* realPathAt(at);
@@ -77,7 +75,6 @@ export const topOfRepositoryAt = Effect.fnUntraced(function* (folder: string) {
   return Option.some(top);
 });
 
-/** Where Git finds the folder's repository: in the folder or, once that is gone, at the top of it. */
 export const folderOfItsRepository = (folder: string) =>
   Effect.flatMap(isThere(folder), (stands) =>
     stands ? Effect.succeedSome(folder) : topOfRepositoryAt(folder),
@@ -86,10 +83,6 @@ export const folderOfItsRepository = (folder: string) =>
 const foundNoRepository = (failed: GitFailed) =>
   failed.code === 128 && failed.stderr.includes("not a git repository");
 
-/**
- * Has a `git` that found no repository from the folder answer `none`. It still fails where a `.git`
- * stands or may stand, as Git says the same of a repository that it may not read.
- */
 export const whereNoRepository =
   <A>(folder: string, none: A) =>
   (run: Effect.Effect<A, GitFailed>): Effect.Effect<A, GitFailed> =>
@@ -114,10 +107,6 @@ const discovery = [
   "index",
 ];
 
-/**
- * Finds the repository from the Working Folder, so that a subfolder of a work tree and a linked
- * worktree are found as they are.
- */
 export const repositoryOf = (folder: string) =>
   Effect.gen(function* () {
     if (!existsSync(folder)) {
@@ -155,7 +144,6 @@ const filterSetting = /^filter\.(.+)\.(?:clean|smudge|process|required)$/u;
 // of letters, digits, `-` and `_` (https://git-scm.com/docs/gitglossary, "attr").
 const matchableByPathspec = /^[\w-]+$/u;
 
-/** The filters configured for the repository, as a capture leaves them. */
 export interface FiltersLeft {
   /** The settings that switch every one of them off. */
   readonly config: ReadonlyArray<readonly [string, string]>;
@@ -163,11 +151,6 @@ export interface FiltersLeft {
   readonly excluded: ReadonlyArray<string>;
 }
 
-/**
- * The filters configured for the repository, switched off so that reading the Working Folder
- * runs no command of a filter's, such as Git LFS's, which writes into `.git/lfs`, and with the
- * files they take left out of staging, so that a capture keeps them as the index holds them.
- */
 export const filtersOf = (folder: string): Effect.Effect<FiltersLeft, GitFailed> => {
   const listing = ["config", "--null", "--get-regexp", String.raw`^filter\.`];
   return git(folder, listing).pipe(

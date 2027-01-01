@@ -6,10 +6,6 @@ import { coreMigrations } from "../host.ts";
 import type { HostModule } from "../host.ts";
 import { hostOfItsOwn, throwawayDataFolder } from "./warm-streams.ts";
 
-/**
- * A Host's one connection to its database, for a Host started with its `migrations`, which hand it
- * over: as `hostWithItsDatabase` has it, also for a Host that the test starts by itself.
- */
 export const heldDatabase = () => {
   // oxlint-disable-next-line effecttsgo/unstable-api-usage -- the client a migration is given (database.ts)
   const handedOver = Deferred.makeUnsafe<SqlClient.SqlClient>();
@@ -61,11 +57,6 @@ export const heldDatabase = () => {
   };
 };
 
-/**
- * A Host with a Client of it, whose one connection to its `database` the test can `hold` until it lets
- * go, `letGoAfter` a last change of its own: what the Host asks meanwhile waits, and goes ahead in the
- * order it was asked, by `letOneThrough` one at a time.
- */
 export const hostWithItsDatabase = Effect.fnUntraced(function* (fixture: {
   readonly module: HostModule;
 }) {

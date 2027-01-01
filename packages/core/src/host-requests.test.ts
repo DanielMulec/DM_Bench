@@ -20,7 +20,6 @@ import {
   worksOn,
 } from "./test-support/warm-streams.ts";
 
-/** The Host's requests, served on the stand-in below the Core whose stream stays open. */
 const servedOnTheStandIn = Effect.gen(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const fixture = warmAdapterFixture();

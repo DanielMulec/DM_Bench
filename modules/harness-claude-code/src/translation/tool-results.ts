@@ -14,7 +14,6 @@ const textOfResultBlock = (block: unknown): ReadonlyArray<string> => {
   return loadedToolName;
 };
 
-/** The text of a tool's result, as Claude Code hands it back: a text or a list of blocks. */
 export const resultText = (content: unknown): string => {
   if (typeof content === "string") {
     return content;
@@ -32,11 +31,8 @@ export interface ToolResult {
   readonly output: unknown;
 }
 
-/**
- * The tool results Claude Code delivers in a user message. Claude Code gives a tool's structured
- * output on the user message that carries its result, in `tool_use_result` (#63), so it is read
- * only where the message carries one result.
- */
+// Claude Code gives a tool's structured output on the user message that carries its result, in
+// `tool_use_result` (#63).
 export const toolResultsOf = (message: UserMessage): ReadonlyArray<ToolResult> => {
   const { content } = message.message;
   if (typeof content === "string") {

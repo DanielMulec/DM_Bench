@@ -16,10 +16,8 @@ import type { HostLink } from "./connection.ts";
 const answerWait = Duration.seconds(30);
 const timesSentAtMost = 3;
 
-/** The request was never put on the connection, so the Host does not have it. */
 export class NeverSent extends Data.TaggedError("NeverSent") {}
 
-/** The request went out, and no answer tells whether the Host has it. */
 export class Unanswered extends Data.TaggedError("Unanswered") {}
 
 const isRpcClientError = (error: unknown): boolean =>

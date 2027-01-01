@@ -8,16 +8,10 @@ import { ChangesControl } from "./changes-control.tsx";
 import { DiffPanel } from "./diff-panel.tsx";
 import { DiffPanelPlace } from "./diff-panel-place.tsx";
 
-/** Where the diff panel stands once opened at `opening`: each opening draws its parts anew. */
 export const openedAt =
   (opening: PanelOpening) =>
   (was: PanelAt | null): PanelAt => ({ ...opening, openings: (was?.openings ?? 0) + 1 });
 
-/**
- * The session view's two columns in the main area's Slot, as Variant A draws them: the
- * Session's, with its head atop and the "Changes" control at the head's right end, and, while
- * the diff panel is open, the panel's, which reads the Turn it shows from the Host.
- */
 export const SessionColumns = ({
   head,
   atoms,

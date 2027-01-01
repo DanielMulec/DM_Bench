@@ -29,7 +29,6 @@ const connection = Effect.flatMap(WindowClient, (window) => window.connection);
 
 const newRequestId = () => ClientRequestId.make(globalThis.crypto.randomUUID());
 
-/** A removal of a Clear all whose answer was lost. */
 interface LostRemoval {
   readonly id: QueuedMessageId;
   /** The Session Record held as the answer was lost; any other one after it tells the outcome. */
@@ -48,7 +47,6 @@ interface OfTheSession {
   readonly notSent: Atom.Writable<NotSent | undefined>;
 }
 
-/** `followQueue`, while mounted, follows an edit, and drops what the Host has saved from `pending`. */
 export const makeQueueAtoms = (
   runtime: Atom.AtomRuntime<WindowClient>,
   { messageBox, notSent, pending, record }: OfTheSession,

@@ -2,18 +2,12 @@ import { Clock, Console, Duration, Effect, Exit, Schema } from "effect";
 import { execFileSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 
-/**
- * A process as `ps` listed it. Its id and start time tell it from a later process of that id, also
- * once it runs another command. The command it was seen with says what kind of process it is and names
- * it in a report, and never whether two are the same one.
- */
 export interface ProcessIdentity {
   readonly pid: number;
   readonly startedAt: string;
   readonly command: string;
 }
 
-/** A process's id as a program prints it. */
 export const PrintedProcessId = Schema.FiniteFromString.check(
   Schema.isInt(),
   Schema.isGreaterThan(0),
@@ -64,17 +58,14 @@ const processes = (): ReadonlyArray<ProcessRow> =>
 
 const keyOf = ({ pid, startedAt }: ProcessIdentity): string => `${pid} ${startedAt}`;
 
-/** Whether both were seen and are one process. */
 export const isSameProcess = (
   one: ProcessIdentity | undefined,
   other: ProcessIdentity | undefined,
 ): boolean => one !== undefined && other !== undefined && keyOf(one) === keyOf(other);
 
-/** Each process once, as it was seen first. */
 export const eachOnce = (seen: ReadonlyArray<ProcessIdentity>): ReadonlyArray<ProcessIdentity> =>
   seen.filter((each, at) => seen.findIndex((other) => isSameProcess(other, each)) === at);
 
-/** The process as a report names it. */
 export const described = ({ command, pid }: ProcessIdentity): string => `${pid} ${command}`;
 
 const withDescendants = (rows: ReadonlyArray<ProcessRow>, roots: ReadonlySet<number>) => {
@@ -98,11 +89,9 @@ const identityOf = ({ command, pid, startedAt }: ProcessRow): ProcessIdentity =>
   command,
 });
 
-/** Whether the command the process was seen with is Claude Code itself. */
 export const isClaudeCodeItself = ({ command }: ProcessIdentity): boolean =>
   /(^|\/)claude(\s|$)/u.test(command);
 
-/** The `claude` processes that descend from this process, with every process they started. */
 export const claudeProcesses = (): ReadonlyArray<ProcessIdentity> => {
   const rows = processes();
   const ours = withDescendants(rows, new Set([process.pid]));
@@ -120,16 +109,13 @@ const processesBelow = (root: number): ReadonlyArray<ProcessIdentity> =>
 const startedForATurn = (seen: ProcessIdentity): boolean =>
   isClaudeCodeItself(seen) && seen.command.includes(" --permission-mode=");
 
-/** Of the processes, the Claude Code ones that a Turn's query started. */
 export const turnProcessesAmong = (
   seen: ReadonlyArray<ProcessIdentity>,
 ): ReadonlyArray<ProcessIdentity> => seen.filter(startedForATurn);
 
-/** The Claude Code processes running now that a Turn's query started. */
 export const turnProcesses = (): ReadonlyArray<ProcessIdentity> =>
   turnProcessesAmong(claudeProcesses());
 
-/** Of the processes, those that still run, whatever command they run now. */
 export const stillRunning = (
   seen: ReadonlyArray<ProcessIdentity>,
 ): ReadonlyArray<ProcessIdentity> => {
@@ -139,10 +125,8 @@ export const stillRunning = (
 
 const processesEndWithin = Duration.seconds(15);
 
-/** How often `awaitGone` looks whether the processes are gone. */
 export const goneLookedForEvery = Duration.millis(200);
 
-/** Waits until none of the processes is left, or the time is up; those still left. */
 export const awaitGone = Effect.fnUntraced(function* (
   seen: ReadonlyArray<ProcessIdentity>,
   within: Duration.Duration = processesEndWithin,
@@ -188,11 +172,6 @@ const endOne = (each: ProcessIdentity) =>
     ),
   );
 
-/**
- * Waits as `awaitGone` does, then kills those of the processes still left, each looked for once more
- * right before. Gives all that were left, whether killed, gone by themselves just before, or not
- * verified and so let be; all of `seen` when the wait could not tell which are left.
- */
 export const endThoseLeft = Effect.fnUntraced(function* (
   seen: ReadonlyArray<ProcessIdentity>,
   within: Duration.Duration = processesEndWithin,
@@ -222,10 +201,6 @@ export const endThoseLeft = Effect.fnUntraced(function* (
   return left;
 });
 
-/**
- * Keeps what a child process started, as any `capture` found it below the child: a process whose parent
- * ended is below it no more. `endAfter` ends the child, and all that were kept also when that failed.
- */
 export const trackDescendants = (child: Pick<ChildProcess, "exitCode" | "pid" | "signalCode">) => {
   let captured: ReadonlyArray<ProcessIdentity> = [];
   let outlived: ReadonlyArray<ProcessIdentity> = [];

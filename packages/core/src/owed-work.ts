@@ -12,11 +12,6 @@ interface UnderWay {
   fiber: Fiber.Fiber<void> | null;
 }
 
-/**
- * The one list of the work the Host owes, in the Core's database (ADR 0024). Within a Session its
- * worker carries out one piece at a time, the oldest first, apart from what a kind says of itself; no
- * Session waits for another's. Work safe to repeat that fails is tried again (`OwedWorkKind.triesInAll`).
- */
 export class OwedWork extends Context.Service<
   OwedWork,
   {

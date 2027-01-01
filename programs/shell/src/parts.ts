@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-/** Where the Shell finds the three other parts of DM Bench. */
 export interface ShellParts {
   /** The Host program's main file, which the Shell starts on Electron's Node. */
   readonly hostProgram: string;

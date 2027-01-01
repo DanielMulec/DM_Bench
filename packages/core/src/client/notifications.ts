@@ -9,10 +9,6 @@ import type { SystemNotification } from "./shell.ts";
 
 const showingLimit = Duration.seconds(5);
 
-/**
- * How the Client shows a system notification, and learns which one the user clicked, so that
- * each Client shows one its own way. A notification's tag stands for the Session it is about.
- */
 export class Notifier extends Context.Service<
   Notifier,
   {
@@ -43,10 +39,6 @@ export class Notifier extends Context.Service<
   );
 }
 
-/**
- * The Harness Requests the Client asked for a notification for, each filed under its
- * Session, so that no request asks twice.
- */
 export type NotifiedRequests = ReadonlySet<string>;
 
 export const noRequestsNotified: NotifiedRequests = new Set();
@@ -82,11 +74,6 @@ const reasonsToNotify = (
   }
 };
 
-/**
- * The notifications an update of a Host's list asks for, with the Harness Requests notified for
- * then: one per Harness Request, none for a list that arrives whole, as at connect and after a
- * lost connection. Whether the user sees the Session now is the Window's to say.
- */
 export const notificationsFor = (
   held: Held,
   notified: NotifiedRequests,
@@ -122,6 +109,5 @@ export const notificationsFor = (
   }
 };
 
-/** The Session a notification's tag stands for, while the list holds it. */
 export const sessionTagged = (held: Held, tag: string): Option.Option<SessionRef> =>
   Option.map(Option.fromUndefinedOr(held.sessions.get(tag)), (session) => session.ref);

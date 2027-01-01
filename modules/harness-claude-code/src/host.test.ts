@@ -96,7 +96,6 @@ const toolCalls = "tool-calls";
 const subagent = "subagent";
 const usageLimit = "usage-limit";
 const conversationGone = "conversation-gone";
-// When the usage limit of the recording resets: 27 December 2026 at 06:00 UTC.
 const resetsAt = Date.UTC(2026, 11, 27, 6);
 const folder = "/Users/someone/code/app";
 
@@ -125,13 +124,8 @@ const recordedOf = (recording: string) => {
 
 const recorded = recordedOf(plainTextAnswer);
 
-/** Past the idle time and the sweep after it, at which the Core ends a stream without work. */
 const idleTimeOver = "35 minutes";
 
-/**
- * To the sweep that ends a stream whose work ended in the first five minutes of its Host, and no
- * further.
- */
 const toTheIdleEnd = Effect.flatMap(Clock.currentTimeMillis, (now) =>
   TestClock.adjust(Duration.toMillis(Duration.minutes(35)) - now),
 );
@@ -146,7 +140,6 @@ const hostOn = (
     readonly withoutTitles?: boolean;
     readonly withoutNaming?: boolean;
     readonly withoutNamingOnStream?: boolean;
-    /** Holds each name DM Bench hands the stream back from the Harness Adapter until it opens. */
     readonly namesDeliveredWhen?: Deferred.Deferred<void>;
   } = {},
 ) => {
@@ -196,8 +189,6 @@ const withoutNaming = (module: HostModule): HostModule =>
 const withoutCapabilities = (module: HostModule): HostModule =>
   withAdapter(module, (adapter) => ({ ...adapter, capabilities: [] }));
 
-// The connection's pings and its time limits run on real time, as they do in the Window, so
-// that moving the test clock on does not time the connection out.
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
 const numberOf = (update: SessionUpdate): number =>
@@ -387,7 +378,6 @@ describe("the Claude Code Harness Adapter", () => {
         );
         const streaming = texts.filter((entry) => entry.closing === null);
         const closed = texts.filter((entry) => entry.closing !== null);
-        // The ticket's timer: every 400 milliseconds in which the text changed.
         const interval = 400;
         assert.isAtLeast(streaming.length, 2);
         for (const entry of streaming) {
@@ -470,8 +460,6 @@ describe("the Claude Code Harness Adapter", () => {
           { harness: "claude-code", conversationId: recorded.conversation },
         );
         assert.strictEqual(turn?.end?.reason, "completed");
-        // What Claude Code reports that has no kind of Session Item, such as its state and
-        // the tokens it thought, is passed over.
         assert.deepStrictEqual(
           first.whole?.items.map((item) => item.content._tag),
           ["UserMessage", "Thinking", "AnswerText"],
@@ -542,7 +530,6 @@ describe("the Claude Code Harness Adapter", () => {
           turn === undefined ? -1 : DateTime.toEpochMillis(turn.startedAt),
           sentAt,
         );
-        // Claude Code's result came 5395 ms after the query started, at the message's sending.
         const endedAfter =
           turn?.end === null || turn === undefined
             ? -1
@@ -550,7 +537,6 @@ describe("the Claude Code Harness Adapter", () => {
         assert.isAtLeast(endedAfter, 5395);
         assert.isBelow(endedAfter, 5500);
         assert.strictEqual(turn?.end?.reason, "completed");
-        // The recording's result: the main loop's tokens, and 1321 more tokens of other work.
         assert.deepStrictEqual(
           turn?.usage,
           new TurnUsage({
@@ -638,8 +624,6 @@ describe("the Claude Code Harness Adapter", () => {
         yield* TestClock.adjust("10 seconds");
         const later = yield* newestNumber(client, before.sessionId);
 
-        // The recording was made without a stop, so its Claude Code delivers nothing after the
-        // interrupt, as a Claude Code that gives no result.
         assert.deepStrictEqual(toldToStop, ["interrupt", "query ended"]);
         assert.deepStrictEqual(watched.ended, ["finished"]);
         const answer = reopened.items.find((item) => item.content._tag === "AnswerText");
@@ -718,7 +702,6 @@ describe("the Claude Code Harness Adapter", () => {
         assert.deepStrictEqual(latest.items, whole.items);
         assert.deepStrictEqual(latest.turns, whole.turns);
         assert.strictEqual(new Set(latest.items.map((item) => item.id)).size, latest.items.length);
-        // The thinking had ended before the stop; the answer that was open is cancelled.
         assert.deepStrictEqual(
           latest.items.map((item) => [item.content._tag, item.closing]),
           [
@@ -762,7 +745,6 @@ describe("the Claude Code Harness Adapter", () => {
           whole.turns.map((turn) => turn.end?.reason),
           ["completed", "completed"],
         );
-        // Claude Code remembered the code word of the first message.
         assert.deepStrictEqual(
           whole.items.map((item) => [item.content._tag, item.turnId === secondTurn?.id]),
           [
@@ -773,7 +755,6 @@ describe("the Claude Code Harness Adapter", () => {
           ],
         );
         assert.strictEqual(textOf(whole.items[3]), "teapot");
-        // The second Turn's usage is its own, without what the first used.
         assert.strictEqual(secondTurn?.usage?.otherTokens, 0);
         assert.strictEqual(secondTurn?.usage?.cacheWriteTokens, 52);
       }),
@@ -797,9 +778,7 @@ describe("the Claude Code Harness Adapter", () => {
 
         assert.strictEqual(failed.turns[0]?.end?.reason, "failed");
         assert.strictEqual(failed.turns[0]?.end?.message, "Not logged in · Please run /login");
-        // Claude Code marked its failure as a failed sign-in.
         assert.deepStrictEqual(failed.turns[0]?.end?.stopReason, new NotSignedIn({}));
-        // Claude Code's words come once, as the Turn's end, and not as an answer.
         assert.deepStrictEqual(
           failed.items.map((item) => item.content._tag),
           ["UserMessage"],
@@ -891,7 +870,6 @@ describe("the Claude Code Harness Adapter", () => {
             const follower = yield* follow(client, sessionId);
             yield* send(client, sessionId, first);
             yield* playToTheEnd(client, sessionId, follower);
-            // The conversation's file went away while no process held it.
             yield* TestClock.adjust(idleTimeOver);
             yield* send(client, sessionId, second);
             yield* playToTheEnd(client, sessionId, follower);
@@ -921,7 +899,6 @@ describe("the Claude Code Harness Adapter", () => {
             `No conversation found with session ID: ${conversation}`,
           ],
         );
-        // Claude Code started no new conversation: every Turn ran on the one it named first.
         assert.deepStrictEqual(
           whole.turns.map((turn) => turn.conversation.conversationId),
           [conversation, conversation, conversation],
@@ -1017,8 +994,6 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
         const whileRunning = steps
           .filter((step) => !ended(step.changes))
           .flatMap((step) => step.changes.flatMap((change) => change.items));
-        // Each tool call is saved before the Turn ends, the one that waited for the user's
-        // answer also while it was open.
         assert.deepStrictEqual(
           [
             ...new Map(
@@ -1137,8 +1112,6 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
           inside.some((item) => item.content._tag === "AnswerText" && item.closing === "completed"),
           "the subagent's text",
         );
-        // The subagent ended when its report came back as the result of its tool call; the
-        // Turn went on, and the answer after it is in the same Turn.
         const subagentEnded = steps.findIndex((step) =>
           step.changes.some((change) =>
             change.items.some((item) => item.id === agent?.item.id && item.closing === "completed"),
@@ -1190,7 +1163,6 @@ describe("thinking, tool calls and subagents in the Claude Code Harness Adapter"
   );
 });
 
-/** The first query is the Agent SDK's own; every later one is deaf to a stop (`deafToStop`). */
 const deafFromTheSecondQuery = (sdk: AgentSdk): AgentSdk => {
   let started = 0;
   const deaf = deafToStop(sdk);
@@ -1319,7 +1291,6 @@ describe("stopping a Turn in the Claude Code Harness Adapter", () => {
         const turn = whole.turns[0];
         assert.strictEqual(turn?.end?.reason, "interrupted");
         assert.isNull(turn?.end?.message ?? null);
-        // Claude Code's result followed the interrupt: the limit was not needed.
         assert.isBelow(endedAt(turn) - stoppedAt, 1000);
         assert.deepStrictEqual(
           whole.items.map((item) => [item.content._tag, item.closing]),
@@ -1353,7 +1324,6 @@ describe("stopping a Turn in the Claude Code Harness Adapter", () => {
           ["interrupted", "completed"],
         );
         assert.deepStrictEqual(next?.conversation, stopped?.conversation);
-        // Claude Code knew that the user stopped it.
         assert.strictEqual(textOf(whole.items.at(-1)), "yes");
         assert.strictEqual(whole.items.at(-1)?.turnId, next?.id);
       }),
@@ -1437,7 +1407,6 @@ describe("stopping a Turn in the Claude Code Harness Adapter", () => {
 
         assert.isNull(beforeTheLimit.turns[0]?.end ?? null);
         assert.strictEqual(atTheLimit.turns[0]?.end?.reason, "interrupted");
-        // The next message starts a Turn of its own, which the Host's stop ends at the limit.
         assert.isTrue(Exit.isSuccess(yield* Effect.exit(send(client, sessionId, stoppedTask))));
         yield* client.StopTurn({ sessionId });
         yield* TestClock.adjust(stopLimit);
@@ -1500,10 +1469,6 @@ const refusalOf = (
 ): string =>
   error._tag === "AnswerRefused" || error._tag === "SendRefused" ? error.reason : error._tag;
 
-/**
- * The Agent SDK of a recording whose Claude Code gives its own sentence and reason with each
- * ask about a tool, as it does for some tools and some of the user's own rules.
- */
 const askingWithWords = (sdk: AgentSdk): AgentSdk => ({
   startUp: sdk.startUp,
   queryOnce: sdk.queryOnce,
@@ -1535,10 +1500,6 @@ const toolUsesIn = (message: SDKMessage): ReadonlyArray<string> =>
     ? message.message.content.flatMap((block) => (block.type === "tool_use" ? [block.id] : []))
     : [];
 
-/**
- * The Agent SDK of a recording whose Claude Code asks about a tool call just before its
- * message with that tool call is read, as when an ask overtakes the messages.
- */
 const askingAhead = (recording: string): AgentSdk => {
   const asks = new Map(
     readRecording(recording).flatMap((entry) =>
@@ -1558,13 +1519,11 @@ const askingAhead = (recording: string): AgentSdk => {
           return yield* sdk.query(params);
         }
         const early = new Map<string, ReturnType<typeof canUseTool>>();
-        // Given up as the query ends.
         const signal = yield* Effect.abortSignal;
         const running = yield* sdk.query({
           ...params,
           options: {
             ...params.options,
-            // The recording's own ask takes the answer of the ask made ahead of it.
             canUseTool: (tool, input, options) =>
               early.get(options.toolUseID) ?? canUseTool(tool, input, options),
           },
@@ -1602,7 +1561,6 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
         );
         const { request, sessionId, whole } = yield* waitingSession(client, permissionDenied);
 
-        // However long the user takes, the Turn waits.
         yield* TestClock.adjust("1 minute");
         const later = yield* wholeOf(client, sessionId);
 
@@ -1758,7 +1716,6 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
         assert.strictEqual(refusalOf(afterTheEnd), "requestNotOpen");
         assert.include(afterTheEnd.message, "no longer open");
         assert.isTrue(Exit.isSuccess(equalAfterTheEnd));
-        // The refused answers changed nothing: the first answer stands.
         const closed = (yield* wholeOf(client, sessionId)).items.find((item) => item.id === itemId);
         assert.deepStrictEqual(permissionOf(closed)?.answer, new Allow({}));
       }),
@@ -1802,8 +1759,6 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
     "refuses, with the reason, an answer that arrives after the user stopped the Turn",
     () =>
       Effect.gen(function* () {
-        // Claude Code is slow to give the request up, so that it is still open when the
-        // answer arrives.
         const client = yield* connect(
           yield* hostOn(yield* throwawayDataFolder, {
             sdk: deafToStop(replayRecording(permissionAllowed)),
@@ -1932,7 +1887,6 @@ describe("Harness Requests in the Claude Code Harness Adapter", () => {
         );
         assert.strictEqual(whole.turns[0]?.end?.reason, "hostStopped");
         assert.strictEqual(refusalOf(refused), "requestNotOpen");
-        // The Session takes a message again, which the recording does not hold.
         assert.isTrue(Exit.isSuccess(next));
       }),
   );
@@ -2132,8 +2086,6 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
           yield* playToTheEnd(client, sessionId, follower);
         }
 
-        // The recording plays the first alone; any other query fails before it reads its message,
-        // which a second one is then handed.
         assert.deepStrictEqual(
           noting.started,
           everyChoice.flatMap((choice, at) =>
@@ -2160,7 +2112,6 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
     Effect.gen(function* () {
       const client = yield* connect(yield* hostOn(yield* throwawayDataFolder));
       const project = yield* client.ProjectForFolder({ folder });
-      // The Session stays on Full access; the recording was made under "Ask for approval".
       const { id: sessionId } = yield* client.StartSession({ projectId: project.id });
       const follower = yield* follow(client, sessionId);
       yield* send(client, sessionId);
@@ -2212,7 +2163,6 @@ describe("Permission Modes and Plan in the Claude Code Harness Adapter", () => {
         );
         const { follower, request, sessionId } = yield* waitingSession(client, fullAccessAsk);
 
-        // However long the user takes, the Turn waits; nothing answers the request for them.
         yield* TestClock.adjust("1 minute");
         const later = yield* wholeOf(client, sessionId);
         assert.strictEqual(
@@ -2243,8 +2193,6 @@ const planApprovedFullAccess = "plan-approved-full-access";
 const planKeptPlanning = "plan-kept-planning";
 const planWithoutPlan = "plan-without-plan";
 
-// The answers the recording of the questions was given: the first option of the first
-// question, two options of the second, which allows several, and an own text for the third.
 const givenAnswers = new QuestionAnswers({
   answers: [
     new PickedOptions({ labels: ["Tea"] }),
@@ -2274,7 +2222,6 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
         );
         const { request, sessionId, whole } = yield* waitingSession(client, questionAnswered);
 
-        // However long the user takes, the Turn waits; nothing answers the question for them.
         yield* TestClock.adjust("1 minute");
         const later = yield* wholeOf(client, sessionId);
 
@@ -2400,7 +2347,6 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
         assert.include(refused[4]?.message, "empty");
         assert.include(refused[5]?.message, "Allow");
         assert.include(refused[6]?.message, "AllowForSession");
-        // The refused answers changed nothing: the request still waits.
         const still = (yield* wholeOf(client, sessionId)).items.find(
           (item) => item.id === request.id,
         );
@@ -2474,7 +2420,6 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
           const [approval, ...after] = requestsIn(whole?.items);
           assert.strictEqual(approval?.closing, "completed", recording);
           assert.deepStrictEqual(requestOf(approval)?.answer, new Approve({}), recording);
-          // Under "Ask for approval" Claude Code asks about the Write; otherwise it runs it.
           assert.deepStrictEqual(
             after.map((item) => `${requestOf(item)?._tag} ${item.closing}`),
             Array.from({ length: requestsAfter }, () => "Permission completed"),
@@ -2576,7 +2521,6 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
         );
         assert.deepStrictEqual(watched.happened, []);
         assert.isTrue((yield* settingsOf(client, sessionId)).settings.plan);
-        // The recording's Turn ends with the user's stop of the plan presented again.
         yield* client.StopTurn({ sessionId });
         yield* playToTheEnd(client, sessionId, follower);
       }),
@@ -2664,7 +2608,6 @@ describe("questions and plan approvals in the Claude Code Harness Adapter", () =
           (yield* settingsOf(client, sessionId)).settings,
           new SessionSettings({ permissionMode: "askForApproval", plan: false }),
         );
-        // A tool that ran and answered with the tools it loaded shows them as its result.
         const search = toolCallOf(whole?.items, "ToolSearch");
         assert.strictEqual(search?.item.closing, "completed");
         assert.strictEqual(search?.call.result, "EnterPlanMode\nExitPlanMode");
@@ -2865,13 +2808,9 @@ describe("what Claude Code gives a question and a plan approval in the Claude Co
 const pickedModel = "picked-model";
 const notSignedIn = "not-signed-in";
 
-// Claude Code's start-up answers in a recording: the one it gave without a message, then
-// those of its queries.
 const startUpsOf = (recording: string) =>
   readRecording(recording).flatMap((entry) => ("startUp" in entry ? [entry] : []));
 
-// The Models Claude Code's start-up answer without a message offers in the recording, as
-// Claude Code names them, without its own entry for the Model it picks itself.
 const offeredModels = (recording: string) =>
   (startUpsOf(recording)[0]?.startUp.models ?? []).filter(({ value }) => value !== "default");
 
@@ -2884,7 +2823,6 @@ const optionOf = (settings: SettingsOfSession, id: string) =>
 const valuesOf = (settings: SettingsOfSession, id: string) =>
   optionOf(settings, id)?.values.map((value) => value.id);
 
-/** `until` moves the clock for at most a minute. */
 const followSettings = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
   yield* client.OpenSessionSettings({ sessionId }).pipe(
@@ -3005,7 +2943,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         );
         assert.strictEqual(models.length, 14);
         assert.strictEqual(optionOf(answered, modelOption)?.name, null);
-        // On Default, the thinking levels are those of the Model Claude Code picks itself.
         assert.deepStrictEqual(
           valuesOf(answered, thinkingLevelOption),
           modelOf(pickedModel, "default")?.supportedEffortLevels,
@@ -3126,7 +3063,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
             const onAutoMode = yield* settings.until(
               (told) => told.settings.permissionMode === "approveForMe",
             );
-            // The recording was made under "Ask for approval" on the Model without auto mode.
             yield* client.ChangeSessionSettings({
               sessionId,
               picks: recordedSettings(pickedModel).picks,
@@ -3140,8 +3076,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
             return { onAutoMode, sessionId, switched, whole: yield* wholeOf(client, sessionId) };
           }),
         );
-        // Started again with Claude Code silent at its start-up, nothing is settled: the
-        // settings show as saved.
         const silent = silentAtStartUp(replayRecording(pickedModel));
         const saved = yield* settingsOf(
           yield* connect(yield* hostOn(dataFolder, { sdk: silent.sdk })),
@@ -3168,7 +3102,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
           yield* hostOn(yield* throwawayDataFolder, { recording: pickedModel }),
         );
         const early = yield* newSession(client);
-        // Before any start-up answer, nothing is declared that Claude Code cannot run.
         yield* client.ChangeSessionSettings({ sessionId: early, permissionMode: "approveForMe" });
         const takenEarly = yield* settingsOf(client, early);
         const sessionId = yield* newSession(client);
@@ -3217,7 +3150,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
           yield* hostOn(yield* throwawayDataFolder, { recording: pickedModel }),
         );
         const sessionId = yield* startSession(client, pickedModel);
-        // Before the start-up answer arrived, no Harness Option is declared.
         const tooEarly = yield* Effect.flip(
           client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "haiku" } }),
         );
@@ -3296,8 +3228,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         yield* send(client, withLevel, recordedOf(pickedModel).message);
         yield* playToTheEnd(client, withLevel, levelFollower);
 
-        // The recording plays the second alone; the others fail before they read their message,
-        // which one more query is then handed.
         assert.deepStrictEqual(noting.handed, [
           { model: modelClaudeCodePicksItself, effort: undefined },
           { model: modelClaudeCodePicksItself, effort: undefined },
@@ -3336,7 +3266,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
             return yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
           }),
         );
-        // Not signed in, Claude Code offers fewer Models, and not the one picked.
         const noting = pickNoting(replayRecording(notSignedIn));
         const fewer = yield* Effect.scoped(
           Effect.gen(function* () {
@@ -3363,7 +3292,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         assert.deepStrictEqual(noting.handed, [
           { model: modelClaudeCodePicksItself, effort: undefined },
         ]);
-        // Nothing was changed, so the pick is still saved, and back once it is offered again.
         assert.deepStrictEqual(again.settings.picks, pick);
       }),
   );
@@ -3427,7 +3355,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
     "a Turn's own start-up answer replaces the kept one, so that what Claude Code offers shows without a restart of the Host",
     () =>
       Effect.gen(function* () {
-        // Asked without a message, Claude Code gives no start-up answer; its Turn gives one.
         const sdk: AgentSdk = {
           startUp: replayRecording(plainTextAnswer).startUp,
           query: replayRecording(notSignedIn).query,
@@ -3456,7 +3383,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
 
   it.effect("a Turn's own start-up answer replaces a kept one that offered other Models", () =>
     Effect.gen(function* () {
-      // Asked without a message, Claude Code was signed in; at the Turn, it is not.
       const sdk: AgentSdk = {
         startUp: replayRecording(pickedModel).startUp,
         query: replayRecording(notSignedIn).query,
@@ -3505,7 +3431,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
           }),
         );
 
-        // Not signed in, Claude Code no longer offers the Model picked.
         const client = yield* connect(yield* hostOn(dataFolder, { recording: notSignedIn }));
         const fallen = yield* (yield* followSettings(client, sessionId)).until(declaresOptions);
         const changed = yield* Effect.exit(
@@ -3555,7 +3480,6 @@ describe("the Model and the thinking level in the Claude Code Harness Adapter", 
         );
         const sessionId = yield* newSession(client);
         const settings = yield* followSettings(client, sessionId);
-        // Project Trust is recorded first, on the real file system.
         yield* silent.started;
         yield* TestClock.adjust(Duration.subtract(startUpLimit, Duration.millis(1)));
         const beforeTheLimit = { ...silent.processes };
@@ -3664,7 +3588,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
           sentInto?.content,
           new UserMessage({ text: recordedMessages(messageIntoTurn)[1] ?? "", sentBy: "window" }),
         );
-        // Saved after what the Turn did before it: the tool call that ran.
         assert.deepStrictEqual(
           atOnce.items.map((item) => item.content._tag),
           ["UserMessage", "ToolCall", "UserMessage"],
@@ -3689,7 +3612,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
             [secondId, secondId, "completed", turn?.id ?? null],
           ],
         );
-        // Claude Code answered both, after it took the second.
         const answer = whole.items.at(-1);
         assert.strictEqual(textOf(answer), "first\nsecond");
         assert.isAbove(answer?.position ?? -1, sentInto?.position ?? 0);
@@ -3755,8 +3677,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         yield* TestClock.adjust("1 minute");
         const stopped = yield* wholeOf(client, sessionId);
         const happenedByThen = [...watched.happened];
-        // The next message resumes the conversation, and the recording takes only it: it
-        // fails when it is handed the message that was not taken.
         yield* send(client, sessionId, recordedMessages(messageNotTaken)[2]);
         yield* playToTheEnd(client, sessionId, follower);
         const whole = yield* wholeOf(client, sessionId);
@@ -3770,14 +3690,11 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
           ["interrupted", "completed"],
         );
         assert.strictEqual(textOf(whole.items.at(-1)), "next");
-        // Claude Code's first result after the stop ended it: the limit of the stop was not
-        // needed.
         assert.isBelow(endedAt(stopped.turns[0]) - stoppedAt, 1000);
         const inDoubt = whole.items.find((item) => item.id === secondId);
         assert.strictEqual(inDoubt?.closing, "cancelled");
         assert.isNull(inDoubt?.rawId);
         assert.strictEqual(inDoubt?.turnId, whole.turns[0]?.id);
-        // Claude Code was ended after its first result.
         assert.deepStrictEqual(happenedByThen, ["interrupt", "query ended"]);
       }),
   );
@@ -3798,7 +3715,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         const steps = yield* playToTheEnd(client, sessionId, follower);
         const whole = yield* wholeOf(client, sessionId);
 
-        // Claude Code gave a result before it took the message, which did not end the Turn.
         const results = resultUsagesOf(messageAtFinish);
         assert.strictEqual(results.length, 2);
         assert.strictEqual(whole.turns.length, 1);
@@ -3806,7 +3722,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
         assert.strictEqual(turn?.end?.reason, "completed");
         assert.strictEqual(whole.items.find((item) => item.id === secondId)?.closing, "completed");
         assert.strictEqual(textOf(whole.items.at(-1)), "second");
-        // The end was saved with the answer to the second message or after it, never before.
         const endedAtStep = steps.findIndex((step) =>
           step.changes.some((change) => change.turns.some((saved) => saved.end !== null)),
         );
@@ -3859,9 +3774,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
             { text: "/Users/someone/file needs a look too", inTheRunningTurn: true },
           ],
         );
-        // The recording's Claude Code ends after its result without taking the message, which
-        // held the Turn's end up until then: the Turn ends as that result says, and the message
-        // waits behind the one queued before it.
         assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
         const back = whole.items.find((item) => item.id === path);
         assert.strictEqual(back?.closing, "interrupted");
@@ -3911,7 +3823,6 @@ describe("a message sent into a running Turn in the Claude Code Harness Adapter"
     "queues a message sent while the running Turn is being stopped, as no Session Item of that Turn",
     () =>
       Effect.gen(function* () {
-        // Claude Code does not end the Turn at the stop, so that it is still being stopped.
         const client = yield* connect(
           yield* hostOn(yield* throwawayDataFolder, {
             sdk: deafToStop(replayRecording(plainTextAnswer)),
@@ -3971,7 +3882,6 @@ const followList = Effect.fnUntraced(function* (client: HostClient) {
       }
     });
   const [whole] = yield* until((update) => update._tag === "WholeList");
-  /** Every change saved before the fence's Project arrives ahead of it. */
   const allSoFar = Effect.gen(function* () {
     const fence = yield* client.ProjectForFolder({
       folder: `/Users/someone/fence/${randomUUID()}`,
@@ -3998,7 +3908,6 @@ const rowsOf = (sessionId: SessionId, updates: ReadonlyArray<ListUpdate>) =>
       : [],
   );
 
-/** The titles that the first messages of the recordings give, cut short. */
 const cutTitles = {
   plainTextAnswer: 'Answer in Markdown and use no tools: a heading "Te…',
   messageIntoTurn: "Use the Bash tool once to run the command sleep 5.…",
@@ -4035,7 +3944,6 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
           { tag: "SessionRowChanged", title, at: 2000 },
         ]);
         assert.isTrue(streamingAnswer(steps));
-        // Of everything the list was told from the message to the Turn's end, only the end.
         const endedAt = end === null || end === undefined ? -1 : DateTime.toEpochMillis(end.at);
         assert.strictEqual(atEnd.length, 1);
         assert.deepStrictEqual(rowsOf(sessionId, atEnd), [
@@ -4121,7 +4029,6 @@ describe("the list of Projects and Sessions with the Claude Code Harness Adapter
         const sessionId = yield* startSession(client);
         const follower = yield* follow(client, sessionId);
 
-        // The recording takes no such message: its Turn fails, and the next one is played.
         yield* send(client, sessionId, " \n\t ");
         yield* playToTheEnd(client, sessionId, follower);
         const rowsAfterWhitespace = rowsOf(sessionId, yield* list.allSoFar);
@@ -4217,7 +4124,6 @@ describe("the state of a Session's row with the Claude Code Harness Adapter", ()
         const atEnd = yield* list.allSoFar;
 
         assert.isBelow(older?.position ?? 0, newer?.position ?? 0);
-        // The newer request opening changed nothing of the row.
         assert.deepStrictEqual(statesOf(sessionId, whileBoth), [
           ["idle", null],
           ["working", null],
@@ -4273,10 +4179,6 @@ const answerOf = (items: ReadonlyArray<SessionItem>) =>
 const everyAnswerStreams = (received: ReadonlyArray<ReadonlyArray<SessionUpdate>>) =>
   received.every(answerOpenIn);
 
-/**
- * The Agent SDK of a recording whose Claude Code gives each conversation it starts an id of
- * its own, as the real Claude Code does, in place of the recorded one.
- */
 const ownConversations = (recording: string) => {
   const sdk = replayRecording(recording);
   const recordedId = recordedOf(recording).conversation ?? "";
@@ -4311,14 +4213,9 @@ const ownConversations = (recording: string) => {
   return { sdk: own, resumed };
 };
 
-// How the recording's query was started, which the replay takes only as it was.
 const recordedStartOf = (recording: string) =>
   readRecording(recording).flatMap((entry) => ("query" in entry ? [entry.query] : []))[0];
 
-/**
- * Plays every query as the recording's was started, so that a Session set to something else
- * plays it too.
- */
 const startsNoting = () => {
   const sdk = replayRecording(pickedModel);
   const recordedModel = recordedStartOf(pickedModel)?.model ?? "";
@@ -4464,8 +4361,6 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
         yield* playSessions(client, all);
         const wholes = yield* Effect.forEach(sessions, (sessionId) => wholeOf(client, sessionId));
 
-        // Each Session's Harness Conversation as its first Turn left it, before either second
-        // Turn could name another.
         const firsts = afterFirst.map((whole) => whole.turns[0]?.conversation);
         assert.deepStrictEqual(
           wholes.map((whole) => whole.turns[1]?.conversation),
@@ -4504,7 +4399,6 @@ describe("Turns in several Sessions at once with the Claude Code Harness Adapter
         );
         const asRecorded = yield* startSession(client, pickedModel);
         const other = yield* startSession(client, pickedModel, otherFolder);
-        // What the Harness declares is asked for each Working Folder.
         yield* (yield* followSettings(client, asRecorded)).until(declaresOptions);
         yield* (yield* followSettings(client, other)).until(declaresOptions);
         const recordedModel = recordedStartOf(pickedModel)?.model ?? "";
@@ -4775,7 +4669,6 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         const follower = yield* follow(client, short);
         yield* send(client, short, message);
         yield* playToTheEnd(client, short, follower);
-        // A message the recording does not hold: its Turn fails, and its title call is asked.
         const long = "A cup of tea, please. ".repeat(200);
         const longOne = yield* startSession(client, titleCall);
         yield* send(client, longOne, long);
@@ -4835,7 +4728,6 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
           `${"x".repeat(199)}🍞`,
           cutTitles.plainTextAnswer,
         ]);
-        // The empty answer counts as a failed call, which is tried three times.
         assert.strictEqual(noting.asked.length, answers.length - 1 + 3);
       }),
   );
@@ -4953,8 +4845,6 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         yield* playToTheEnd(client, sessionId, follower);
         yield* list.allSoFar;
 
-        // The title changes in the database while the call is on its way, as a later change of
-        // the title would change it.
         const db = new DatabaseSync(join(dataFolder, databaseFileName));
         db.prepare("UPDATE sessions SET title = ? WHERE id = ?").run("Named elsewhere", sessionId);
         db.close();
@@ -4994,7 +4884,6 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
         yield* playToTheEnd(client, sessionId, follower);
         yield* TestClock.adjust("1 minute");
 
-        // The recording holds no title call: the one for the first message is tried three times.
         assert.deepStrictEqual(
           before.asked.map(({ params }) => params.prompt),
           [first, first, first].map(askedToName),
@@ -5046,7 +4935,6 @@ describe("a Session's title made by the Claude Code Harness Adapter", () => {
 
         assert.deepStrictEqual(onItsWay.whileCalling, { started: 1, ended: 0 });
         assert.deepStrictEqual(onItsWay.afterStop, { started: 1, ended: 1 });
-        // The second Host makes the first Session's title anew beside the one of its own Session.
         assert.deepStrictEqual(starting.whileCalling, { started: 2, ended: 0 });
         assert.deepStrictEqual(starting.afterStop, { started: 2, ended: 2 });
       }),
@@ -5397,7 +5285,6 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
         yield* send(client, sessionId, first);
         yield* playToTheEnd(client, sessionId, follower);
 
-        // The clock is set back an hour.
         yield* TestClock.setTime(0);
         yield* send(client, sessionId, second);
         yield* playToTheEnd(client, sessionId, follower);
@@ -5435,7 +5322,6 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
         const unread = yield* rowNow(client, sessionId);
         const untilEnd = yield* list.allSoFar;
 
-        // A telling made before the Turn ended that arrives after it.
         yield* TestClock.adjust("1 second");
         yield* client.TellSessionSeen({ sessionId, endedTurn: null });
         const afterLate = yield* rowNow(client, sessionId);
@@ -5459,10 +5345,6 @@ describe("how a Session's newest Turn ended and when it was last seen, on its ro
   );
 });
 
-/**
- * Lets a test see what happens after a Turn's end and before its Harness Adapter has stopped
- * what it ran.
- */
 const endingWhenTold = (
   sdk: AgentSdk,
   ...gates: ReadonlyArray<Deferred.Deferred<void> | null>
@@ -5484,7 +5366,6 @@ const endingWhenTold = (
   };
 };
 
-/** A call that never answers, counted in `counted` each time it is given up. */
 const unanswered = (counted: { givenUp: number }) =>
   Effect.never.pipe(
     Effect.onInterrupt(() =>
@@ -5494,7 +5375,6 @@ const unanswered = (counted: { givenUp: number }) =>
     ),
   );
 
-/** A failing name write fails in Claude Code's words for a conversation it does not keep. */
 const failingNames = (
   sdk: AgentSdk,
   failing: number,
@@ -5525,7 +5405,6 @@ const failingNames = (
   return { sdk: failingSdk, writes };
 };
 
-/** How Claude Code's running query answers the names handed to it, by their order. */
 interface RenameAnswers {
   /** How many of the first it refuses, in Claude Code's words. */
   readonly refusing?: number;
@@ -5586,7 +5465,6 @@ const renamingOnQuery = (sdk: AgentSdk, answers: RenameAnswers = {}) => {
 const secondTurn = "second-turn";
 const [firstOfTwo = "", secondOfTwo = ""] = recordedMessages(secondTurn);
 
-/** The first name written into a conversation's file tells `started`, and is written once `gate` opens. */
 const writingWhenTold = (
   sdk: AgentSdk,
   gate: Deferred.Deferred<void>,
@@ -5608,7 +5486,6 @@ const writingWhenTold = (
   };
 };
 
-/** Claude Code's queries start their session, and deliver anything, only once `gate` opens. */
 const startingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk => ({
   ...sdk,
   query: (params) =>
@@ -5618,10 +5495,6 @@ const startingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSd
     })),
 });
 
-/**
- * Hands a name to the query of a Session's open stream one second before the idle time ends the
- * stream, where the query does not answer it before that end, and `successor` after it, if any.
- */
 const endedWhileNaming = Effect.fnUntraced(function* (successor: string | null) {
   const gate = yield* Deferred.make<void>();
   const started = yield* Deferred.make<void>();
@@ -5911,7 +5784,6 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
           renames: { tried: 1, givenUp: 0 },
           names: [startedWith(recorded.conversation, cutTitles.plainTextAnswer)],
         });
-        // The unanswered call goes on until the stream ends, so that a late refusal is noted.
         assert.deepStrictEqual(renaming.renames, { tried: 2, givenUp: 0 });
         assert.deepStrictEqual(named, [
           startedWith(recorded.conversation, cutTitles.plainTextAnswer),
@@ -6115,7 +5987,6 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* playToTheEnd(client, sessionId, follower);
         yield* client.RenameSession({ sessionId, title: ourName });
         yield* Deferred.await(started);
-        // Another Session, whose Claude Code does not stop: the Host's stop waits for it.
         const other = yield* startSession(client);
         yield* send(client, other);
         yield* client.DescribeHost();
@@ -6251,7 +6122,6 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
             const { sessionId } = yield* firstOfTwoTurns(client);
             yield* client.RenameSession({ sessionId, title: ourName });
             yield* before.namesUpTo(2);
-            // The same name again, while the stream is open, and once the idle time ended it.
             yield* client.RenameSession({ sessionId, title: ourName });
             yield* TestClock.adjust(idleTimeOver);
             yield* client.DescribeHost();
@@ -6269,8 +6139,6 @@ describe("the title in Claude Code's own conversation with the Claude Code Harne
         yield* send(client, sessionId, secondOfTwo);
         yield* playToTheEnd(client, sessionId, follower);
         yield* client.RenameSession({ sessionId, title: ourName });
-        // A message the recording does not hold: its Turn waits for every write before it, and
-        // fails.
         yield* send(client, sessionId, "Something the recording never held.");
         yield* playToTheEnd(client, sessionId, follower);
         const turns = (yield* wholeOf(client, sessionId)).turns;
@@ -6495,10 +6363,6 @@ const untilDone = Effect.fnUntraced(function* (
   return (yield* Clock.currentTimeMillis) - started;
 });
 
-/**
- * Asks the Host to take an answer in the Session, which changes nothing, with the clock standing
- * still, until it refuses it as for a Session it does not have, as once a delete began.
- */
 const untilRefusedAsGone = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const itemId = SessionItemId.make(randomUUID());
   for (;;) {
@@ -6681,14 +6545,11 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
           }),
         );
         const list = yield* followList(client);
-        // One Session whose made title arrived while its Turn ran, and which waits for the
-        // Turn's Harness Adapter to stop before it is written.
         const named = yield* startSession(client, titleCall);
         const namedFollower = yield* follow(client, named);
         const { conversation, message } = recordedOf(titleCall);
         yield* send(client, named, message);
         yield* playToTheEnd(client, named, namedFollower);
-        // Another, in a Host whose title call waits for a gate the delete never sees open.
         const gated = connect(
           yield* hostOn(yield* throwawayDataFolder, {
             sdk: gatedTitleCalls(replayRecording(titleCall), titleGate),
@@ -6758,7 +6619,6 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
           yield* hostOn(yield* throwawayDataFolder, { sdk: watched.sdk }),
         );
         const list = yield* followList(client);
-        // The message first, then the delete.
         const first = yield* startSession(client);
         yield* send(client, first);
         yield* client.DeleteSession({ sessionId: first }).pipe(
@@ -6766,7 +6626,6 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
           Effect.flatMap((deleting) => untilDone(client, deleting)),
         );
         const afterFirst = [...watched.happened];
-        // The delete first, then the message, while the delete waits for the Turn to stop.
         const second = yield* startSession(client);
         const secondFollower = yield* follow(client, second);
         yield* send(client, second);
@@ -6892,7 +6751,6 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
     "a delete waits a limited time for a Harness Adapter that does not stop what it ran, and then removes the Session",
     () =>
       Effect.gen(function* () {
-        // Claude Code's process ends only once the gate opens, after the delete.
         const gate = yield* Deferred.make<void>();
         const watched = watchedSdk(endingWhenTold(replayRecording(plainTextAnswer), gate));
         const client = yield* connect(
@@ -6904,22 +6762,18 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
 
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
-        // The delete has begun once it told Claude Code to stop; the clock stands still so far.
         yield* untilSeen(client, () => watched.happened.includes("interrupt"));
         yield* TestClock.adjust("9999 millis");
         yield* client.DescribeHost();
         const before = deleting.pollUnsafe();
         const held = yield* listHolds(client, sessionId);
         yield* TestClock.adjust("1 millis");
-        // The clock stands at the limit while the delete's answer crosses the connection.
         yield* untilSeen(client, () => deleting.pollUnsafe() !== undefined);
         const endedThen = [...watched.ended];
         yield* Deferred.succeed(gate, undefined);
 
         assert.isUndefined(before);
         assert.isTrue(held);
-        // The recording was made without a stop, so its Claude Code delivers nothing after the
-        // interrupt; what does not end is its process.
         assert.deepStrictEqual(endedThen, ["finished"]);
         assert.isTrue(Exit.isSuccess(yield* Fiber.await(deleting)));
         assert.isFalse(yield* listHolds(client, sessionId));
@@ -6930,7 +6784,6 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
     "a Turn a message started while the stream before it, ended at the idle time, still stopped its Claude Code never starts Claude Code once the delete, waiting a limited time for both, has removed the Session",
     () =>
       Effect.gen(function* () {
-        // The first Turn's Claude Code ends only once the gate opens, after the delete.
         const firstEnds = yield* Deferred.make<void>();
         const watched = watchedSdk(endingWhenTold(replayRecording(secondTurn), firstEnds));
         const client = yield* connect(
@@ -6938,7 +6791,6 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         );
         const { sessionId } = yield* firstOfTwoTurns(client);
         yield* TestClock.adjust(idleTimeOver);
-        // The second Turn is saved and waits for the first stream to have stopped its Claude Code.
         yield* send(client, sessionId, secondOfTwo);
 
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
@@ -6959,7 +6811,6 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
     "a Turn a message started while the stream before it, ended at the idle time, still stopped its Claude Code never starts Claude Code when the delete began before that stream stopped, within the delete's limit",
     () =>
       Effect.gen(function* () {
-        // The first Turn's Claude Code ends only once the gate opens, after the delete began.
         const firstEnds = yield* Deferred.make<void>();
         const gated = endingWhenTold(replayRecording(secondTurn), firstEnds);
         let queriesStarted = 0;
@@ -6974,11 +6825,9 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, { sdk: counted }));
         const { sessionId } = yield* firstOfTwoTurns(client);
         yield* TestClock.adjust(idleTimeOver);
-        // The second Turn is saved and waits for the first stream to have stopped its Claude Code.
         yield* send(client, sessionId, secondOfTwo);
 
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
-        // The delete has begun once an answer is refused as for a Session the Host does not have.
         yield* untilRefusedAsGone(client, sessionId);
         yield* Deferred.succeed(firstEnds, undefined);
         const tookMore = yield* untilDone(client, deleting);
@@ -7005,7 +6854,6 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
         yield* send(client, sessionId);
         yield* playToTheEnd(client, sessionId, follower, { until: streamingAnswer });
 
-        // The first delete's Client goes away once the delete told Claude Code to stop.
         const going = yield* Scope.make();
         const leaving = yield* connect(host).pipe(Scope.provide(going));
         const first = yield* Effect.forkChild(leaving.DeleteSession({ sessionId }));
@@ -7039,7 +6887,6 @@ describe("deleting a Session with the Claude Code Harness Adapter", () => {
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
         const toldToStop = yield* Deferred.make<void>();
-        // Claude Code ends neither the Turn at the delete's stop nor its process once told to.
         const watched = watchedSdk(
           deafToStop(neverStopping(replayRecording(plainTextAnswer), toldToStop)),
         );

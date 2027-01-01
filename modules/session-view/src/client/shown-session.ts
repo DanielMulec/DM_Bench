@@ -10,7 +10,6 @@ import type {
 } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 
-/** A message the user sent, shown at once under the id the Client made for it. */
 export interface PendingMessage {
   readonly id: SessionItemId;
   readonly text: string;
@@ -28,10 +27,8 @@ interface Unanswered {
   readonly after?: string | null;
 }
 
-/** Where a sent message goes, as far as this Client can tell before the Host has it. */
 export type Destination = "conversation" | "queue";
 
-/** The messages the Host has not shown to have: as a Session Item, or queued. */
 export const unsavedOf = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
@@ -45,10 +42,6 @@ export const unsavedOf = (
   return pending.filter(({ id }) => !saved.has(id));
 };
 
-/**
- * Whether a Turn runs in the Session as the session view holds it, or a message on its way may be
- * starting one: one on its way to the queue starts none.
- */
 export const turnRunning = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
@@ -61,10 +54,6 @@ export const turnRunning = (
 export const openTurnOf = (record: HeldRecord | undefined): Turn | undefined =>
   (record?.turns ?? []).findLast((turn) => turn.end === null);
 
-/**
- * One row of a Turn's work. A subagent's rows leave out its report, which the task's end line
- * shows; a permission is no row of its own: its tool call's row shows how it stands.
- */
 export interface WorkRow {
   /**
    * What the row is drawn under: its Session Item's id, or for updates of the todo list that
@@ -77,11 +66,6 @@ export interface WorkRow {
   readonly permission: SessionItem | null;
 }
 
-/**
- * A Turn as the session view shows it. While it runs, its work holds the messages sent into it too; once
- * it has ended, its work folds behind one line, without a question still open. The tool call with which
- * the Harness asked a question or presented a plan is not shown: its request is.
- */
 export interface ShownTurn {
   readonly _tag: "Turn";
   readonly id: string;
@@ -107,11 +91,6 @@ export interface ShownTurn {
   readonly openedBy: SessionItem | null;
 }
 
-/**
- * A Session Item of a Turn that stays in sight when its work folds: a message the user sent
- * into it, a question or a plan the user answered, with who asked, an answer the Harness did not
- * confirm, a Background Task the Turn started, or a compaction of the conversation.
- */
 export interface KeptItem {
   readonly item: SessionItem;
   /** What the subagent that asked was asked to do, or null when the main agent or the user did. */
@@ -120,7 +99,6 @@ export interface KeptItem {
   readonly rows: ReadonlyArray<WorkRow>;
 }
 
-/** A message of the user: saved, on its way, or unanswered, under the id its Client made. */
 interface ShownMessage {
   readonly _tag: "Message";
   readonly id: SessionItemId;
@@ -130,7 +108,6 @@ interface ShownMessage {
   readonly state: "sending" | "saved" | "notSent";
 }
 
-/** That DM Bench asked the Harness to go on with a cut Turn, shown where the Turn that does begins. */
 interface ShownContinuation {
   readonly _tag: "Continuation";
   readonly id: SessionItemId;
@@ -140,7 +117,6 @@ export type ShownEntry = ShownMessage | ShownTurn | ShownContinuation;
 
 export const turnEnded = (turn: ShownTurn): boolean => (turn.turn?.end ?? null) !== null;
 
-/** How long a Turn that has ended worked, in milliseconds. */
 export const workedFor = (turn: Turn): number =>
   turn.end === null
     ? 0
@@ -210,7 +186,6 @@ const answerOf = (items: ReadonlyArray<SessionItem>): ReadonlyArray<SessionItem>
   return answer;
 };
 
-/** Whether the Session Item is a question or a plan approval the user answered. */
 export const isDecision = (item: SessionItem): boolean =>
   item.content._tag === "HarnessRequest" &&
   item.content.request._tag !== "Permission" &&
@@ -334,10 +309,6 @@ const shownTurn = (
   };
 };
 
-/**
- * The Harness Requests that wait for the user's answer, the one the Harness asked first
- * first: it is the one shown, and the others follow once it is answered.
- */
 export const waitingRequests = (record: HeldRecord | undefined): ReadonlyArray<SessionItem> =>
   (record?.items ?? []).filter(isWaiting);
 
@@ -346,7 +317,6 @@ const subagentTaskIn = (items: ReadonlyArray<SessionItem>, item: SessionItem): s
   return started?.content._tag === "ToolCall" ? started.content.asked : null;
 };
 
-/** The Session's todo list: its newest todo list of the main agent, or none while it has none. */
 export const todoListOf = (record: HeldRecord | undefined): ReadonlyArray<Todo> => {
   const newest = (record?.items ?? []).findLast(
     (item) => item.content._tag === "TodoList" && item.subagent === null,
@@ -359,7 +329,6 @@ export interface OpenTask {
   readonly task: BackgroundTask;
 }
 
-/** The Session's open Background Tasks, in the order they started. */
 export const openTasksOf = (record: HeldRecord | undefined): ReadonlyArray<OpenTask> =>
   (record?.items ?? []).flatMap((item) =>
     item.content._tag === "BackgroundTask" && item.closing === null
@@ -367,10 +336,6 @@ export const openTasksOf = (record: HeldRecord | undefined): ReadonlyArray<OpenT
       : [],
   );
 
-/**
- * The open Background Task whose subagent made the Session Item, as a Harness Request its
- * subagent opened, also through a subagent of its own; undefined for one of the main agent.
- */
 export const openTaskOf = (
   record: HeldRecord | undefined,
   item: SessionItem,
@@ -389,7 +354,6 @@ export const openTaskOf = (
   return undefined;
 };
 
-/** What the subagent that made a Session Item was asked to do, or null for the main agent. */
 export const subagentTask = (record: HeldRecord | undefined, item: SessionItem): string | null =>
   subagentTaskIn(record?.items ?? [], item);
 
@@ -450,11 +414,6 @@ const openerOf = ({ content, id }: SessionItem): ShownMessage | ShownContinuatio
   }
 };
 
-/**
- * What the session view shows of a Session, in the order it happened, the messages still on their
- * way last. A Turn the Harness started by itself follows the Turn before it; a Session Item of a
- * kind this Client does not know is left out, and so is a message that is queued.
- */
 export const shownSession = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
@@ -496,7 +455,6 @@ export const shownSession = (
   );
 };
 
-/** The message as unanswered from now on, in the place it is shown in now. */
 export const unansweredFromNow = (
   record: HeldRecord | undefined,
   message: PendingMessage,

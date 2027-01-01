@@ -24,7 +24,6 @@ type TitleEntry = Extract<
  */
 type Aside = TitleEntry | Extract<Entry, { readonly named: Named } | { readonly renamed: Named }>;
 
-/** A line a query plays. */
 export type Played = Exclude<Entry, { readonly query: QueryStart } | Aside>;
 
 type StartUpEntry = Extract<Entry, { readonly startUp: StartUpAnswer }>;
@@ -74,7 +73,6 @@ const titleCallsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<RecordedTitl
     return found;
   }, []);
 
-/** The recording's start-up answer, queries and title calls, each query with its own lines. */
 export const recordedOf = (all: ReadonlyArray<Entry>): Recorded => {
   const entries = all.filter((entry) => !isAside(entry));
   const [first, ...rest] = entries;
@@ -98,7 +96,6 @@ export const recordedOf = (all: ReadonlyArray<Entry>): Recorded => {
   return { asked, queries, titleCalls: titleCallsOf(all) };
 };
 
-/** What the Harness Adapter asks of a title call, as a recording holds it. */
 export const titleCallOf = ({ options, prompt }: OnceParams): TitleCall => ({
   prompt,
   systemPrompt: typeof options.systemPrompt === "string" ? options.systemPrompt : null,
@@ -108,10 +105,6 @@ export const titleCallOf = ({ options, prompt }: OnceParams): TitleCall => ({
   framed: true,
 });
 
-/**
- * The recorded title call that plays a call that asks `asked`, as `recordings/README.md` says,
- * or why there is none.
- */
 export const titleCallFor = (
   name: string,
   calls: ReadonlyArray<RecordedTitleCall>,
@@ -129,7 +122,6 @@ export const titleCallFor = (
     : Effect.succeed(call);
 };
 
-/** How far a playback has come in a recording's time, which never goes back. */
 export interface RecordedTime {
   /** Moves to `t` without waiting, as at a line the Harness Adapter's own step played. */
   readonly moveTo: (t: number) => void;
@@ -152,7 +144,6 @@ export const recordedTime = (): RecordedTime => {
   };
 };
 
-/** The messages of a recorded title call, each at its time since the call started. */
 export const playedTitleCall = ({ messages }: RecordedTitleCall): Stream.Stream<SDKMessage> => {
   const time = recordedTime();
   return Stream.fromIterable(messages).pipe(
@@ -171,11 +162,6 @@ const normalizeRecordedTitleCall = (call: RecordedTitleCall): RecordedTitleCall 
     ? call
     : { ...call, asked: { ...call.asked, prompt: titlePromptOf(call.asked.prompt), framed: true } };
 
-/**
- * The recording's start-up answer, queries and title calls as a playback matches them: a start
- * with no `model` on `"default"`, and one with a `resumeSessionAt` without it, as every recorded
- * place is its conversation's end; and a title call not `framed` asked its `prompt` framed.
- */
 export const recordedForPlayback = (all: ReadonlyArray<Entry>): Recorded => {
   const recorded = recordedOf(all);
   return {
@@ -188,7 +174,6 @@ export const recordedForPlayback = (all: ReadonlyArray<Entry>): Recorded => {
   };
 };
 
-/** How a query started, as a recording holds it, from the options it was handed. */
 export const startOf = (options: {
   readonly resume?: string | undefined;
   readonly resumeSessionAt?: string | undefined;
@@ -237,10 +222,6 @@ export const recordedSettings = (name: string): SessionSettings => {
   return found;
 };
 
-/**
- * The titles Claude Code announced in a query's lines, in their order, which it keeps in the
- * conversation's file (`slash-rename.jsonl`).
- */
 export const titlesAnnounced = (entries: ReadonlyArray<Played>): ReadonlyArray<string> =>
   entries.flatMap((entry) =>
     "out" in entry
@@ -251,11 +232,8 @@ export const titlesAnnounced = (entries: ReadonlyArray<Played>): ReadonlyArray<s
       : [],
   );
 
-/**
- * Whether Claude Code's running query in the conversation `current` takes a name handed to it, or
- * refuses it in its words, as the probe of #91 saw them; once taken, the announcement of the name
- * that Claude Code then delivers.
- */
+// Claude Code's words for a name it refuses, and its announcement of one it took, are those that
+// the probe of #91 saw.
 export const renameTaken = (
   title: string,
   conversationId: string,
@@ -277,7 +255,6 @@ export const renameTaken = (
   return Effect.succeed(isMessage(announced) ? [announced] : []);
 };
 
-/** Claude Code's id of the conversation a query's lines begin, or null where they begin none. */
 export const conversationOf = (entries: ReadonlyArray<Played>): string | null =>
   entries.flatMap((entry) =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "init"
@@ -285,7 +262,6 @@ export const conversationOf = (entries: ReadonlyArray<Played>): string | null =>
       : [],
   )[0] ?? null;
 
-/** The place of the recorded query that resumes the conversation of the one at `at`, or -1. */
 export const queryResumingAfter = (
   queries: ReadonlyArray<{ readonly start: QueryStart; readonly entries: ReadonlyArray<Played> }>,
   at: number,
@@ -296,6 +272,5 @@ export const queryResumingAfter = (
   );
 };
 
-/** The calls recorded in `segments` of a query, in their order. */
 export const callsOf = (segments: ReadonlyArray<ReadonlyArray<Played>>): ReadonlyArray<Call> =>
   segments.flatMap((segment) => segment.flatMap((entry) => ("call" in entry ? [entry.call] : [])));

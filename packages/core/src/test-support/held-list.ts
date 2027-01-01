@@ -4,10 +4,6 @@ import { owedWorkKind } from "../host.ts";
 import type { SessionId } from "../shapes.ts";
 import { inDatabase } from "./client-requests.ts";
 
-/**
- * A Module's kind of owed work whose pieces wait until the test lets them go. `hold` has a Session's
- * list stand still behind such a piece, which the next work saved wakes.
- */
 export const heldList = (name = "held", besideTheRest = false) => {
   const goesOn = Deferred.makeUnsafe<void>();
   let begun = false;

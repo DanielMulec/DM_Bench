@@ -60,8 +60,6 @@ import {
   visibleText,
 } from "../../test-support/window-page.ts";
 
-// The recordings with work in their Turn: tool calls that ran, failed and were refused, with
-// thinking; and a subagent, with code in its answer.
 const toolCalls = "tool-calls";
 
 const entriesIn = async (all: (selector: string) => ReadonlyArray<Element>, picker: Locator) => {
@@ -120,7 +118,6 @@ describe("the session view", () => {
       const answer = answerOf(saved.items);
       const text = answer?.content._tag === "AnswerText" ? answer.content.text : undefined;
       if (text === savedText) {
-        // Nothing was saved in this step, so the page shows what it showed.
         expect(shownText(shownAnswer())).toBe(shownSteps.at(-1) ?? null);
         return;
       }
@@ -226,7 +223,6 @@ describe("the session view", () => {
     await expect.element(messageBoxIn(window)).toHaveValue("");
     await expect.poll(() => queuedRowsIn(all)).toEqual([{ state: "waiting", line: second }]);
     const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
-    // The Harness remembered the code word of the first message.
     await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
     await expect.element(queueIn(window)).not.toBeInTheDocument();
     await expect
@@ -245,7 +241,6 @@ describe("the session view", () => {
 
     await expect.element(messageBoxIn(window)).toHaveValue("");
     const finished = await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
-    // The Harness remembered the code word of the first message.
     await expect.element(regionIn(window).getByText("teapot", { exact: true })).toBeVisible();
     expect(finished.turns[1]?.conversation).toEqual(finished.turns[0]?.conversation);
     await expect
@@ -261,7 +256,6 @@ describe("the session view", () => {
 
     await playUntil(turnEnded);
 
-    // The Harness was not signed in.
     await expect
       .element(
         regionIn(window).getByText(text("session.notice.notSignedIn", { harness: harness.name })),
@@ -430,7 +424,6 @@ describe("the work of a Turn in the session view", () => {
   it("shows thinking and each tool call as rows while the Turn runs, a tool call with its tool's name and what it was asked", async () => {
     const { playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
     await sendIn(window, await commands.recordedMessage(toolCalls));
-    // The Turn shows that it runs before its Harness has reported anything.
     await expect.element(workingLineIn(window)).toBeVisible();
 
     const thinking = await playUntil((saved) =>
@@ -561,7 +554,6 @@ describe("the work of a Turn in the session view", () => {
         .filter((item) => item.subagent?.id === agent?.id && item.content._tag !== "AnswerText")
         .map((item) => item.id),
     );
-    // The subagent's own text is drawn inside its rows too.
     await expect.element(section.getByText("2 entries.")).toBeVisible();
   });
 });
@@ -642,7 +634,6 @@ describe("the answer in the session view", () => {
     await playUntil(answerArriving);
     await stopButtonIn(window).click();
     await playUntil(turnEnded);
-    // The answer, one number a line, is taller than the list.
     await expect.poll(() => scrollRangeOf(list())).toBeGreaterThan(300);
     await expect.element(latest).not.toBeInTheDocument();
 
@@ -684,14 +675,10 @@ describe("the answer in the session view", () => {
   });
 });
 
-// The recordings of a usage limit, written by hand, and of a Harness Conversation that is
-// gone before the second message, with a further message after it.
 const usageLimit = "usage-limit";
 
 const conversationGone = "conversation-gone";
 
-// When the recording's usage limit resets: 27 December 2026 at 06:00 UTC, which is 3:00 PM in
-// the time zone the journeys run in, Asia/Tokyo.
 const resetsAt = Date.UTC(2026, 11, 27, 6);
 
 const hour = 60 * 60 * 1000;
@@ -770,7 +757,6 @@ describe("the notices of a Turn that a known reason stopped", () => {
       await commands.recordedMessages(conversationGone);
     await sendIn(window, first);
     await playUntil(allTurnsEnded);
-    // The conversation's file went away once the idle time had ended Claude Code's process.
     await commands.advanceClock(host.url, 35 * 60 * 1000);
     await sendIn(window, second);
     await playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
@@ -831,7 +817,6 @@ describe("the Permission Mode and Plan in the message box", () => {
   it("draws neither the picker nor the switch when the Host has no Harness, which declares nothing", async () => {
     const { all, window } = await sessionInWindow({ recording: null });
 
-    // What the Session is set to has arrived, with nothing declared.
     await expect.poll(() => all("[data-session-settings]").length).toBe(1);
     await expect.element(permissionModeIn(window)).not.toBeInTheDocument();
     await expect.element(planSwitchIn(window)).not.toBeInTheDocument();
@@ -933,7 +918,6 @@ describe("the Permission Mode and Plan in the message box", () => {
   });
 });
 
-// The recording of a Turn on a Model the user picked, with Claude Code's start-up answer.
 const pickedModel = "picked-model";
 
 const modelIn = (window: FrameLocator) => pickerIn(window, text("session.model"));
@@ -960,8 +944,6 @@ const levelWords: Readonly<Record<string, string>> = {
   max: text("session.thinkingLevel.max"),
 };
 
-// The names the thinking level's menu shows for the levels the Host declares: the interface's
-// own words for a level Harnesses share, else the Harness's name.
 const shownLevels = (told: Awaited<ReturnType<typeof settingsOf>>) =>
   told.declared.options
     .find(({ id }) => id === "thinkingLevel")
@@ -981,7 +963,6 @@ describe("the Model and the thinking level in the message box", () => {
     const { address, all, window } = openWindow();
     shell.picks = [app];
     await pickFolderIn(window);
-    // The Session opened without waiting for the Harness's answer.
     await expect.element(permissionModeIn(window)).toHaveAccessibleName(modePicked("fullAccess"));
     await expect.element(modelIn(window)).not.toBeInTheDocument();
     await expect.element(thinkingLevelIn(window)).not.toBeInTheDocument();
@@ -1002,7 +983,6 @@ describe("the Model and the thinking level in the message box", () => {
       onDefault,
       ...shownLevels(told),
     ]);
-    // The levels show capitalised, as the Harness names them in lower case.
     expect(await offeredIn(all, thinkingLevelIn(window))).toContain("High");
     expect(declaredNames(told, "thinkingLevel")).toContain("high");
     expect(declaredNames(told, "model").length).toBeGreaterThan(1);
@@ -1017,8 +997,6 @@ describe("the Model and the thinking level in the message box", () => {
     const sessionId = sessionIdIn(address());
     const told = await untilDeclared(host, sessionId);
     const highest = shownLevels(told).at(-1) ?? "";
-    // The recording's Model has no thinking levels and does not report that it can run
-    // "Approve for me".
     const { picks } = await commands.recordedSettings(pickedModel);
     const withoutLevels = picks["model"] ?? "";
     const withoutLevelsName = nameOf(told, "model", withoutLevels);

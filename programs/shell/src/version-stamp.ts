@@ -4,7 +4,6 @@ const plainVersion = /^\d+\.\d+\.\d+$/u;
 const commitHash = /^[0-9a-f]{40}$/u;
 const stampForm = /^(\d+\.\d+\.\d+)-local\.(\d+)\.([0-9a-f]{12})$/u;
 
-/** A build's version: the root package's version, the time of the build and its commit. */
 export const versionStamp = (build: {
   readonly version: string;
   /** Milliseconds since 1970. */
@@ -26,10 +25,8 @@ export const versionStamp = (build: {
 
 export const isVersionStamp = (version: string): boolean => stampForm.test(version);
 
-/** The 12 characters of the commit a stamp names, or nothing for a plain version. */
 export const commitOfStamp = (version: string): string | undefined => stampForm.exec(version)?.[3];
 
-/** The plain version a package's manifest names, such as the root package's. */
 export const versionOfPackage = (manifestFile: string): string => {
   const manifest: unknown = JSON.parse(readFileSync(manifestFile, "utf8"));
   const version =

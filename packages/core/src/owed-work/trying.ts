@@ -40,10 +40,6 @@ const untilAvailable = ({ available_at }: OwedRow, kind: OwedWorkKind) =>
         ),
       );
 
-/**
- * Carries out a piece on the list as its kind says: each try is counted before it begins, one that fails is
- * tried again after a wait, and once all have failed the piece is given up. It answers what is owed next.
- */
 export const carryingOut = (
   sql: Database["Service"],
   kinds: ReadonlyMap<string, OwedWorkKind>,

@@ -26,10 +26,6 @@ const columnsNamed = (asked: BenchSettingsChange) =>
     }).filter(([, value]) => value !== undefined),
   );
 
-/**
- * DM Bench's own settings, as the Core keeps them, the same for every Client; no device keeps
- * a copy that could differ (ADR 0005).
- */
 export class BenchSettingsStore extends Context.Service<
   BenchSettingsStore,
   {

@@ -4,16 +4,11 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { QueueNotice } from "./queue-outcomes.ts";
 
-/** One action on the queue; `free` gives up its claim before it is done. */
 type Act<A, E, R> = (
   registry: AtomRegistry.AtomRegistry,
   free: Effect.Effect<void>,
 ) => Effect.Effect<A, E, R>;
 
-/**
- * What the actions on a Session's queue have claimed: each message for one action at a time, and the
- * whole queue for one more. One that finds its claim taken does nothing.
- */
 export const makeQueueClaims = () => {
   const notice = Atom.keepAlive(Atom.make<QueueNotice | undefined>(undefined));
   const busy = Atom.keepAlive(

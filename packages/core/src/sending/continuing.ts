@@ -173,11 +173,6 @@ const laterTry = Effect.fnUntraced(function* (
   return continuationPieces.owes(next, since + laterWaits[later]);
 });
 
-/**
- * Having the Harness go on with a Turn that DM Bench's stop cut. Only a try whose message no Harness
- * provably read is followed by another: five in one Turn, then one after each of `laterWaits` in a new
- * Turn. One that was handed over and not confirmed is the last (ADR 0025).
- */
 export const continuingTurns = (state: SendingState): OwedWorkKind =>
   continuationPieces.kind({
     atHostStart: "takenUpAgain",
@@ -211,11 +206,6 @@ export const continuingTurns = (state: SendingState): OwedWorkKind =>
     onGivenUp: (sessionId, piece, lastTryOver) => laterTry(state, sessionId, piece, lastTryOver),
   });
 
-/**
- * Removing the first Snapshot of a Turn whose message was handed to no Harness, so that the Turn was never
- * saved: Git took it before. A Session whose delete is on its way still has it, as a Host that ends
- * before that is saved keeps the Session; one that is gone owes the removal of all its Snapshots.
- */
 export const removingUnsavedSnapshots = (state: SendingState): OwedWorkKind =>
   unsavedSnapshotPieces.kind({
     atHostStart: "takenUpAgain",

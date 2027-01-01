@@ -38,8 +38,6 @@ import {
   turnIn,
 } from "../../test-support/window-page.ts";
 
-// The recording of a command in the background that outlives its Turn: a message answered while
-// it runs, its end, and the Turn the Harness then starts by itself.
 const backgroundCommand = "background-command-finished";
 
 const taskRowsIn = (all: (selector: string) => ReadonlyArray<Element>) =>
@@ -64,7 +62,6 @@ describe("a command in the background", () => {
 
     const afterTheTurn = await playUntil(turnEnded);
 
-    // The Turn's only work is the command, which stays in sight below the Turn's line.
     await expect
       .element(turnIn(window).getByText(workedLineFor(afterTheTurn), { exact: true }))
       .toBeVisible();
@@ -138,7 +135,6 @@ describe("a command in the background", () => {
 
     const finished = await playUntil((saved) => saved.turns.length === 3 && allTurnsEnded(saved));
 
-    // The recording's Turn holds no work beside its answer, so the line opens nothing.
     await expect
       .element(turnIn(window).getByText(reportedBackLineFor(finished, 2), { exact: true }))
       .toBeVisible();
@@ -178,8 +174,6 @@ describe("a command in the background", () => {
   });
 });
 
-// The recording of a Turn stopped while a subagent and a command it started run in the background,
-// and a message after it.
 const backgroundTurnStopped = "background-turn-stopped";
 
 describe("the list of background tasks above the message box", () => {
@@ -384,9 +378,6 @@ describe("the list of background tasks above the message box", () => {
   });
 });
 
-// The recordings of a todo list: kept with the tools that change one todo, unfinished at the
-// end of its first Turn and done at the end of its second; and kept with the tool that writes
-// the whole list.
 const todoListTasks = "todo-list-tasks";
 
 const todoListWhole = "todo-list-whole";
@@ -432,7 +423,6 @@ describe("the todo list in the session view", () => {
 
     await expect.element(dockLineIn(window)).toHaveTextContent(inProgress("Write b.txt", "1 of 3"));
     await expect.poll(() => dockMarks(all)).toEqual({ spinner: 0, dot: 1 });
-    // The dock stands right atop the message box.
     await expect
       .poll(() =>
         all("[data-todo-dock]")[0]?.nextElementSibling?.contains(all("textarea")[0] ?? null),
@@ -564,14 +554,10 @@ describe("the todo list in the session view", () => {
   });
 });
 
-// The recording of a subagent in the background that outlives its Turn and asks to write a file
-// while no Turn runs, allowed; and the same with the main agent's request allowed and the
-// subagent's stopped from its card.
 const backgroundSubagentAsking = "background-subagent-request";
 
 const backgroundSubagentStopped = "background-subagent-request-stopped";
 
-// The recording of a subagent, a watch and a workflow run in the background, each stopped.
 const eachKindStopped = "background-tasks-of-each-kind-stopped";
 
 const subagentsToolCallsIn = (all: (selector: string) => ReadonlyArray<Element>) =>

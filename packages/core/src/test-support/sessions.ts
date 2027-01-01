@@ -22,7 +22,6 @@ export const send = (client: HostClient, sessionId: SessionId, text: string) =>
     return itemId;
   });
 
-/** A new Session whose first Turn has ended. */
 export const sessionWithAnEndedTurn = Effect.fnUntraced(function* (client: HostClient) {
   const sessionId = yield* newSession(client);
   yield* send(client, sessionId, "Hello.");

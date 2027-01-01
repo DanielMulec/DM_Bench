@@ -6,10 +6,7 @@ import { installedDataFolderIn } from "./start-decision.ts";
 
 const mostLinksMacOSFollows = 32;
 
-/**
- * `path` with each link followed before a `..` after it, also a link to what is not there.
- * `linkTarget` gives what the link at a path names, or undefined where none is.
- */
+/** Each link is followed before a `..` after it, also a link to what is not there. */
 export const withLinksFollowed = (
   path: string,
   paths: PlatformPath,
@@ -78,15 +75,11 @@ const isAtOrIn = (path: string, folder: string): boolean =>
 const linksFollowed = (path: string): string =>
   withLinksFollowed(path, pathsOfThisSystem, linkTargetOnDisk);
 
-/** Whether `path` is by any name the Installed Copy's Data Folder in `home` or in it, there or not. */
+/** By any name, through links too, and whether or not the folder is there. */
 export const isInInstalledDataFolder = (path: string, home: string): boolean =>
   isAtOrIn(linksFollowed(path), linksFollowed(installedDataFolderIn(home)));
 
-/**
- * The Data Folder `named` for a Development Copy, as the path without links that was checked.
- * Throws where it is no absolute path, or is by any name the Installed Copy's Data Folder in
- * `home` or a folder in it.
- */
+/** The path that was checked, without links; throws where it is relative or the Installed Copy's. */
 export const developmentDataFolder = (named: string, home: string): string => {
   if (!isAbsolute(named)) {
     throw new TypeError(`--data-folder names no absolute path: "${named}".`);

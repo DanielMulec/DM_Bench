@@ -12,11 +12,6 @@ const attributesReadOrHeard = new Set([
   "title",
 ]);
 
-/**
- * A component holds no text of its own: the value of an attribute that carries a text
- * comes from the interface's one function for texts, never from a string written in place.
- * `react/jsx-no-literals` covers the texts between the tags.
- */
 export const noOwnTextAttribute = defineRule({
   meta: {
     type: "problem",

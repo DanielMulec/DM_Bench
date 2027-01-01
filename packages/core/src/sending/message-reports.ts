@@ -13,7 +13,6 @@ export type SavingStartNeverRead = (
   save: (keep: Effect.Effect<void>) => Effect.Effect<void>,
 ) => Effect.Effect<void>;
 
-/** The steps of a stream's run that saving what the Harness Adapter told needs. */
 export interface StreamSteps {
   readonly whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>;
   /** Notes that the stream had work. Run under the permit of `taking`. */
@@ -23,10 +22,6 @@ export interface StreamSteps {
   readonly passedOver: (report: HarnessReport) => Effect.Effect<void>;
 }
 
-/**
- * Saves what the Harness Adapter tells of a message into the Turn the message is of, also after that
- * Turn's end and while the next one runs, as Orca settles a send it gave up waiting for (#101).
- */
 export const takingMessageReports =
   (
     stream: StreamState,

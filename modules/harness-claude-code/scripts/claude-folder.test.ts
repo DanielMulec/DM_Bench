@@ -18,7 +18,6 @@ import { basename, join } from "node:path";
 import { conversationsFolderOf, throwawayWorkingFolder } from "./claude-folder.ts";
 import { claudeCodesOwnFolder, claudeCodesTemporaryFolder } from "./own-folders.ts";
 
-/** Has the variable name `folder` until the test ends. */
 const names = (variable: "CLAUDE_CODE_TMPDIR" | "CLAUDE_CONFIG_DIR", folder: string) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -38,7 +37,6 @@ const names = (variable: "CLAUDE_CODE_TMPDIR" | "CLAUDE_CONFIG_DIR", folder: str
 
 const configDirNames = (folder: string) => names("CLAUDE_CONFIG_DIR", folder);
 
-/** A throwaway folder that both of Claude Code's variables name until the test ends. */
 const claudeFolderOfItsOwn = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "dm-bench-claude-folder-test-"))),
   (folder) =>
@@ -52,7 +50,6 @@ const claudeFolderOfItsOwn = Effect.acquireRelease(
 
 const environmentOf = (id: string) => join(claudeCodesOwnFolder("session-env"), id);
 
-/** Has Claude Code's file of a conversation it holds in `workingFolder`, and its environment. */
 const converse = (workingFolder: string, startedIn = realpathSync(workingFolder)) => {
   const id = randomUUID();
   const conversations = conversationsFolderOf(workingFolder);

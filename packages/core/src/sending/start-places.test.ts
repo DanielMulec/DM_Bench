@@ -12,7 +12,6 @@ const cutOneAfterAnother = (count: number): ReadonlyArray<CutSession> =>
     cutAt,
   }));
 
-/** Places with a start that comes for one and holds it until it is told to end. */
 const startsOn = (places: number) => {
   const startPlaces = makeStartPlaces(places);
   const started = new Array<number>();

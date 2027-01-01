@@ -60,7 +60,6 @@ export const sessionInWindow = async (options?: HostOptions, height?: number) =>
   return { host, ...opened, sessionId, playUntil: playUntilIn(host, sessionId) };
 };
 
-/** Sets a Session to the mode the recording was made in, as another Client sets it, so it plays. */
 export const setAsRecorded = async (
   host: RunningHost,
   sessionId: SessionId,
@@ -97,10 +96,6 @@ export const playUntilIn =
     }
   };
 
-/**
- * A Session whose Turn runs on Full access at its tool call, with the Window set to Ask for
- * approval and "one more" in the box, ready to be sent.
- */
 export const turnInAnotherModeThanTheBox = async () => {
   const opened = await sessionInWindow({ recording: fullAccessWrite });
   const [first = ""] = await commands.recordedMessages(fullAccessWrite);
@@ -119,7 +114,6 @@ export const turnInAnotherModeThanTheBox = async () => {
   return opened;
 };
 
-/** A Session whose Turn runs for as long as the journey does not move the clock. */
 export const sessionAtWork = async (recording = "second-turn") => {
   const opened = await sessionInWindow({ recording });
   const [first = "", second = ""] = await commands.recordedMessages(recording);
@@ -176,7 +170,6 @@ export const turnChangingFiles = async (
   return { ...opened, folder, host, playUntil, sessionId };
 };
 
-/** Plays the recording of the stopped tasks through its two Turns; both commands run on. */
 export const throughBothTurns = async (
   window: FrameLocator,
   playUntil: ReturnType<typeof playUntilIn>,
@@ -192,10 +185,6 @@ export const throughBothTurns = async (
   return playUntil((saved) => saved.turns.length === 2 && allTurnsEnded(saved));
 };
 
-/**
- * A Session with a held queue and no Turn, once a Turn was stopped. The Harness answers `next` in a
- * Turn after it.
- */
 export const sessionWithHeldQueue = async (queued: (next: string) => ReadonlyArray<string>) => {
   const { second: next, ...opened } = await sessionAtWork(stoppedTurn);
   await opened.playUntil(answerArriving);
@@ -221,7 +210,6 @@ const queuedAtHost = async ({ host, sessionId }: SessionAtTheHost, message: stri
   };
 };
 
-/** Has another Client send the Queued Message now, as one that was taken meanwhile. */
 export const takenMeanwhile = async (session: SessionAtTheHost, message: string) => {
   const queued = await queuedAtHost(session, message);
   await askHost(session.host, (client) => client.SendQueuedNow(queued));

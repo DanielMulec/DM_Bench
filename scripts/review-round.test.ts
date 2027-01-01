@@ -38,7 +38,6 @@ const committed = (folder: string, files: Record<string, string>, message: strin
   expect(run.status, run.stderr).toBe(0);
 };
 
-/** A branch `work` with one commit of its own, and `main`, which went on after the branch left it. */
 const repositoryWithABranch = () => {
   const folder = throwawayFolder();
   git(folder, ["init", "--quiet", "--initial-branch=main"]);
@@ -129,7 +128,6 @@ describe("preparing a review round", () => {
   });
 });
 
-/** Runs the script with the replacement of the number told refused, as by a file that is locked. */
 const refusingAReplacement = `
 import os, runpy, sys
 refused = int(sys.argv.pop(1))
@@ -193,7 +191,6 @@ describe("preparing a round anew", () => {
 const standards = "## Review\n\n- Finding: `a  b`, „so“ – 二\n\n\tindented\r\nno end of line";
 const spec = "## Review\n\nNo issues found.\n";
 
-/** A session's folder, whose reports were written in the order given. */
 const sessionWith = (reports: ReadonlyArray<readonly [file: string, content: string]>) => {
   const session = throwawayFolder();
   const artifacts = join(session, "subagent-artifacts");

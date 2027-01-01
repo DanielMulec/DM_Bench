@@ -137,11 +137,8 @@ describe("a message with an image, through Claude Code", () => {
           ["image/png"],
         );
         assert.deepStrictEqual(blocksHanded(entries), [["image", "text"]]);
-        // Claude Code sent its copy of the message back under the id it was handed in under.
         assert.strictEqual(message?.rawId, message?.id);
         assert.include(answerOf(items).toLowerCase(), "red circle");
-        // Claude Code's copy of the message, which carries the image's bytes, is read for
-        // nothing but that it was taken: no saved record holds the bytes.
         assert.notInclude(
           readFileSync(join(dataFolder, databaseFileName)).toString("latin1"),
           base64?.slice(0, 40) ?? "the recording's image",

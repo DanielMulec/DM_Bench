@@ -18,10 +18,8 @@ const portIn = (file: string): string | undefined => {
   return portLine.test(line) && port >= 1 && port <= 65_535 ? line : undefined;
 };
 
-/**
- * The port Chromium names in its `DevToolsActivePort` file, which it can write after
- * `app.whenReady()` has fired: https://github.com/DanielMulec/DM_Bench/actions/runs/52343101753
- */
+// Chromium can write its `DevToolsActivePort` file after `app.whenReady()` has fired:
+// https://github.com/DanielMulec/DM_Bench/actions/runs/52343101753
 export const chromiumDebuggingPort = async (
   file: string,
   limits: { readonly totalMillis: number; readonly pollMillis: number } = {

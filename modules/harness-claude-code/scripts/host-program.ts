@@ -14,7 +14,6 @@ class HostProgramFailed extends Data.TaggedError("HostProgramFailed")<{
   readonly message: string;
 }> {}
 
-/** Follows the Session until what it delivered is `done`; fails after three minutes. */
 export const followUntil = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -34,7 +33,6 @@ export const followUntil = Effect.fnUntraced(function* (
   return updates;
 });
 
-/** Whether the Turn that holds the message has ended. */
 export const turnEnded = (turnOf: SessionItemId) => (updates: ReadonlyArray<SessionUpdate>) => {
   const { items, turns } = heldOf(updates);
   const turnId = items.get(turnOf)?.turnId;
@@ -49,7 +47,6 @@ export const wholeOf = (client: HostClient, sessionId: SessionId) =>
     ),
   );
 
-/** Asks for the whole Session until it stands as `holds` says; fails after a minute. */
 export const untilWhole = (
   client: HostClient,
   sessionId: SessionId,
@@ -115,11 +112,6 @@ const addressOf = (child: ChildProcess, dataFolder: string) =>
     });
   });
 
-/**
- * The Host program in a process of its own, killed alone as the scope closes, by the id it had from its
- * start. `outlivedIt` then gives what it had started that was seen a while after, or, where that look
- * failed, all that was ever captured below it, ended or not; none says whether it was then killed.
- */
 export const hostProgram = Effect.fnUntraced(function* (
   dataFolder: string,
   access: Redacted.Redacted<string>,

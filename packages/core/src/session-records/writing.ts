@@ -17,10 +17,6 @@ interface Written {
   readonly firstTitle: string | null;
 }
 
-/**
- * Writes the changes of one save as the Session's next change; none for a Session that is gone, and
- * where they are of the queue alone and leave it as it was. Run inside the save's transaction.
- */
 export const writingOf = (
   sql: Database["Service"],
   statements: RecordStatements,

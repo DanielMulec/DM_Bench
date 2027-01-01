@@ -58,7 +58,6 @@ const groupAround = (node: ESTree.Node): ESTree.Node | undefined => {
   return undefined;
 };
 
-/** A group is one `describe`, without those inside it, or a file's tests outside every `describe`. */
 export const noIdenticalTitle = defineRule({
   meta: {
     type: "problem",

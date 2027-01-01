@@ -9,7 +9,6 @@ export const staticText = (node: ESTree.Node | undefined): string | undefined =>
     : undefined;
 };
 
-/** The member's name in `a.name` and in `a["name"]`; undefined where only a run can tell it. */
 export const memberName = ({ computed, property }: ESTree.MemberExpression): string | undefined => {
   if (computed) {
     return staticText(property);

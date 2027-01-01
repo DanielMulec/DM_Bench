@@ -13,10 +13,6 @@ import type { ConversationLine, TailReader } from "./conversation-file.ts";
 import { configFolderOf } from "./project-trust.ts";
 import type { ClaudeCodeFolders } from "./project-trust.ts";
 
-/**
- * What the end of the conversation's file tells of messages after the last one the process
- * reported: some from outside, none, or nothing that can be told.
- */
 export type Outside =
   | { readonly _tag: "WentOn"; readonly conversationId: string }
   | { readonly _tag: "UpToDate" }
@@ -47,10 +43,6 @@ const verdictOf = (
   return undefined;
 };
 
-/**
- * What one Claude Code process reported of its Harness Conversation, and the conversation's file,
- * found once when found for each conversation the process runs.
- */
 export class ReportedConversation {
   readonly #projects: () => string;
   readonly #readTail: TailReader;

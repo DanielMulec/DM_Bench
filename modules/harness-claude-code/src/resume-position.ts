@@ -12,11 +12,8 @@ const decodeStartFailure = Schema.decodeUnknownOption(
   }),
 );
 
-/**
- * Whether the message is Claude Code's refusal to resume its conversation at `place`: an error
- * result in these words, before any `system/init`, as Claude Code 2.1.358 gave it (#52). It is
- * the one refusal DM Bench takes as proof that Claude Code took none of the Turn's messages.
- */
+// Claude Code 2.1.358 refuses a resume with an error result in these words, before any
+// `system/init` (#52).
 export const refusesPlace = (message: unknown, place: string | undefined): boolean =>
   place !== undefined &&
   Option.match(decodeStartFailure(message), {
@@ -25,11 +22,8 @@ export const refusesPlace = (message: unknown, place: string | undefined): boole
       errors.some((error) => error.trim() === `No message found with message.uuid of: ${place}`),
   });
 
-/**
- * The place a later Turn can resume at, or the one before when a Turn settles none. Claude Code
- * 2.1.358 (#52) writes an assistant message to its file once whole, a user message at once, which
- * a resume there hands the Model again, and by a result every message before it.
- */
+// Claude Code 2.1.358 writes an assistant message to its file once whole, a user message at once,
+// which a resume there hands the Model again, and by a result every message before it (#52).
 export class ResumePosition {
   #conversation: string | null = null;
   #last: { readonly uuid: string; readonly usersMessage: boolean } | null = null;

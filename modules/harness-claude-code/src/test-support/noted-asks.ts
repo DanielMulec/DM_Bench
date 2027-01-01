@@ -6,7 +6,6 @@ import type { AgentSdk } from "../host.ts";
 
 const notesIn = (folder: string) => join(folder, "answers-to-claude-code.jsonl");
 
-/** What Claude Code's asks were answered in the folder, in order, by whichever process. */
 export const answersToClaudeCode = (folder: string): ReadonlyArray<PermissionResult["behavior"]> =>
   existsSync(notesIn(folder))
     ? readFileSync(notesIn(folder), "utf8")
@@ -14,10 +13,6 @@ export const answersToClaudeCode = (folder: string): ReadonlyArray<PermissionRes
         .flatMap((line) => (line === "allow" || line === "deny" ? [line] : []))
     : [];
 
-/**
- * The Agent SDK `sdk`, whose Claude Code notes in the folder how each of its asks was answered, and
- * gives them all up at `giveUpItsAsks`.
- */
 export const notingAnswers = (sdk: AgentSdk, folder: string) => {
   const givenUp = new AbortController();
   const noting: AgentSdk = {

@@ -27,16 +27,11 @@ export type NotChanged =
   | { readonly _tag: "Refused"; readonly reason: SettingsRefusal }
   | NotCarriedOut;
 
-/** Where the diff panel is opened: at a Turn, with that file first, or null for every file. */
 export interface PanelOpening {
   readonly turnId: TurnId;
   readonly file: string | null;
 }
 
-/**
- * Where the diff panel stands: where it was opened last, and how many times it was opened, so
- * that each opening draws its parts anew.
- */
 export interface PanelAt extends PanelOpening {
   readonly openings: number;
 }
@@ -221,13 +216,8 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   };
 };
 
-/**
- * The atoms of one open Session, those of `makeSendingAtoms` among them. What is in the box is kept
- * while `persistDraft` is mounted.
- */
 export type SessionAtoms = ReturnType<typeof makeFor>;
 
-/** The atoms of each Session, made once for the Window's runtime and kept for the page's life. */
 export const makeSessionAtoms = (runtime: Atom.AtomRuntime<WindowClient>) => {
   const made = new Map<string, SessionAtoms>();
   return (ref: SessionRef): SessionAtoms => {

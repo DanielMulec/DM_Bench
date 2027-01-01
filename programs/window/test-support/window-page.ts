@@ -7,10 +7,6 @@ import type { FrameLocator, Locator } from "vite-plus/test/browser";
 
 import { windowPagePath } from "./page-names.ts";
 
-/**
- * Opens the Window's page. One opened `beside` is a second window of the same Host, which shares its
- * browser storage; it follows the Shell in place of the first one until that loads again.
- */
 export const openWindow = (address = "", height = 600, { beside = false, width = "100%" } = {}) => {
   const frame = document.createElement("iframe");
   const testid = beside ? "window-beside" : "window";
@@ -142,10 +138,6 @@ export const pickIn = async (window: FrameLocator, picker: Locator, value: strin
 export const planSwitchIn = (window: FrameLocator) =>
   window.getByRole("switch", { name: text("session.plan") });
 
-/**
- * The Markdown of an answer as a reader sees it once drawn, without HTML that the cleaner takes out
- * with its content.
- */
 export const visibleText = (markdown: string) =>
   markdown
     .replaceAll(/<script[\s\S]*?<\/script>/gu, "")
@@ -214,7 +206,6 @@ export const bubbleOf = (id: string | undefined) =>
     ?.contentDocument?.querySelector<HTMLElement>(`[data-align=end][data-item-id="${id ?? ""}"]`) ??
   undefined;
 
-/** Once the page has drawn twice more, so that what it was told by then shows. */
 export const afterTwoFrames = (page: Window | null) =>
   new Promise<void>((drawn) => {
     page?.requestAnimationFrame(() => page.requestAnimationFrame(() => drawn()));
@@ -359,14 +350,9 @@ export const panelPartsOf = (all: (selector: string) => ReadonlyArray<Element>) 
 export const tasksDockIn = (window: FrameLocator) =>
   window.getByRole("region", { name: text("session.backgroundTasks") });
 
-/** The head of the docked list, which folds and opens it; it comes before every Stop. */
 export const tasksDockLineIn = (window: FrameLocator) =>
   tasksDockIn(window).getByRole("button").first();
 
-/**
- * The rows of the opened list of Background Tasks, each as its state and the texts it shows
- * after its icon.
- */
 export const tasksListedIn = (all: (selector: string) => ReadonlyArray<Element>) =>
   all("[data-background-task]").map((row) =>
     [

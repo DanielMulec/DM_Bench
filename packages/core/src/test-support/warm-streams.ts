@@ -64,86 +64,34 @@ export {
 
 export const access = Redacted.make("the-windows-access-for-this-test");
 
-/** Its Turn runs until it is stopped or a message is sent into it. */
 export const worksOn = "Work on.";
-/** As `worksOn`, and its own stream reports what the Harness declares as the Turn starts. */
 export const declaresAndWorksOn = "Declare and work on.";
-/** Its Turn opens a Background Task and ends; the task's subagent then asks, while no Turn runs. */
 export const asksInTheBackground = "Ask in the background.";
-/**
- * Its Turn opens a Background Task whose subagent asks `subagentsQuestionId`, and runs on; a stop has the
- * Harness give the question up and end the task.
- */
 export const asksAQuestionInATask = "Ask a question in a task.";
-/**
- * Its Turn asks for a permission, which offers Allow for this Session, and runs on; a stop has the
- * Harness give it up.
- */
 export const asksInItsTurn = "Ask in the Turn.";
-/**
- * Its Turn asks `questionId`, which a stop has the Harness give up, and runs on. After a restart the
- * answer "Blue" with `worksOn`, `asksInItsTurn` or `startsATask` as own words is taken as those words.
- */
 export const asksAQuestion = "Ask a question.";
-/** As `asksAQuestion`, with `otherQuestionId` asked beside it. */
 export const asksTwoQuestions = "Ask two questions.";
-/** As `asksTwoQuestions`, with `thirdQuestionId` asked beside them. */
 export const asksThreeQuestions = "Ask three questions.";
-/** Its Turn opens a Background Task, which holds the stream, and ends; the task's subagent may ask. */
 export const startsATask = "Start a task.";
-/** Its Turn's end leaves the stream held. */
 export const holdsOn = "Hold on.";
-/** Its Turn's end leaves the stream no longer held. */
 export const letsGo = "Let go.";
-/** Its Turn runs on a held stream; a stop ends it, and then the stream is no longer held. */
 export const holdsAndWorksOn = "Hold on and work.";
-/** Its Turn runs on; the Harness Adapter takes its inputs only once the gate is open. */
 export const worksOnThenReads = "Work on, then read.";
-/** The Harness Adapter ends its stream after the Turn's end, as when the Harness stopped. */
 export const dies = "Die.";
-/** Its Turn is answered; the Harness Adapter then takes no input, and ends at the gate. */
 export const stalls = "Stall.";
-/** Its Turn is answered; the Harness Adapter then takes its inputs only once the gate is open. */
 export const stallsThenReads = "Stall, then read.";
-/** Handed by `StartTurn`, the Harness Adapter reports it never read and ends its stream. */
 export const neverRead = "Never read.";
-/** As `neverRead`, once the gate is open. */
 export const neverReadAtTheGate = "Never read, at the gate.";
-/** Never read by any stream, also as the message a stream opens with. */
 export const neverReadAnywhere = "Never read anywhere.";
-/** The Harness Adapter takes it, reports nothing of it, and works on; also as one sent into a Turn. */
 export const takenInSilence = "Take it and say nothing.";
-/**
- * Its Turn is answered once the gate is open, and nothing is reported before. Sent into a Turn, the
- * Harness Adapter takes no further input before the gate either.
- */
 export const takenAtTheGate = "Take it at the gate.";
-/**
- * The first stream handed it reads nothing: once the gate is open it reports it never read, with
- * those sent into its Turn but `takenInSilence`, and ends. The next stream answers it.
- */
 export const neverReadAtFirst = "Never read at first.";
-/**
- * Dropped by a Harness that works on: as the start of a Turn, it is reported never read with a
- * failed end; sent into a Turn, never read once the Turn's completed end is reported.
- */
 export const dropped = "Drop it.";
-/** Sent into a Turn, it is taken and the Turn fails, and nothing is reported of the message. */
 export const failsInSilence = "Fail and say nothing of it.";
-/**
- * Handed by `StartTurn`, it is reported never read with a failed end, and the stream then goes on until
- * the test ends it; a stream it opens answers it.
- */
 export const breaksAndGoesOn = "Break, and end later.";
-/** Never read by any stream, each of which then reports a failed end with `itsWords` and ends. */
 export const breaksUnread = "Break before reading.";
 export const itsWords = "The Harness broke.";
-/**
- * Its Turn presents a plan, which a stop has the Harness give up, and runs on; an Approve has the
- * Harness take the answer's Permission Mode and close the plan approved, and the Turn runs on.
- */
 export const presentsAPlan = "Present a plan.";
-/** As `presentsAPlan`, but an Approve has the Harness take the mode only once the test says so. */
 export const presentsAPlanTakenLate = "Present a plan, its mode taken late.";
 
 export const conversation = "the-conversation";
@@ -328,7 +276,6 @@ const wordsByTheirLateAnswer = new Map(
 
 const wordsOf = (message: string): string => wordsByTheirLateAnswer.get(message) ?? message;
 
-/** What a Turn asks that waits for its answer, and whether a Background Task's subagent asks it. */
 interface Asking {
   readonly requests: ReadonlyArray<ItemReported>;
   readonly inATask: boolean;
@@ -435,7 +382,6 @@ const answeredStep = ({
   };
 };
 
-/** What the test has the stand-in do by itself, as late as a Harness may; a report is reported. */
 type Controlled =
   | HarnessReport
   | "startsATurn"
@@ -486,7 +432,6 @@ const stepControlled = (happened: Controlled): Step => {
   }
 };
 
-/** What Claude Code reports of a Turn's requests and Background Task as it is stopped, in its order. */
 export const givenUpAtAStop = (
   message: string,
   answered: ReadonlySet<SessionItemId> = new Set(),
@@ -541,11 +486,6 @@ const nameAnswers = (
   }
 };
 
-/**
- * A Harness Adapter whose stream stays open after its Turns, as every one does, and that notes how
- * many streams it opened, began to end and had open at once; with `endingTakes`, a stream's end
- * takes that long, as a process that takes a while to stop. `gate` holds what waits for it.
- */
 export const warmAdapterFixture = (
   endingTakes: Duration.Input = Duration.zero,
   takes: (next: TurnSettings) => Effect.Effect<boolean, TakingNotAnswered> = () =>
@@ -748,7 +688,6 @@ export const warmAdapterFixture = (
 
 export type WarmAdapterFixture = ReturnType<typeof warmAdapterFixture>;
 
-/** The texts of every message a Harness Adapter was handed: those that opened a stream first. */
 export const handedTo = ({ seen, starts }: WarmAdapterFixture) => [
   ...[...starts, ...seen.startTurns].map(({ message }) => message.text),
   ...seen.sentInto,
@@ -779,11 +718,9 @@ export const hostWith = (fixture: { readonly module: HostModule }) =>
 export const connect = ({ url }: Pick<RunningHost, "url">) =>
   TestClock.withLive(connectToHost({ url, access }));
 
-/** The clock up to `millis` after the Host's start, where the Host started at 0. */
 export const toMillis = (millis: number) =>
   Effect.flatMap(Clock.currentTimeMillis, (now) => TestClock.adjust(millis - now));
 
-/** Joins the fiber, moving the clock `by` at a time until it has ended. */
 export const joinMovingClock = Effect.fnUntraced(function* <A, E>(
   fiber: Fiber.Fiber<A, E>,
   by: Duration.Input = "100 millis",
@@ -804,7 +741,6 @@ export const isOpen = (client: HostClient, fixture: WarmAdapterFixture) =>
 
 export const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.end?.reason ?? null);
 
-/** A Host closed by the test, or at the test's end, moving the clock while it stops. */
 export const hostOfItsOwn = Effect.fnUntraced(function* (
   fixture: { readonly module: HostModule },
   dataFolder?: string,

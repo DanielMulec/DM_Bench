@@ -29,10 +29,6 @@ const declaringModels = "picked-model";
 
 export const throwawayDataFolder = throwawayFolder("dm-bench-claude-code-test-");
 
-/**
- * A Host on `sdk`, and on Claude Code's folders and reads of its files as `claudeCode` names them, with
- * the Harness Adapter as `change` makes it.
- */
 export const hostOn = (
   dataFolder: string,
   sdk: AgentSdk,
@@ -46,17 +42,9 @@ export const hostOn = (
     modules: [change(withoutTrust(claudeCodeAdapter({ ...claudeCode, sdk })))],
   });
 
-/**
- * A Client of the Host. The connection's pings and its time limits run on real time, as they do in the
- * Window, so that moving the test clock on does not time the connection out.
- */
 export const connect = (host: RunningHost) =>
   TestClock.withLive(connectToHost({ url: host.url, access }));
 
-/**
- * Stops the Host, moving the clock on while it stops, as a recorded answer to the stop passes on it. Of
- * a recording without one the Host is stopped with the clock standing, so that its Turn goes no further.
- */
 export const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Closeable) {
   const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
   while (stopping.pollUnsafe() === undefined) {
@@ -65,7 +53,6 @@ export const stopHostMovingClock = Effect.fnUntraced(function* (run: Scope.Close
   yield* Fiber.join(stopping);
 });
 
-/** The Agent SDK `sdk`, which does `interrupted` once the Harness Adapter interrupts a query. */
 export const signallingInterrupt = (
   sdk: AgentSdk,
   interrupted: Deferred.Deferred<void>,
@@ -78,7 +65,6 @@ export const signallingInterrupt = (
     })),
 });
 
-/** Waits, without moving the clock, until the Session holds what `until` says. */
 export const untilStill = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -96,7 +82,6 @@ export const untilStill = Effect.fnUntraced(function* (
 export const settingsOf = (client: HostClient, sessionId: SessionId) =>
   client.OpenSessionSettings({ sessionId }).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
-/** A new Session in `inFolder`, set to what the recording was made with. */
 export const startSession = (client: HostClient, played: string, inFolder = folder) =>
   Effect.gen(function* () {
     const id = yield* newSession(client, inFolder);
@@ -105,7 +90,6 @@ export const startSession = (client: HostClient, played: string, inFolder = fold
     return id;
   });
 
-/** Waits until the Harness declared what it can be set to in the Session's folder. */
 export const untilDeclared = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -119,7 +103,6 @@ export const untilDeclared = Effect.fnUntraced(function* (
   return assert.fail("The Harness declared no Harness Options.");
 });
 
-/** The playback's queries once `ended` of them have ended, or as they stand after 1000 looks. */
 export const queriesOnceEnded = Effect.fnUntraced(function* (
   client: HostClient,
   playback: Playback,
@@ -131,7 +114,6 @@ export const queriesOnceEnded = Effect.fnUntraced(function* (
   return playback.queries();
 });
 
-/** At most a minute of the clock, in steps of 100 milliseconds. */
 export const playUntil = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -156,7 +138,6 @@ export const answersOf = (whole: WholeSession) =>
 export const taskOpen = (whole: WholeSession) =>
   whole.items.some((item) => item.content._tag === "BackgroundTask" && item.closing === null);
 
-/** How each Background Task of the Session closed, in its order; null for one still open. */
 export const taskClosings = (whole: WholeSession) =>
   whole.items.flatMap((item) => (item.content._tag === "BackgroundTask" ? [item.closing] : []));
 
@@ -169,10 +150,8 @@ interface Started {
   readonly effort: unknown;
 }
 
-/** What a test sees of a query: a message handed in, or a call that sets what it goes on with. */
 type Happened = { readonly handedIn: unknown } | SettingCall;
 
-/** How the settings set on a running query, and the reads of Claude Code's program, are played. */
 export interface NotingOptions {
   /** Done before each setting takes effect; where it fails, the setting fails as Claude Code's refusal. */
   readonly beforeSetting?: (
@@ -186,10 +165,6 @@ export interface NotingOptions {
   readonly answersInterruptWith?: SDKMessage;
 }
 
-/**
- * A message of Claude Code's that its commands changed to one named `name`. The Host shows it only
- * once the Harness Adapter read every message Claude Code delivered before it, so a test waits for it.
- */
 export const commandsNamed = (name: string): SDKMessage => ({
   type: "system",
   subtype: "commands_changed",
@@ -198,7 +173,6 @@ export const commandsNamed = (name: string): SDKMessage => ({
   session_id: "",
 });
 
-/** The first result a recording's first query delivered. */
 export const firstResultOf = (recording: string): SDKMessage => {
   const line = recordedOf(readRecording(recording)).queries[0]?.entries.find(
     (entry) => "out" in entry && entry.out.type === "result",
@@ -206,7 +180,6 @@ export const firstResultOf = (recording: string): SDKMessage => {
   return line !== undefined && "out" in line ? line.out : assert.fail("No result was recorded.");
 };
 
-/** A message of Claude Code's that it is in `mode` now. */
 export const modeReport = (mode: ReportedMode): SDKMessage => ({
   type: "system",
   subtype: "status",
@@ -216,7 +189,6 @@ export const modeReport = (mode: ReportedMode): SDKMessage => ({
   session_id: "",
 });
 
-/** Waits, without moving the clock, until the Session's Slash Commands hold one named `name`. */
 export const untilCommandListed = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -231,11 +203,6 @@ export const untilCommandListed = Effect.fnUntraced(function* (
   return assert.fail(`The Session's Slash Commands never held ${name}.`);
 });
 
-/**
- * The recording played as `playback` says, with `picked-model`'s start-up answer, noting each query's
- * start, message handed in and setting set on a running query, in one order in `happened`; `announce`
- * delivers a message of Claude Code's on the query started last, beside the recording's.
- */
 export const noting = (
   recording: string,
   playback: PlaybackOptions = {},

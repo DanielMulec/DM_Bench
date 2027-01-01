@@ -1,8 +1,3 @@
-/**
- * A recording of the real Claude Code in each of its two encodings of the todo list, and a
- * `claude` of the test's own, started by the real Agent SDK, for what the Harness Adapter hands
- * Claude Code's environment.
- */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";

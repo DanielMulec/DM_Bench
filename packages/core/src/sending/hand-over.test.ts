@@ -17,7 +17,6 @@ import type { SessionItemId } from "../shapes.ts";
 import type { OwedMessage } from "./owed-message.ts";
 import type { SendingState } from "./state.ts";
 
-/** A message whose answer is held until `answerOut` is run. */
 const sent = () => {
   const isOut = Deferred.makeUnsafe<void>();
   return {
@@ -31,10 +30,6 @@ const owedIn = (dataFolder: string) =>
 
 const letGo = (owed: ReadonlyArray<OwedMessage>) => owed.map(({ go }) => Deferred.isDoneUnsafe(go));
 
-/**
- * The list of a Session's hand-overs with its worker. `begun` gets each piece the worker begins with,
- * and `looked` something each time it looks, under the permit of `taking`, what heads the list.
- */
 const handOvers = Effect.gen(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const services = yield* Layer.build(
@@ -76,7 +71,6 @@ const handOvers = Effect.gen(function* () {
           yield* owedWork.owe(sessionId, pieceOf(owed));
           yield* owedWork.wake(sessionId);
         }),
-      /** As a Turn that goes on on a new stream does, under the permit of `taking`. */
       oweAnew: (again: ReadonlyArray<OwedMessage>, before: ReadonlyArray<OwedMessage>) =>
         Effect.gen(function* () {
           for (const owed of again) {
@@ -87,7 +81,6 @@ const handOvers = Effect.gen(function* () {
         }),
       ofSession,
       owedMessages,
-      /** As a delete does, which removes the Session's list with it. */
       removeTheList: Effect.gen(function* () {
         inDatabase(dataFolder, (db) => db.exec("DELETE FROM owed_work"));
         yield* owedWork.endRemoved(sessionId);

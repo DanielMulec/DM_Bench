@@ -27,20 +27,14 @@ const namedIn = (lock: string): number | typeof noProcess | undefined => {
   }
 };
 
-/** The process id in the lock, or undefined while it names none. */
 export const holderOf = (lock: string): number | undefined => {
   const named = namedIn(lock);
   return named === noProcess ? undefined : named;
 };
 
-/** When the lock was taken, in milliseconds since 1970, or undefined when it is free. */
 export const takenAt = (lock: string): number | undefined =>
   statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
 
-/**
- * Names `pid` as the holder of a lock its folder was made for. False where the lock names another by
- * then, or was taken from under a maker that had stood still.
- */
 export const nameHolder = (lock: string, pid: number): boolean => {
   const written = `${lock}.pid-${pid}-${randomUUID()}`;
   writeNewFile(written, `${pid}\n`);
@@ -84,20 +78,17 @@ const removeWithName = (lock: string): void => {
   removeFolderUnlessNamed(lock);
 };
 
-/** Gives the lock back, unless another process holds it. */
 export const release = (lock: string, pid: number): void => {
   if (holderOf(lock) === pid) {
     removeWithName(lock);
   }
 };
 
-/** What a try for the lock uses of the world. */
 export interface Trying {
   readonly now: () => number;
   readonly isRunning: (pid: number) => boolean;
 }
 
-/** The clock and the processes of this machine. */
 export const thisMachine: Trying = {
   now: () => performance.timeOrigin + performance.now(),
   isRunning: (pid) => {
@@ -125,11 +116,6 @@ const clearingOfLeftBehind = (
   return () => (named === undefined ? removeFolderUnlessNamed(lock) : removeWithName(lock));
 };
 
-/**
- * Takes the lock for `pid` where it is free or left behind, and says whether it did. Only the holder
- * of a second lock beside it, taken by the same rules, clears one left behind, and looks again first:
- * so none clears the lock of a holder that came since.
- */
 export const tryToTake = (lock: string, pid: number, trying: Trying): boolean => {
   if (take(lock, pid)) {
     return true;
@@ -146,18 +132,12 @@ export const tryToTake = (lock: string, pid: number, trying: Trying): boolean =>
   }
 };
 
-/** What waiting for the lock uses of the world. */
 export interface Waiting extends Trying {
   readonly sleep: (millis: number, signal: AbortSignal | undefined) => Promise<void>;
   /** Told at once and then every 30 seconds while another process holds the lock. */
   readonly report: () => void | Promise<void>;
 }
 
-/**
- * Waits for the lock and takes it for `pid`. The lock is a folder with the holder's id in its `pid`
- * file; one whose holder has ended, or that names none for ten seconds, is taken over. Throws the
- * signal's reason, without the lock, once the signal is aborted.
- */
 export const acquire = async (
   lock: string,
   pid: number,

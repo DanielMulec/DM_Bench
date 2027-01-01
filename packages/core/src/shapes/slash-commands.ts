@@ -31,7 +31,6 @@ export class SlashCommand extends Schema.Class<SlashCommand, { readonly brand: u
   origin: Schema.Literals(["harness", "user"]),
 }) {}
 
-/** The Slash Commands a Harness declares: at most `slashCommandLimits.commands`, in its order. */
 export const SlashCommands = Schema.Array(SlashCommand).check(
   Schema.isMaxLength(slashCommandLimits.commands),
 );

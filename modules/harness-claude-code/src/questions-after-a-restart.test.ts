@@ -72,7 +72,6 @@ const waitsOnItsQuestion = (whole: Shown) => questionIn(whole)?.closing === null
 
 const endsOf = ({ turns }: Shown) => turns.map(({ end }) => end?.reason);
 
-/** A Session whose first or second Turn waits on Claude Code's questions, on the Host of `client`. */
 const waitingIn = Effect.fnUntraced(function* (turn: AskingTurn, client: HostClient, until: Until) {
   const [first = "", second = ""] = recordedMessages(secondTurn);
   const sessionId = yield* startSession(client, secondTurn);
@@ -85,11 +84,9 @@ const waitingIn = Effect.fnUntraced(function* (turn: AskingTurn, client: HostCli
   return sessionId;
 });
 
-/** As `playUntil`, for a Host in a process of its own, whose time the test does not move. */
 const untilInItsOwnTime: Until = (client, sessionId, until) =>
   followSession(client.OpenSession({ sessionId })).pipe(Stream.filter(until), Stream.runHead);
 
-/** A Host the test stops by closing `run`, which the test's end closes where the test did not. */
 const hostToStop = Effect.fnUntraced(function* (host: ReturnType<typeof hostOn>) {
   const run = yield* Scope.make();
   yield* Effect.addFinalizer(() => stopHostMovingClock(run));
@@ -102,7 +99,6 @@ const leftBy = {
     const { client, kill } = yield* killableHost(dataFolder, undefined, { program });
     const sessionId = yield* waitingIn(turn, client, untilInItsOwnTime);
     yield* kill;
-    // The killed Host ran on the real clock, the next one runs on the test's.
     yield* TestClock.setTime(yield* TestClock.withLive(Clock.currentTimeMillis));
     return sessionId;
   }),
@@ -159,7 +155,6 @@ describe("a question of Claude Code's", () => {
   );
 });
 
-/** The recording, whose subagent asks Claude Code's three questions right before the interrupt. */
 const subagentAsking = (lines: ReadonlyArray<Played>): ReadonlyArray<Played> => {
   const at = lines.findIndex((line) => "call" in line && line.call === "interrupt");
   const interrupt = lines[at];
@@ -179,7 +174,6 @@ const subagentAsking = (lines: ReadonlyArray<Played>): ReadonlyArray<Played> => 
   return [...lines.slice(0, at), ...asking, ...lines.slice(at)];
 };
 
-/** Notes how each request and Background Task the Harness Adapter reports closed is closed. */
 const notingWhatCloses = () => {
   const closed = new Array<string>();
   const note = (report: HarnessReport) => {

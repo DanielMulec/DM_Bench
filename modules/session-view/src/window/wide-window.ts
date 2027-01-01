@@ -12,5 +12,4 @@ const follow = (changed: () => void) => {
 
 const isWide = () => globalThis.matchMedia(wide).matches;
 
-/** Whether the Window is wide enough for the diff panel beside the Session's column. */
 export const useWideWindow = (): boolean => useSyncExternalStore(follow, isWide);

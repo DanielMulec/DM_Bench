@@ -75,10 +75,6 @@ const sweepOnce = (state: SendingState, idleTime: Effect.Effect<IdleTime>) =>
     }
   });
 
-/**
- * Every `idleSweepEvery`, under the permit of `taking`, ends each open stream idle for the idle
- * time, read at the look and again right before each end; never, or no read, ends none.
- */
 export const sweepIdleStreams = (
   state: SendingState,
   idleTime: Effect.Effect<IdleTime>,

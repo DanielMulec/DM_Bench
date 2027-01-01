@@ -8,7 +8,6 @@ type ConversationReport = Extract<
   { readonly _tag: "ConversationBegan" | "ResumePositionMoved" }
 >;
 
-/** The conversation as the Harness told of it: another than the one before is a new one of its own. */
 export const conversationTold = (
   before: ConversationWrite,
   told: ConversationReport,

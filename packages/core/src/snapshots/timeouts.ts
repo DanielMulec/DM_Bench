@@ -3,7 +3,6 @@ import { Duration } from "effect";
 const pause = Duration.toMillis(Duration.minutes(5));
 const atOnce = Number.NEGATIVE_INFINITY;
 
-/** Which folders the Host tries no first Snapshot in for now, by the folder's physical path. */
 export interface FirstSnapshotPauses {
   /**
    * Whether a first Snapshot may be tried in the folder at `now`. After a pause a yes begins the
@@ -16,7 +15,6 @@ export interface FirstSnapshotPauses {
   readonly finished: (folder: string) => void;
 }
 
-/** No folder timed out yet. */
 export const makeFirstSnapshotPauses = (): FirstSnapshotPauses => {
   // Since when each folder whose last first Snapshot timed out may be tried again: at once after
   // one timeout, after a pause from the second on, as in Orca (#63).

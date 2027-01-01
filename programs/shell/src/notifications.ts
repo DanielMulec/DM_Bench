@@ -10,11 +10,6 @@ import { assertFromInterface } from "./safety.ts";
 // Electron tells no click on a notification it no longer holds (#60).
 const newestNotificationsKept = 32;
 
-/**
- * Shows the system notifications the Window's page asks for, acting on neither their text nor
- * their tag; a click shows the Window, brings it to the front and hands the tag to the page.
- * Unless `visible`, it logs what it would have shown; where the system forbids it, none shows.
- */
 export const showNotifications = (options: {
   readonly window: BrowserWindow;
   /**

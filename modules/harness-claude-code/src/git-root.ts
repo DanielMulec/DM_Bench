@@ -105,11 +105,6 @@ const isListedWorktree = (folder: string, checkout: string) =>
     return worktrees.some((worktree) => Option.isSome(worktree) && worktree.value === checkout);
   });
 
-/**
- * The Git root of a folder, with links resolved: its checkout's root, and for a linked worktree
- * the main checkout's, only when its checkout holds it and is listed as a worktree there, so that
- * a `.git` pointer forged inside the folder cannot name another repository.
- */
 export const gitRootOf = (folder: string): Effect.Effect<Option.Option<string>> =>
   Effect.gen(function* () {
     const printed = yield* gitPrinted([

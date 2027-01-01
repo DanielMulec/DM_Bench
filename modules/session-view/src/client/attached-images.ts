@@ -14,10 +14,6 @@ export type AttachedState =
   | { readonly _tag: "Stored"; readonly image: StoredImage }
   | { readonly _tag: "Failed"; readonly why: NotStored };
 
-/**
- * An image attached to the message being written, shown at once from its local file, or from the
- * Host when it was attached before the page was loaded.
- */
 export interface AttachedImage {
   /** The Client's own key of the attachment. */
   readonly key: string;
@@ -44,14 +40,9 @@ export interface RefusedFile {
   readonly reason: FileRefusal;
 }
 
-/** The files a paste or a drop brought where the Harness takes no images: each refused for it. */
 export const refusedWithoutImages = (files: ReadonlyArray<File>): ReadonlyArray<RefusedFile> =>
   files.map(({ name }) => ({ name, reason: "imagesNotTaken" }));
 
-/**
- * A picked file, with the type its first bytes tell, null for none DM Bench takes, or undefined
- * when they could not be read.
- */
 interface PickedFile {
   readonly file: File;
   readonly type: ReturnType<typeof imageTypeOf> | undefined;
@@ -103,7 +94,6 @@ const partitionPicked = (
   return { accepted, refused };
 };
 
-/** The images of the message once every one is stored; none while one is on its way or failed. */
 export const storedImagesOf = (
   attached: ReadonlyArray<AttachedImage>,
 ): Option.Option<ReadonlyArray<StoredImage>> =>
@@ -131,11 +121,6 @@ const giveUp = (images: ReadonlyArray<AttachedImage>) =>
     }
   });
 
-/**
- * The atoms that change the images in `attached`, kept for the page's life. A pick is checked with
- * the images `kept` before, and `checking` holds the message back meanwhile; then each accepted
- * image is shown at once from its local file and sent to the Host in a request of its own.
- */
 export const makeAttachedAtoms = (
   runtime: Atom.AtomRuntime<WindowClient>,
   attached: Atom.Writable<ReadonlyArray<AttachedImage>>,

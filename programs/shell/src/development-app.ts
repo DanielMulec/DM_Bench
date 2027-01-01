@@ -19,11 +19,8 @@ import { writeAppIcon } from "./app-icon.ts";
 const shortHash = (text: string): string =>
   createHash("sha256").update(text).digest("hex").slice(0, 12);
 
-/**
- * The name and the bundle id of a checkout's Development Copy, its own for each checkout. macOS
- * hands a notification's click to the process that showed it, but brings to the front, or
- * starts, the one app that Launch Services knows by the notification's bundle id (#52).
- */
+// macOS hands a notification's click to the process that showed it, but brings to the front, or
+// starts, the one app that Launch Services knows by the notification's bundle id (#52).
 export const developmentAppIdentity = (
   checkout: string,
 ): { readonly name: string; readonly bundleId: string } => {
@@ -62,11 +59,8 @@ const setPlistString = (plist: string, key: string, value: string): void => {
 const isPermissionError = (error: unknown): boolean =>
   error instanceof Error && "code" in error && error.code === "EPERM";
 
-/**
- * The executable of a checkout's Development Copy, on macOS in an app of its own, made when needed.
- * macOS lets an app notify only under a bundle id its code signature binds; the electron package's
- * Electron.app is signed by its linker alone, so each notification fails (`UNErrorDomain` 1) (#52).
- */
+// macOS lets an app notify only under a bundle id its code signature binds; the electron package's
+// Electron.app is signed by its linker alone, so each notification fails (`UNErrorDomain` 1) (#52).
 export const developmentApp = (options: {
   /** The Electron executable as the electron package gives it. */
   readonly electron: string;

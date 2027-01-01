@@ -18,7 +18,6 @@ import {
 import { TriangleAlertIcon } from "@dm-bench/ui/icons";
 import type { ReactNode } from "react";
 
-/** What a notice offers: a new Session in the open Session's Project, opened at once. */
 export interface NoticeActions {
   readonly startSession: () => void;
   /** Whether a new Session is being started, during which the offer takes nothing more. */
@@ -194,11 +193,6 @@ const Notice = ({
   );
 };
 
-/**
- * Why a Turn that did not complete ended, the Harness's own words beside DM Bench's: for a known
- * reason and a described Harness, a notice that names the way out; else the end as it is. A
- * notice runs no command and changes no setting, and nothing is sent again by itself.
- */
 export const EndOfTurn = ({
   end,
   harness,

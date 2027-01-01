@@ -1,6 +1,3 @@
-/**
- * Copying text in real Chromium, where the page is a secure context.
- */
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { copyText } from "./copy-text.ts";

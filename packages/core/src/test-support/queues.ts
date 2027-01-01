@@ -21,7 +21,6 @@ import {
 } from "./warm-streams.ts";
 import type { WarmAdapterFixture } from "./warm-streams.ts";
 
-/** Sends the message for the user who chose to queue it. */
 export const queue = (client: HostClient, sessionId: SessionId, text: string) =>
   Effect.gen(function* () {
     const itemId = newMessageId();
@@ -29,7 +28,6 @@ export const queue = (client: HostClient, sessionId: SessionId, text: string) =>
     return itemId;
   });
 
-/** What of a Session these tests look at, as the Host sends it whole or a Client holds it. */
 export type Shown = Pick<WholeSession, "items" | "queue" | "turns">;
 
 export const waitingIds = ({ queue }: Shown) => queue.messages.map(({ id }): string => id);
@@ -62,7 +60,6 @@ export const isAnswered = (id: SessionItemId) => (whole: Shown) =>
 
 export const openTurnsIn = ({ turns }: Shown) => turns.filter((turn) => turn.end === null).length;
 
-/** Every state of the Session the Host tells a Client from now on, in their order. */
 export const following = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told: Array<Shown> = [];
   yield* followSession(client.OpenSession({ sessionId })).pipe(
@@ -95,7 +92,6 @@ export const adapterWith = (
   },
 });
 
-/** A Session whose Turn runs until the test ends it. */
 export const working = Effect.fnUntraced(function* (
   fixture: WarmAdapterFixture = warmAdapterFixture(),
 ) {
@@ -117,7 +113,6 @@ export const takesOnDefault = ({ picks }: TurnSettings) =>
 const oneValue = (id: string, value: string) =>
   new HarnessOption({ id, name: null, values: [new OptionValue({ id: value, name: value })] });
 
-/** Declares the Model "big", which cannot run under Full access, and the thinking level "high". */
 export const declaring: HarnessAnswer = {
   slashCommands: [],
   declare: ({ model }) => ({
@@ -128,7 +123,6 @@ export const declaring: HarnessAnswer = {
 
 export const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
-/** Has a stored image's file hold up whoever reads it, until the test writes it. */
 export const readHeldUp = Effect.fnUntraced(function* (file: string) {
   rmSync(file);
   execFileSync("mkfifo", [file], { timeout: 10_000 });

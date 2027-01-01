@@ -1,7 +1,3 @@
-/**
- * Every committed recording holds only what Claude Code said about the scratch folder:
- * nothing the recorder leaves out, and no path of the Mac or account it was made on.
- */
 import { assert, describe, it } from "@effect/vitest";
 import { Schema } from "effect";
 import { readdirSync, readFileSync } from "node:fs";
@@ -13,8 +9,6 @@ import { modeOptions } from "./modes.ts";
 import { readRecording, recordedSettings, recordingsFolder } from "./recordings.ts";
 import { leakedPaths, printedContextKept, summaryLeftOut, tidied } from "./scrubbing.ts";
 
-// The first line of a recording: the version of Claude Code it was made from, or how and why
-// it was written by hand.
 const decodeAbout = Schema.decodeUnknownSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -27,9 +21,6 @@ const decodeAbout = Schema.decodeUnknownSync(
   ),
 );
 
-// The kinds of Claude Code's messages a committed recording holds, to a query or to a title
-// call, each one looked at for what it tells about the Mac or the account. A new kind is added
-// here once `tidied` in scrubbing.ts leaves out of it what is not about the conversation.
 const lookedAtKinds = new Set([
   "assistant",
   "command_lifecycle",
@@ -50,9 +41,6 @@ const lookedAtKinds = new Set([
   "user",
 ]);
 
-// The kinds of lines a committed recording holds, by the field that names each, each one
-// looked at for what it tells about the Mac or the account. A new kind is added here once
-// `tidied` in scrubbing.ts writes it without what is not about the conversation.
 const lookedAtLines = new Set([
   "about",
   "query",
@@ -68,7 +56,6 @@ const lookedAtLines = new Set([
   "renamed",
 ]);
 
-// The field that names a line's kind: every field but its time and an ask's answer.
 const lineKindOf = (line: string): ReadonlyArray<string> => {
   const parsed: unknown = JSON.parse(line);
   return typeof parsed === "object" && parsed !== null
@@ -193,7 +180,6 @@ describe("the committed recordings", () => {
       for (const [query, init] of reported) {
         assert.strictEqual(query, init);
       }
-      // The settings a test gives its Session start Claude Code in that mode.
       assert.strictEqual(modeOptions(recordedSettings(name)).permissionMode, reported[0]?.[0]);
     });
 
@@ -295,7 +281,6 @@ describe("what the recorder keeps of the commands in a start-up answer", () => {
   });
 });
 
-// What `/context` printed, in the form of `slash-context.jsonl` before the recorder cut it.
 const printedContext = [
   "## Context Usage",
   "",

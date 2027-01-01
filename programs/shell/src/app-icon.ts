@@ -9,7 +9,6 @@ export const iconSources = {
   development: join(iconFolder, "development.svg"),
 } as const;
 
-/** The images of an `.iconset`, by name and pixel size, as `iconutil(1)` reads them. */
 export const iconsetImages: ReadonlyArray<readonly [name: string, pixels: number]> = [
   16, 32, 128, 256, 512,
 ].flatMap(
@@ -26,10 +25,6 @@ const run = (tool: string, args: ReadonlyArray<string>): void => {
   execFileSync(tool, args, { stdio: "pipe", timeout: toolLimitMillis, killSignal: "SIGKILL" });
 };
 
-/**
- * Writes the macOS icon file `icns` from the SVG source `svg`, each size drawn from the vector
- * itself. Its scratch folder is made beside `icns`.
- */
 export const writeAppIcon = (svg: string, icns: string): void => {
   const scratch = mkdtempSync(join(dirname(icns), ".app-icon-"));
   try {

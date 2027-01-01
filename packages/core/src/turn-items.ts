@@ -7,7 +7,6 @@ const isPlanApproval = (
 ): content is HarnessRequest & { readonly request: PlanApproval } =>
   content._tag === "HarnessRequest" && content.request._tag === "PlanApproval";
 
-/** Whether the Harness reports a plan approval closed with the user's Approve. */
 export const approvesPlan = (report: ItemReported): boolean =>
   report.closing === "completed" &&
   isPlanApproval(report.content) &&
@@ -16,7 +15,6 @@ export const approvesPlan = (report: ItemReported): boolean =>
 export const isOpenRequest = (item: ItemWrite) =>
   item.content._tag === "HarnessRequest" && item.closing === null;
 
-/** Whether the item is a Harness Request that holds the user's answer. */
 export const isAnsweredRequest = (item: ItemWrite) =>
   item.content._tag === "HarnessRequest" &&
   item.closing !== null &&
@@ -46,10 +44,6 @@ export const isWorkOfSubagentStartedBy = (
   return false;
 };
 
-/**
- * Whether a Session Item is a Background Task, or work of a subagent of one open in `items` now; of the
- * `tasks` alone where they are named.
- */
 export const isTaskOrItsWork = (
   items: ReadonlyMap<SessionItemId, ItemWrite>,
   tasks?: ReadonlySet<SessionItemId>,

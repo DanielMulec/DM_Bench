@@ -7,10 +7,6 @@ import type { SystemNotification } from "./shell.ts";
 import { sameOpen, seenSession } from "./window-state.ts";
 import type { WindowState } from "./window-state.ts";
 
-/**
- * A telling that the user sees a Session: as it shows, with its newest Turn that ended, so that
- * the Host is told again when a Turn ends while the user sees it.
- */
 export interface Sighting {
   readonly ref: SessionRef;
   readonly endedTurn: TurnId | null;
@@ -25,11 +21,6 @@ export const sightingNow = (state: WindowState, inFront: boolean): Option.Option
         : null,
   }));
 
-/**
- * Whether notifications are on, as the Window takes it: while they are, the run they are in,
- * a new one each time they turn on; none while they are off, and none while the Host has not
- * reported them since the Window connected or since the connection was lost.
- */
 export interface Notifying {
   readonly run: Option.Option<number>;
   readonly runsBegun: number;
@@ -57,5 +48,4 @@ export const sameSighting = (a: Option.Option<Sighting>, b: Option.Option<Sighti
     Option.map(b, (sighting) => sighting.ref),
   ) && Option.getOrUndefined(a)?.endedTurn === Option.getOrUndefined(b)?.endedTurn;
 
-/** How long the Window waits for the Host to take a telling that a Session was seen. */
 export const tellingLimit = Duration.seconds(10);

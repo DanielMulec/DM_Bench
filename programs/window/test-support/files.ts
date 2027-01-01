@@ -1,4 +1,3 @@
-/** A file a journey hands the page, as the system's picker, clipboard or a Finder drag does. */
 export interface FileHanded {
   readonly name: string;
   readonly bytes: Uint8Array<ArrayBuffer>;
@@ -6,7 +5,6 @@ export interface FileHanded {
   readonly type?: string;
 }
 
-/** What a paste or a drop carries: these files, and this text. */
 export const dataCarrying = (files: ReadonlyArray<FileHanded>, plain?: string) => {
   const data = new DataTransfer();
   for (const { bytes, name, type } of files) {
@@ -18,7 +16,6 @@ export const dataCarrying = (files: ReadonlyArray<FileHanded>, plain?: string) =
   return data;
 };
 
-/** That many bytes: `png`, by default a PNG's signature alone, then zeros; a whole `png` draws. */
 export const pngOfSize = (
   size: number,
   png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

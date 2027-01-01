@@ -9,7 +9,6 @@ export interface SubagentOfTask {
   readonly holder: StartedTurn;
 }
 
-/** A stream's open Background Tasks and their subagents, as Sending holds them. */
 export interface StreamTasks {
   /** Its open Background Tasks, each with the Turn that started it, which holds it. */
   readonly tasks: Map<SessionItemId, StartedTurn>;
@@ -28,11 +27,6 @@ export interface StreamTasks {
   readonly parents: Map<SessionItemId, SessionItemId | null>;
 }
 
-/**
- * The Background Task whose subagent made the Session Item, with the Turn that holds it, by the
- * tool call that started that subagent or one of its parents; undefined for an item of the main
- * agent and of a subagent no Background Task started. Read under the permit of `taking`.
- */
 export const taskOfSubagent = (
   stream: StreamTasks,
   subagent: ItemReported["subagent"],
@@ -89,11 +83,6 @@ export const opensARequestOfAnEndedTask = (
   report.closing === null &&
   !stream.tasks.has(ofTask.task);
 
-/**
- * Takes the stream's open Background Tasks off it, after which what they report is passed over, and
- * closes them with their subagents' open Session Items and Harness Requests; `cutByHost`, only those the
- * user had stopped, and the rest stay open for the next start. Run under the permit of `taking`.
- */
 export const closeOpenTasks = (
   stream: StreamTasks & { readonly stoppedByUser: boolean },
   cutByHost: boolean,

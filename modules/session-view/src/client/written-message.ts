@@ -9,7 +9,6 @@ import { makeAttachedAtoms, storedImagesOf } from "./attached-images.ts";
 import type { AttachedAtoms, AttachedImage } from "./attached-images.ts";
 import { keptImagesOf, makeUnsentAtoms } from "./unsent-message.ts";
 
-/** The atoms of one message being written in the message box, kept as the draft `ref` names. */
 export interface WrittenMessage {
   readonly ref: DraftRef;
   readonly draft: Atom.Writable<string>;
@@ -57,7 +56,6 @@ export const makeWrittenMessage = (
   };
 };
 
-/** What is written at one moment: its text and its stored images, and every image attached. */
 export interface Written extends UnsentDraft {
   readonly attached: ReadonlyArray<AttachedImage>;
 }
@@ -70,10 +68,6 @@ export const written = (
   return { text: registry.get(draft), images: keptImagesOf(images), attached: images };
 };
 
-/**
- * Whether nothing was written, attached, stored or picked since `before`, also no image still on its
- * way.
- */
 export const isStillAsWritten = (
   registry: AtomRegistry.AtomRegistry,
   message: Pick<WrittenMessage, "attached" | "draft" | "settling">,

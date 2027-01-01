@@ -32,10 +32,6 @@ export interface WindowModule {
   readonly mainView?: (window: WindowServices) => ComponentType<MainViewProps>;
 }
 
-/**
- * The view that fills the main area: the first Module's that fills that Slot. The frame names
- * no Module itself (ADR 0031).
- */
 export const mainViewOf = (
   modules: ReadonlyArray<WindowModule>,
   window: WindowServices,

@@ -1,7 +1,3 @@
-/**
- * The guard that ends Claude Code's processes once the Host is gone: real processes, a `sleep`
- * standing in for a Claude Code process group and a Node process standing in for the Host.
- */
 import { afterEach, assert, describe, it } from "@effect/vitest";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
@@ -27,7 +23,6 @@ const markerPath = (): string => {
   return join(folder, "ran");
 };
 
-// A process in a group of its own that runs until it is signalled, as Claude Code's does.
 const sleeper = (): ChildProcess & { readonly pid: number } => {
   const started = spawn("/bin/sleep", ["300"], { detached: true, stdio: "ignore" });
   if (started.pid === undefined) {
@@ -125,7 +120,6 @@ describe("the guard of Claude Code's processes", () => {
   });
 
   it("ends the groups a Host that was killed told it of", async () => {
-    // The Host stands in as a Node process that starts the guard and tells it of the group.
     const watched = sleeper();
     const guardFile = join(import.meta.dirname, "orphan-guard.ts");
     const host = spawn(

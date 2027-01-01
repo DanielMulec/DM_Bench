@@ -38,7 +38,6 @@ export const sameChangedTurns = (a: ChangedTurns, b: ChangedTurns): boolean =>
 const notARepository = (outcome: SnapshotOutcome | null | undefined): boolean =>
   outcome?._tag === "NoSnapshot" && outcome.reason === "notARepository";
 
-/** Reads the light list of a Session's Turns that changed files from the Session Record. */
 export const changedTurnsStatements = (sql: Database["Service"], statements: RecordStatements) => {
   const shown = sql.literal(shownTurnCondition("turns"));
 

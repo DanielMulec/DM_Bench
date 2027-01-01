@@ -4,7 +4,6 @@ import type { Atom, AtomRegistry } from "effect/reactivity";
 
 export type RecordAtom = Atom.Atom<AsyncResult.AsyncResult<HeldRecord, unknown>>;
 
-/** The Session Record as the Window holds it now, or undefined while it holds none. */
 export const heldRecordOf = (
   registry: AtomRegistry.AtomRegistry,
   record: RecordAtom,

@@ -16,10 +16,6 @@ export const limited = async <A>(work: Promise<A>, millis: number): Promise<A> =
   return done.given;
 };
 
-/**
- * Asks until it finds something, and fails once the limit has passed, also when an answer never
- * comes, or once `endedBy` says why there is nothing more to find.
- */
 export const pollUntilFound = async <A>(
   found: () => A | undefined | Promise<A | undefined>,
   limitMillis: number,

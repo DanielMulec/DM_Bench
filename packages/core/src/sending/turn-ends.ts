@@ -31,11 +31,6 @@ const newStreamTakesTheTurn = (stream: StreamState, end: TurnEnded): boolean => 
   );
 };
 
-/**
- * Takes an end reported of the Turn on the stream. In place of one after which a new stream takes the
- * Turn, the stream drains: no end and no message never read then ends the Turn before the stream does,
- * so that no report behind them, of an earlier message or a Background Task, is lost.
- */
 export const takingTurnEnds =
   (stream: StreamState, { passedOver, savedWithItsEnd, whileTaking }: StreamSteps) =>
   (end: TurnEnded): Effect.Effect<void> =>

@@ -40,7 +40,6 @@ export const UnsentDraft = Schema.Struct({
 });
 export type UnsentDraft = typeof UnsentDraft.Type;
 
-/** The fields of a draft that a change names; it leaves the others as they are. */
 export const DraftFields = Schema.Struct({
   text: Schema.optionalKey(Text),
   images: Schema.optionalKey(Images),
@@ -50,7 +49,6 @@ export type DraftFields = typeof DraftFields.Type;
 
 export const nothingUnsent: UnsentDraft = { text: "", images: [] };
 
-/** A change of a draft, whose other fields may not be known yet. */
 export interface DraftEdit<Fields = DraftFields> {
   readonly ref: DraftRef;
   /** Null when nothing was left of the draft. */
@@ -59,7 +57,6 @@ export interface DraftEdit<Fields = DraftFields> {
   readonly at: number;
 }
 
-/** A draft as it was changed last. */
 export type DraftChange = DraftEdit<UnsentDraft>;
 
 export const draftKey = ({ draft, hostId, sessionId }: DraftRef): string =>
@@ -79,7 +76,6 @@ export const draftAfter = (
 ): UnsentDraft | null =>
   fields === null ? null : nullIfEmpty({ ...nothingUnsent, ...before, ...fields });
 
-/** Both changes as one, which names the fields that either names. */
 export const fieldsAfter = (
   before: DraftFields | null | undefined,
   fields: DraftFields | null,

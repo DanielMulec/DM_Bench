@@ -272,7 +272,6 @@ describe("the import check", () => {
     plant(ofProgram, {
       "programs/shell/src/probe.ts": 'export { hostModules } from "../../host/src/modules.ts";\n',
     });
-    // By path: in a copy, the Core's name leads to this working tree's Core.
     const ofHostHalf = copyWithLinkedPackages();
     plant(ofHostHalf, {
       "programs/shell/src/relay.ts":
@@ -280,7 +279,6 @@ describe("the import check", () => {
       "programs/shell/src/probe.ts": 'export { startHost } from "./relay.ts";\n',
     });
 
-    // A Host-only part of the Core, reached through the Core's Client half.
     const throughClientHalf = copyWithLinkedPackages();
     plant(throughClientHalf, {
       "packages/core/src/client/held.ts": `import "../projects.ts";\n${readFileSync(

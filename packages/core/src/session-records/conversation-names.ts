@@ -4,7 +4,6 @@ import type { Database } from "../database/database.ts";
 import type { SessionId } from "../shapes.ts";
 import type { RecordStatements } from "./statements.ts";
 
-/** A Session's Harness Conversation with the name DM Bench last wrote into it. */
 export interface ConversationName {
   /** DM Bench's own id of the conversation. */
   readonly id: string;
@@ -19,7 +18,6 @@ export interface ConversationName {
   readonly titleGivenUp: number | null;
 }
 
-/** The names of the Harness Conversations, as `SessionRecords` tells and keeps them. */
 export const conversationNames = (sql: Database["Service"], statements: RecordStatements) => {
   const of = (sessionId: SessionId, harness: string) =>
     statements.newestConversation({ sessionId, harness }).pipe(

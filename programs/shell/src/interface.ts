@@ -14,10 +14,6 @@ const contentTypes: Readonly<Record<string, string>> = {
   ".woff2": "font/woff2",
 };
 
-/**
- * Serves the build of the Window's interface under the interface's scheme: the files of the
- * build folder and nothing outside it, each file with the content security policy.
- */
 export const serveInterface = (buildFolder: string, policy: string): void => {
   const root = normalize(buildFolder + sep);
   protocol.handle(interfaceScheme, async (request) => {

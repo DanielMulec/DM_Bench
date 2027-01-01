@@ -36,7 +36,6 @@ const QuietNotice = ({
   </p>
 );
 
-/** The notice for a command DM Bench holds back, named without its slash. */
 export const HeldBackNotice = ({ command }: { readonly command: string }) => (
   <QuietNotice marker={{ "data-held-back": command }} className="px-3">
     {text("session.commandHeldBack", { command })}
@@ -51,7 +50,6 @@ export const NextMessageModeNotice = ({ mode }: { readonly mode: PermissionMode 
   </QuietNotice>
 );
 
-/** The line in the conversation for an answer that the Harness did not confirm. */
 export const AnswerUnconfirmedLine = ({
   item,
   turnRuns,

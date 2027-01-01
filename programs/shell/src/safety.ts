@@ -8,7 +8,6 @@ import type {
   WebPreferences,
 } from "electron";
 
-/** The interface is served under its own scheme, never from `file:`. */
 export const interfaceScheme = "dm-bench";
 const interfaceHost = "window";
 const interfacePath = "/index.html";
@@ -29,10 +28,6 @@ const isInterface = (address: string): boolean => {
   );
 };
 
-/**
- * The interface's scheme: a standard, secure origin of its own, with no privilege beyond
- * that. It is registered before the Shell is ready.
- */
 export const interfaceSchemeSettings: CustomScheme = {
   scheme: interfaceScheme,
   privileges: {
@@ -47,7 +42,6 @@ export const interfaceSchemeSettings: CustomScheme = {
   },
 };
 
-/** The settings of the Window's page, none left to Electron's default. */
 export const windowPreferences = (preload: string): WebPreferences => ({
   contextIsolation: true,
   sandbox: true,
@@ -65,11 +59,6 @@ export const windowPreferences = (preload: string): WebPreferences => ({
   safeDialogs: true,
 });
 
-/**
- * Settings that hold for the whole Shell, made before it is ready: every page sandboxed unless
- * `--no-sandbox` turns Chromium's sandbox off, and each new page's navigation and windows kept
- * to the interface.
- */
 export const secureShell = (): void => {
   if (!app.commandLine.hasSwitch("no-sandbox")) {
     app.enableSandbox();
@@ -79,10 +68,6 @@ export const secureShell = (): void => {
   });
 };
 
-/**
- * Every permission request and check of the page refused, devices and screen capture too,
- * and every download.
- */
 export const refuseRequests = (session: Session): void => {
   session.setPermissionRequestHandler((_contents, _permission, callback) => {
     callback(false);
@@ -97,7 +82,6 @@ export const refuseRequests = (session: Session): void => {
   });
 };
 
-/** The Shell's channel answers the Window's interface only, in its main frame. */
 export const assertFromInterface = (event: IpcMainInvokeEvent, window: BrowserWindow): void => {
   const contents = window.webContents;
   if (

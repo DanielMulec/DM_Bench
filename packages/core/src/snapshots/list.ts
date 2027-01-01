@@ -65,10 +65,6 @@ const filesOf = (printed: string, byPath: ReadonlyMap<string, FileChangeKind>) =
   return files;
 };
 
-/**
- * The list of changes from the Snapshot `before` to the Snapshot `after`: its first 200 files in
- * the order of their paths, with the totals over every changed file.
- */
 export const changesBetween = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
   Effect.gen(function* () {
     const between = [before.commit, after.commit];

@@ -12,7 +12,6 @@ export const stopLongTimers = () => {
   shell.longTimers.clear();
 };
 
-/** Has the page's waits of 30 s or more run on Effect's test clock, and the shorter ones as ever. */
 export const putLongTimersOnTheTestClock = (page: Window & typeof globalThis) => {
   const clearNative = page.clearTimeout.bind(page);
   const setNative = page.setTimeout.bind(page);

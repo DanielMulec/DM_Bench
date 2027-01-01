@@ -31,7 +31,6 @@ const noStandingRule = "permission-no-standing-rule";
 const backgroundSubagentAsking = "background-subagent-request";
 const questionAnswered = "question-answered";
 
-/** The Agent SDK, noting each answer the Harness Adapter gives Claude Code's asks, in order. */
 const answersNoted = (sdk: AgentSdk, noted: Array<PermissionResult | null>): AgentSdk => ({
   ...sdk,
   query: (params) => {
@@ -89,7 +88,6 @@ const refusalOf = (failure: unknown): string | undefined =>
     ? String(failure.reason)
     : undefined;
 
-/** Starts the Session and plays it up to its first open request, once the first message is sent. */
 const waitingFor = Effect.fnUntraced(function* (client: HostClient, recording: string) {
   const sessionId = yield* startSession(client, recording);
   yield* send(client, sessionId, recordedMessages(recording)[0] ?? "");
@@ -101,7 +99,6 @@ const oneRuleFor = (toolName: string): Array<PermissionUpdate> => [
   { type: "addRules", rules: [{ toolName }], behavior: "allow", destination: "session" },
 ];
 
-/** Each ask of the recording as if answered "Allow for this Session" where Claude Code proposed no rule. */
 const answeredWithOneRule: PlaybackOptions = {
   edit: (lines) =>
     lines.map((line): Played =>
@@ -118,7 +115,6 @@ const sameQuestion = {
   multiSelect: false,
 };
 
-/** The question asked twice under one text: the adapter keys answers by a question's text. */
 const withTheQuestionTwice: PlaybackOptions = {
   edit: (lines) =>
     lines.map((line): Played =>
@@ -143,7 +139,6 @@ const ruleWithAnUnknownField = (toolName: string): PermissionUpdate =>
     { scope: "everywhere" },
   );
 
-/** Each ask of the recording with a proposed rule that holds a field Claude Code's rules have not. */
 const proposingARuleWithAnUnknownField: PlaybackOptions = {
   edit: (lines) =>
     lines.map((line): Played =>

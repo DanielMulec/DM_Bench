@@ -21,7 +21,6 @@ import { throwawayDataFolder } from "./test-support/next-message.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 
-// The connection's pings and time limits run on real time, as they do in the Window.
 const connectedOn = (sdk: AgentSdk) =>
   Effect.gen(function* () {
     const host: RunningHost = yield* startHost({
@@ -48,10 +47,6 @@ const untilEnded = Effect.fnUntraced(function* (
   return assert.fail(`The Session did not hold ${turns} ended Turns.`);
 });
 
-/**
- * Claude Code's query refuses the first name handed to it only 10 seconds later, after DM Bench
- * gave it up, in the words Claude Code gives once its query is closed.
- */
 const refusingTheFirstNameLate = (sdk: AgentSdk): AgentSdk => {
   let tried = 0;
   return {
@@ -92,8 +87,6 @@ const played = Effect.fnUntraced(function* (recording: string, playback: Playbac
   return { whole: yield* wholeOf(client, sessionId), titles, names: sdk.names };
 });
 
-// Claude Code's message that announces the conversation's title, which the Agent SDK 0.3.357's
-// types do not name (`slash-rename.jsonl`).
 const isTitleAnnounced = (entry: Played): boolean =>
   "out" in entry &&
   entry.out.type === "system" &&
@@ -111,11 +104,6 @@ const answersOf = (whole: WholeSession, turn: number): ReadonlyArray<string> =>
       : [],
   );
 
-/**
- * The query's lines with each result without the figures per Model since the result before, as
- * a Claude Code that gives none: the Models of a resumed conversation's Turn are then the ones
- * that answered in it.
- */
 const withoutFiguresSinceTheLastResult = (lines: ReadonlyArray<Played>) =>
   lines.map((entry): Played => {
     if (!("out" in entry) || entry.out.type !== "result") {
@@ -182,7 +170,6 @@ describe("Claude Code's /rename", () => {
 
         yield* sendText(client, sessionId, rename);
         yield* client.DescribeHost();
-        // Past Claude Code's announcement of the command's name, before its result (`slash-rename.jsonl`).
         yield* TestClock.adjust("167 millis");
         const runningThen = yield* wholeOf(client, sessionId);
         yield* client.RenameSession({ sessionId, title: handed });
@@ -215,7 +202,6 @@ describe("Claude Code's /rename", () => {
       Effect.gen(function* () {
         const [first = "", rename = ""] = recordedMessages("slash-rename");
         const playback = replayRecording("slash-rename");
-        // No title is read from the conversation's file: the command's own announcement must name it.
         const client = yield* connectedOn({ ...playback, readTitle: () => Effect.succeed(null) });
         const sessionId = yield* newSession(client);
         yield* sendText(client, sessionId, first);
@@ -279,7 +265,6 @@ describe("Claude Code's /rename", () => {
   );
 });
 
-/** The query's lines with each result marked as an error, as Claude Code marks a failed command. */
 const resultsAsErrors = (lines: ReadonlyArray<Played>) =>
   lines.map((entry): Played =>
     "out" in entry && entry.out.type === "result"
@@ -287,7 +272,6 @@ const resultsAsErrors = (lines: ReadonlyArray<Played>) =>
       : entry,
   );
 
-/** The query's lines with each compaction Claude Code reports made by itself, not by a command. */
 const compactedByItself = (lines: ReadonlyArray<Played>) =>
   lines.map((entry): Played =>
     "out" in entry && entry.out.type === "system" && entry.out.subtype === "compact_boundary"

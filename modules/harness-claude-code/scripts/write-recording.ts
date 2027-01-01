@@ -15,7 +15,6 @@ interface RecordingMade {
   readonly foldersOwnCommands?: ReadonlyArray<string>;
 }
 
-/** Writes what a run recorded into the recordings' folder, tidied and without this Mac's paths. */
 export const writeRecording = ({
   about,
   entries,

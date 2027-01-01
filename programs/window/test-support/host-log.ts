@@ -3,7 +3,6 @@ import { commands } from "vite-plus/test/browser";
 
 import "./browser-commands.ts";
 
-/** Prints what the test's Hosts logged once the test failed, its `afterEach` included. */
 export const showHostLogOnFailure = ({
   onTestFailed,
   onTestFinished,

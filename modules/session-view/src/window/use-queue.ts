@@ -52,7 +52,6 @@ const noticeText = (notice: QueueNotice, held: boolean): string =>
       : `session.queue.notice.${notice}`,
   );
 
-/** What the user does with the Session's queue: in its rows, by ⌘⇧Enter and in the message box. */
 export const useQueue = (
   atoms: SessionAtoms["queue"],
   { covered, field, harness, onFailed, record, requestOpen, stopAsked }: QueueInTheView,

@@ -22,7 +22,6 @@ import {
 const isRequest = (report: HarnessReport) =>
   report._tag === "ItemReported" && report.content._tag === "HarnessRequest";
 
-/** The stand-in, each of whose Harness Requests comes only once the test lets that one come. */
 const askingWhenLet = (requests: ReadonlyArray<SessionItemId>) => {
   const fixture = warmAdapterFixture();
   const { runTurn } = fixture.module.harnessAdapter();
@@ -44,7 +43,6 @@ const askingWhenLet = (requests: ReadonlyArray<SessionItemId>) => {
   return { module, letCome: (id: SessionItemId) => Deferred.succeed(gateOf(id), undefined) };
 };
 
-/** The Client, and how often its `untilSeen` has looked in vain: it asks the Host after each such look. */
 const countingVainLooks = (client: HostClient) => {
   let looks = 0;
   const DescribeHost: HostClient["DescribeHost"] = (...asked) =>
@@ -80,7 +78,6 @@ describe("leaving a Turn running", () => {
 
         for (const [saved, id] of requests.entries()) {
           yield* untilSeen(client, () => openRequestsIn(dataFolder, sessionId).length === saved);
-          // The first vain look from here on may have begun before; the second began after.
           const before = vainLooks();
           yield* untilSeen(client, () => vainLooks() >= before + 2);
           assert.isUndefined(leaving.pollUnsafe());

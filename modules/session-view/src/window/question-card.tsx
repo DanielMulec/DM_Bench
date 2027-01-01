@@ -164,10 +164,6 @@ const QuestionFields = ({
   );
 };
 
-/**
- * The card of a question request, one question at a time. It answers only once every question
- * has an answer; going on while a question has none shows that question and marks it.
- */
 export const QuestionCard = ({ request: question, onAnswer, ...props }: CardProps<Question>) => {
   const [drafts, setDrafts] = useState<ReadonlyArray<QuestionDraft>>(() =>
     question.questions.map(() => emptyDraft),

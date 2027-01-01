@@ -15,10 +15,6 @@ import type { PendingMessage } from "./shown-session.ts";
 import { keptImagesOf } from "./unsent-message.ts";
 import type { WrittenMessage } from "./written-message.ts";
 
-/**
- * A refused message keeps whether the running Turn's Permission Mode was not known as the refusal
- * arrived, so what the Window says of it does not change once the Turn ends (#94).
- */
 export type NotSent =
   | {
       readonly _tag: "Refused";

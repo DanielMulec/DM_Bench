@@ -373,7 +373,6 @@ describe("⌘⇧Enter", () => {
   });
 });
 
-/** Edits a message queued while a Turn runs, which that Turn answers once it is sent into it. */
 const editingWhileATurnRuns = async (written: string, own: string) => {
   const opened = await sessionInWindow({ recording: messageIntoTurn });
   const { host, playUntil, sessionId, window } = opened;

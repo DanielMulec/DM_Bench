@@ -32,13 +32,11 @@ import {
 } from "./rows.ts";
 import { shownTurnCondition } from "./shown-turns.ts";
 
-/** Runs a step in one transaction, which keeps nothing of a step that fails. */
 export const inOneStepOf =
   (sql: Database["Service"]) =>
   <A, E>(step: Effect.Effect<A, E>): Effect.Effect<A, E> =>
     Effect.catchIf(sql.withTransaction(step), isSqlError, Effect.die);
 
-/** What a save changes of its Session's row, read before the save is written. */
 export const rowChangeOf = Effect.fnUntraced(function* (
   newItems: ReadonlyArray<ItemWrite>,
   turnEndsOrMessageQueued: boolean,

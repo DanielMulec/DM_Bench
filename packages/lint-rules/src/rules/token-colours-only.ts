@@ -83,11 +83,6 @@ const inClassNames = (node: ESTree.Node): boolean => {
   return false;
 };
 
-/**
- * The Window draws in Variant A's Light and Dark tokens (#10): outside `packages/ui`, a class
- * names a colour by its token (`bg-background`, `text-muted-foreground`), never by a Tailwind
- * palette colour or an arbitrary value, which would look the same in both.
- */
 export const tokenColoursOnly = defineRule({
   meta: {
     type: "problem",

@@ -9,7 +9,6 @@ import { disarmed, ready } from "./guard-words.ts";
 
 const guardLimitMillis = 20_000;
 
-/** A process of its own that puts a broken file back once this one is gone, until it is disarmed. */
 export interface Guard {
   /** The writer (`replaceFile`) whose unfinished file it removes. */
   readonly writer: string;
@@ -17,10 +16,6 @@ export interface Guard {
   readonly disarm: () => Promise<void>;
 }
 
-/**
- * Has a process of its own put `before` back at `path` where it holds `broken` once this process is
- * gone, from now on until `disarm`. Where it then holds neither, a copy of both stays in `kept`.
- */
 export const guardFile = async (path: string, before: Buffer, broken: Buffer): Promise<Guard> => {
   const kept = mkdtempSync(join(tmpdir(), "dm-bench-mutate-"));
   writeFileSync(join(kept, "before"), before);

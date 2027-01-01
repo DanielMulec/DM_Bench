@@ -91,7 +91,6 @@ const receiptsIn = (dataFolder: string) =>
       .map((row) => ({ ...row })),
   );
 
-/** Fails every write that leaves a Turn's Permission Mode not known. */
 const refuseATurnWithNoMode = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
     db.exec(`CREATE TRIGGER no_mode BEFORE UPDATE ON turns WHEN NEW.permission_mode IS NULL
@@ -117,14 +116,9 @@ const untilOpen = (client: HostClient, sessionId: SessionId, item: SessionItemId
 const untilClosed = (client: HostClient, sessionId: SessionId, item: SessionItemId) =>
   untilItem(client, sessionId, item, ({ closing }) => closing !== null);
 
-/**
- * Sends one more message and waits for the end of its Turn, the Session's `turns`th: the stand-in
- * reads what it is handed on a stream in order, so it has read all that was handed there before.
- */
 const untilAllIsRead = (client: HostClient, sessionId: SessionId, turns: number) =>
   Effect.andThen(send(client, sessionId, "The last one."), untilEnded(client, sessionId, turns));
 
-/** Has the WebSockets opened from now on close right after the named request, the first times. */
 const closeAfter = (request: string, times: number) => {
   const seen = { sent: 0 };
   const Native = globalThis.WebSocket;
@@ -156,14 +150,9 @@ const Frame = Schema.fromJsonString(
   }),
 );
 
-/** The ids under which the named request went out. */
 const idsOf = (frames: ReadonlyArray<typeof Frame.Type>, name: string) =>
   frames.flatMap(({ id, tag }) => (tag === name && id !== undefined ? [String(id)] : []));
 
-/**
- * Has the WebSockets opened from now on note what they send, and gives the newest of them. The
- * answer to a request of the name `unanswered` does not arrive.
- */
 const notingFrames = (unanswered?: string) => {
   const frames: Array<typeof Frame.Type> = [];
   const sockets: Array<WebSocket> = [];
@@ -365,7 +354,6 @@ describe("a Client Request that arrives twice under one id", () => {
         client.StopAllBackgroundTasks({ requestId, sessionId }),
     ],
   ] as const) {
-    // The second stream was handed no stop of the task, so the Receipt alone holds one back.
     it.effect(`a Stop of ${which} asked again stops none that runs on a later stream`, () =>
       Effect.gen(function* () {
         const { client, dataFolder, fixture } = yield* openTestHost();
@@ -714,8 +702,6 @@ describe("a refusal", () => {
     }),
   );
 
-  // No Receipt can be kept of a Session the Host does not have, as a Session's go with it, nor under
-  // an id that is none.
   it.effect("for a Session the Host does not have, or a message's malformed id, keeps none", () =>
     Effect.gen(function* () {
       const { client, dataFolder } = yield* openTestHost();
@@ -930,7 +916,6 @@ describe("answers to one Harness Request", () => {
       yield* client.AnswerRequest({ sessionId, itemId: openRequest, answer: new Allow({}) });
       yield* untilClosed(client, sessionId, openRequest);
       yield* stopHost;
-      // As a DM Bench without Receipts left it.
       inDatabase(dataFolder, (db) =>
         db.exec("DROP TABLE receipts; DELETE FROM dm_bench_migrations WHERE id = 21"),
       );
@@ -1051,7 +1036,6 @@ describe("a request as it is written on its connection", () => {
   }
 });
 
-/** A Client on a connection of its own, which `leave` closes with all it still waits for. */
 const clientThatLeaves = Effect.fnUntraced(function* (host: RunningHost) {
   const connection = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(connection, Exit.void));
@@ -1059,7 +1043,6 @@ const clientThatLeaves = Effect.fnUntraced(function* (host: RunningHost) {
   return { client, leave: Scope.close(connection, Exit.void) };
 });
 
-/** Renames under the id until the Host no longer refuses it as another request's. */
 const untilFree = (
   client: HostClient,
   rename: { readonly requestId: ClientRequestId; sessionId: SessionId; title: string },
@@ -1119,7 +1102,6 @@ describe("a Session whose delete is under way", () => {
       for (const id of [...requestIds, ClientRequestId.make(message.itemId)]) {
         assert.notInclude(kept, id);
       }
-      // The Host's end closed the Harness Request, so its answer is refused for that now.
       assert.deepStrictEqual(checkedAgain.map(refusalOf), [
         undefined,
         undefined,
@@ -1157,8 +1139,6 @@ describe("a Session whose delete is under way", () => {
         const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
         yield* untilSeen(client, () => handed(fixture, "StopTurn") === 1);
         const stopped = yield* Effect.exit(stop(client, sessionId));
-        // A Stop handed later on another Session's stream, and read there: it shows that Stops are
-        // handed and noted meanwhile, not that the first stream's own inputs are all read.
         yield* stop(client, other);
         yield* untilSeen(client, () =>
           fixture.seen.openingMessageAtEachTaskStop.includes(opensTheOthers),
@@ -1310,7 +1290,6 @@ describe("an id under which a request is still being carried out", () => {
           client,
           client.DeleteSession({ requestId: joinsUnder, sessionId }),
         );
-        // Its id is held only once it has joined.
         const underItsId = yield* Effect.exit(
           client.RenameSession({ requestId: joinsUnder, sessionId: other, title: "Mine" }),
         );
@@ -1393,7 +1372,6 @@ describe("an id under which a request is still being carried out", () => {
       );
       yield* untilSeen(client, () => fixture.seen.asked.length === 1);
       yield* leaving.leave;
-      // The Host has let go of what that Client asked once its waiting message's id is free.
       yield* untilFree(client, {
         requestId: ClientRequestId.make(itemId),
         sessionId: other,
@@ -1452,7 +1430,6 @@ describe("a Host killed", () => {
       assert.deepStrictEqual(answers, [Exit.void, Exit.succeed(row), Exit.void, undeclared]);
       assert.isTrue(Exit.isSuccess(underItsOwnId));
       assert.deepStrictEqual(messagesOf(whole), [worksOn, "The last one."]);
-      // The killed Host ran on the real clock, so its Turn's start is the later one.
       assert.deepStrictEqual(endsOf(whole), ["completed", "hostStopped"]);
       assert.deepStrictEqual(
         next.starts.map((started) => started.message.text),
@@ -1518,7 +1495,6 @@ describe("a Receipt and the change of its request", () => {
       });
       const message = { sessionId, itemId: newMessageId(), text: "Hello." };
       const told = yield* Queue.unbounded<ListUpdate>();
-      // On a connection of its own: a request that fails as these do ends the others on its own.
       yield* (yield* connect(host)).OpenList().pipe(
         Stream.runForEach((update) => Queue.offer(told, update)),
         Effect.forkScoped,
@@ -1624,7 +1600,6 @@ describe("a Receipt and the change of its request", () => {
         itemId: latePlanRequestId,
         answer: new Approve({}),
       };
-      // It fails only where the Turn has lost its mode by then, in the same transaction.
       inDatabase(dataFolder, (db) =>
         db.exec(`CREATE TRIGGER no_receipt BEFORE INSERT ON receipts
                  WHEN EXISTS (SELECT 1 FROM turns WHERE permission_mode IS NULL)

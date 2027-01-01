@@ -6,12 +6,10 @@ import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
 import { completedTurn, textOf } from "./check.ts";
 import type { Check } from "./check.ts";
 
-/** The message the live check sends with an image of a red circle, under Full access. */
 export const describeTheImage = [
   "Describe this image in one short sentence, naming its shape and its colour.",
 ];
 
-/** The image of a red circle the recordings of an image were made with. */
 export const imageOptions: JourneyOptions = {
   permissionMode: "fullAccess",
   images: [join(recordingsFolder, "red-circle.png")],
@@ -39,12 +37,10 @@ export const imageChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
-/** The message of a Turn whose tool call runs while the image is sent into it. */
 export const runTheCommand = [
   "Use the Bash tool once to run the command sleep 5. Then reply with the single word first.",
 ];
 
-/** The image of a red circle sent into the Turn once its tool call runs, under Full access. */
 export const imageIntoTurnOptions: JourneyOptions = {
   permissionMode: "fullAccess",
   sendWhileRunning: {

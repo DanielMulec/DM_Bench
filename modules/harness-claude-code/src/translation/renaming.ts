@@ -18,7 +18,6 @@ const decodeCommandBegun = Schema.decodeUnknownOption(
   }),
 );
 
-/** Claude Code's message that announces the conversation's title, with the title. */
 export const decodeTitleAnnounced = Schema.decodeUnknownOption(
   Schema.Struct({
     type: Schema.Literal("system"),
@@ -35,7 +34,6 @@ const decodeRenameResult = Schema.decodeUnknownOption(
   }),
 );
 
-/** What the end of a rename command's Turn comes to. */
 export type RenameEnded =
   | { readonly _tag: "Named"; readonly report: HarnessReport }
   | { readonly _tag: "ReadTitle" }
@@ -43,11 +41,6 @@ export type RenameEnded =
 
 const nothing: RenameEnded = { _tag: "Nothing" };
 
-/**
- * The name Claude Code gives its conversation for the user's rename command: the last title it
- * announces once the command began, apart from each name the Harness Adapter handed it, or else the
- * title to be read after a result that says the command ran. Other announcements name nothing.
- */
 export class Renaming {
   readonly #namedByHost = new Map<string, number>();
   #asked: string | null = null;

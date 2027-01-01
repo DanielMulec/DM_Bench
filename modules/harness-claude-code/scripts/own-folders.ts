@@ -4,10 +4,6 @@ import { isAbsolute, join } from "node:path";
 
 import { hostFolders } from "../src/project-trust.ts";
 
-/**
- * A folder of Claude Code's own, such as `plans`, where the user's Claude Code keeps it. Throws
- * where `CLAUDE_CONFIG_DIR` is relative.
- */
 export const claudeCodesOwnFolder = (name: string): string => {
   const configDir = hostFolders.configDir();
   if (configDir === undefined || configDir === "") {
@@ -19,10 +15,9 @@ export const claudeCodesOwnFolder = (name: string): string => {
   return join(configDir, name);
 };
 
-/**
- * The folder of Claude Code's temporary files, which holds one folder for each working folder:
- * https://code.claude.com/docs/en/env-vars (`CLAUDE_CODE_TMPDIR`)
- */
+// Claude Code keeps its temporary files in one folder for each working folder
+// (`CLAUDE_CODE_TMPDIR`):
+// https://code.claude.com/docs/en/env-vars
 export const claudeCodesTemporaryFolder = (): string => {
   const named = process.env["CLAUDE_CODE_TMPDIR"] ?? "";
   const byDefault = process.platform === "darwin" ? "/tmp" : tmpdir();
@@ -34,7 +29,6 @@ export const isMissing = (error: unknown): boolean =>
   "code" in error &&
   (error.code === "ENOENT" || error.code === "ENOTDIR");
 
-/** The names in a folder, none where it is missing or no folder. */
 export const namesIn = (folder: string): ReadonlyArray<string> => {
   try {
     return readdirSync(folder);
@@ -46,7 +40,6 @@ export const namesIn = (folder: string): ReadonlyArray<string> => {
   }
 };
 
-/** Takes every step, also after one that failed, and then throws with the reason of each that did. */
 export const takeEach = (
   steps: Iterable<() => void>,
   problems: ReadonlyArray<string> = [],

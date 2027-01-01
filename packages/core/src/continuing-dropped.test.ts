@@ -122,7 +122,6 @@ const titleOf = (dataFolder: string, sessionId: SessionId) =>
 const offAndOnAgain = (client: HostClient) =>
   Effect.andThen(changeSetting(client, false), changeSetting(client, true));
 
-/** Counts the Host's readings of DM Bench's own settings, each from right before it asks for the connection. */
 const countingSettingsReadings = () => {
   const spans = new Array<Tracer.NativeSpan>();
   const tracer = Tracer.make({
@@ -149,7 +148,6 @@ describe("going on with cut Turns, switched off", () => {
       assertBegunUnhanded(dataFolder, sessionId);
       yield* changeSetting(client, false);
       const owed = isOwed(dataFolder, sessionId);
-      // The recording of Project Trust ends with the start, on a clock that stands.
       yield* untilSeen(client, () => left() === 1);
       yield* changeSetting(client, true);
       yield* open;
@@ -345,7 +343,6 @@ describe("going on with cut Turns, switched off", () => {
       const { client, dataFolder, fixture, going, message, sessionId } = yield* handedWhileOn();
       const further = yield* send(client, sessionId, takenInSilence);
       yield* untilSeen(client, () => fixture.seen.sentInto.length === 1);
-      // The Host takes a stream's reports in their order: once it has the name, it has the end.
       yield* Queue.offerAll(fixture.control, [
         ended("completed"),
         { _tag: "ConversationNamed", name: "Named after the end" },
@@ -632,7 +629,6 @@ describe("the first Snapshot of a Turn that was to go on", () => {
     return { dataFolder, sessionId, unsaved };
   });
 
-  /** A `git` that notes what it is asked and waits at each `at` between `holds` and `letsGo`. */
   const gitHeldAt = Effect.fnUntraced(function* (at: string) {
     const git = yield* standInGit((folder) =>
       [
@@ -716,7 +712,6 @@ describe("the first Snapshot of a Turn that was to go on", () => {
         yield* untilTrustAsked;
         assertBegunUnhanded(dataFolder, sessionId);
         const captured = unsaved();
-        // The removal that the Stop owes waits behind this one, which waits in Git.
         const { kind, saved } = unsavedSnapshotPieces.owes({ turn: TurnId.make(randomUUID()) });
         inDatabase(dataFolder, (db) =>
           db

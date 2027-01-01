@@ -12,10 +12,6 @@ const inProgressOrElseFirstOpen = (todos: ReadonlyArray<Todo>): Todo | undefined
 export const hasOpenTodo = (todos: ReadonlyArray<Todo>): boolean =>
   inProgressOrElseFirstOpen(todos) !== undefined;
 
-/**
- * The Session's todo list, docked above the message box while a todo of it is not done, folded
- * at first to the current todo and how many are done.
- */
 export const TodoDock = ({
   todos,
   active,

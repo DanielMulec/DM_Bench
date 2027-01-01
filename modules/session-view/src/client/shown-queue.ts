@@ -31,7 +31,6 @@ export interface ShownQueue {
   readonly messages: ReadonlyArray<ShownQueued>;
 }
 
-/** The Session's Queued Messages, those still on their way to the Host last. */
 export const shownQueue = (
   record: HeldRecord | undefined,
   pending: ReadonlyArray<PendingMessage>,
@@ -74,7 +73,6 @@ const startsItsOwnTurn = (text: string, harness: HarnessDescription | null): boo
 const isBeingStopped = ({ id, stopping }: Turn, stopAsked: TurnId | null): boolean =>
   stopping || id === stopAsked;
 
-/** What becomes of a message sent while a Turn runs. */
 export interface WhileTurnRuns {
   /** What Enter does, and so Send; null while the Host has not told the setting that decides it. */
   readonly enter: EnterWhileTurnRuns | null;
@@ -82,10 +80,6 @@ export interface WhileTurnRuns {
   readonly offersBoth: boolean;
 }
 
-/**
- * What becomes of the message being written while a Turn runs, or null while none does. A message on
- * its way into the conversation may be starting one, and counts as one.
- */
 export const whileTurnRunsOf = ({
   draft,
   harness,
@@ -114,7 +108,6 @@ export const whileTurnRunsOf = ({
   return canOnlyWait ? { enter: "queue", offersBoth: false } : { enter: setting, offersBoth: true };
 };
 
-/** What "Send now" does with a Queued Message as things stand, or that the Host refuses it now. */
 export type SendNowDoes =
   | "startsATurn"
   | "goesIntoTheTurn"
@@ -145,10 +138,8 @@ export const sendNowDoesOf = (
   return stops ? "waitsForTheStop" : "goesIntoTheTurn";
 };
 
-/** A key that sends the message; the Send control does as Enter does. */
 export type SendKey = "Enter" | "CommandEnter";
 
-/** How a message is sent. */
 export interface Sending {
   /** What the user chose for it where a Turn runs, by the key and the setting alone. */
   readonly chosen: EnterWhileTurnRuns;
@@ -165,10 +156,6 @@ const waitsWithNoTurn = (record: HeldRecord | undefined): boolean =>
   requestOpen(record) ||
   (record !== undefined && !record.queue.held && record.queue.messages.length > 0);
 
-/**
- * How the key sends the message, or null where a Turn that would take it runs, or may run, and the Host
- * has not told which of the two the key chooses.
- */
 export const sendingBy = (
   key: SendKey,
   {

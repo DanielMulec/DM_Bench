@@ -16,7 +16,6 @@ const allowDrop = (event: DragEvent<HTMLDivElement>) => {
 
 const filesOf = (data: DataTransfer | null): ReadonlyArray<File> => [...(data?.files ?? [])];
 
-/** How images come into the message box, beside `+`. */
 export interface ImageIntake {
   /**
    * Attaches the files where the Harness takes images, each checked as a pick through `+` is,
@@ -30,7 +29,6 @@ export interface ImageIntake {
   readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
 }
 
-/** How the Session's message box takes the files of a paste or a drop. */
 export const useImageIntake = (
   atoms: Pick<WrittenMessage, "attach" | "refusedFiles">,
   harness: HarnessDescription | null,
@@ -59,11 +57,6 @@ export const useImageIntake = (
   };
 };
 
-/**
- * The main area as a place to drop files: a drop of files anywhere on it hands them to
- * `onDrop`, and the page does not open them in its place. A drag without files, as of text
- * into the message box, goes on as the page does it.
- */
 export const ImageDropArea = ({
   onDrop,
   children,

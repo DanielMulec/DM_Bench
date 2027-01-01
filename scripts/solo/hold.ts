@@ -19,11 +19,6 @@ const report = async () => {
   stderr.write(describeHolder(await readProcesses(), holderOf(lock), heldFor));
 };
 
-/**
- * Holds the lock that every checkout on this Mac shares until this process ends, once no other holds
- * it, and gives the environment for the commands run under it. In CI, and below a process that holds
- * the lock already, it takes none. Throws once `signal` is aborted while it waits.
- */
 export const holdSoloLock = async (signal?: AbortSignal): Promise<NodeJS.ProcessEnv> => {
   if (env["CI"] === "true" || env["CI"] === "1") {
     return env;

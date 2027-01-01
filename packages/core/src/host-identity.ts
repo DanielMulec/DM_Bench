@@ -5,10 +5,6 @@ import { Database } from "./database/database.ts";
 import { HarnessSlot } from "./harness-slot.ts";
 import { HarnessDescription, HostDescription, HostId } from "./shapes.ts";
 
-/**
- * The Host's own id, made once for its Data Folder, under which a Client files what it holds
- * of this Host (ADR 0018), and the Harness it drives.
- */
 export class HostIdentity extends Context.Service<
   HostIdentity,
   { readonly describe: Effect.Effect<HostDescription> }

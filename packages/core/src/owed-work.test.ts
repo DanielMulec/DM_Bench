@@ -70,7 +70,6 @@ import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 const allRows = (dataFolder: string, table: string) =>
   inDatabase(dataFolder, (db) => db.prepare(`SELECT * FROM ${table}`).all());
 
-/** The kinds of work the list holds, the oldest first. */
 const owedIn = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
     db
@@ -79,7 +78,6 @@ const owedIn = (dataFolder: string) =>
       .map((row) => row["kind"]),
   );
 
-/** How many pieces the list in the database file holds. */
 const listed = (file: string): number => {
   const db = new DatabaseSync(file, { timeout: 5000 });
   const rows = db.prepare("SELECT id FROM owed_work").all();
@@ -87,7 +85,6 @@ const listed = (file: string): number => {
   return rows.length;
 };
 
-/** How the Harness Request closed, and the answer it holds. */
 const answerIn = (whole: WholeSession, id: SessionItemId) => {
   const item = whole.items.find((found) => found.id === id);
   return item?.content._tag === "HarnessRequest"
@@ -97,7 +94,6 @@ const answerIn = (whole: WholeSession, id: SessionItemId) => {
 
 const answeredWith = (answer: RequestAnswer) => ({ closing: "completed" as const, answer });
 
-/** The Harness Requests that the Session says were answered without a word of the Harness's. */
 const unconfirmedIn = (whole: WholeSession) =>
   whole.items.flatMap(({ content }) =>
     content._tag === "AnswerUnconfirmed" ? [content.request] : [],
@@ -116,7 +112,6 @@ const titleIn = (dataFolder: string, sessionId: SessionId) =>
 const handedAnswers = (fixture: WarmAdapterFixture) =>
   fixture.seen.inputs.filter((input) => input === "AnswerRequest").length;
 
-/** An adapter's titles: each call answers `made`, and each name written into a file is noted. */
 const notingTitles = (made = "Made title") => {
   const asked = new Array<string>();
   const names = new Array<ConversationNaming>();
@@ -139,7 +134,6 @@ const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2
 
 const noSnapshot = { _tag: "NoSnapshot", reason: "failed" };
 
-/** Kinds of a Module's: one safe to repeat, whose tries are noted with their time, and one noted. */
 const triedKinds = (failing: number) => {
   const tries = new Array<number>();
   const done = new Array<string>();
@@ -170,7 +164,6 @@ const triedKinds = (failing: number) => {
 
 type TriedKinds = ReturnType<typeof triedKinds>;
 
-/** Two Sessions as a Host left them, the first of which owes a piece that fails and one behind it. */
 const leftOwing = Effect.fnUntraced(function* (kinds: TriedKinds, triedBefore = 0) {
   const dataFolder = yield* throwawayDataFolder;
   const first = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
@@ -284,7 +277,6 @@ const isOpenIn = (dataFolder: string, id: SessionItemId) =>
     db.prepare("SELECT closing FROM session_items WHERE id = ?").get(id),
   )?.["closing"] === null;
 
-/** The database at the file, whose looks at the list `afterTheLook` holds once each has read it. */
 const pausedAtTheList = (file: string, afterTheLook: () => Effect.Effect<void>) =>
   Layer.effect(
     Database,
@@ -377,7 +369,6 @@ describe("an answer on its way while the list is read", () => {
       });
       yield* until(() => before.begun() && beside.begun() && owedIn(dataFolder).length === 3);
 
-      // Another Session's message has the permit that the answer needs, while its first mark is saved.
       const mark = held();
       host.holding.nextMark = mark;
       yield* host.send(0, "3", { sessionId: other, itemId: newMessageId(), text: worksOn });
@@ -406,13 +397,11 @@ describe("an answer on its way while the list is read", () => {
   );
 });
 
-/** What the list holds of its oldest piece. */
 const firstOwedIn = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
     db.prepare("SELECT kind, piece, tries, available_at FROM owed_work ORDER BY id LIMIT 1").get(),
   );
 
-/** Two pieces on a Session's list, one of which no try goes through, as a killable Host takes them. */
 const failingWithOneBehind = Effect.fnUntraced(function* (triedBefore: number) {
   const dataFolder = yield* throwawayDataFolder;
   const { client, kill, untilOwedWorkGivenUp } = yield* killableHost(dataFolder, "theClock");
@@ -509,7 +498,6 @@ describe("a Host killed while owed work is tried again", () => {
   );
 });
 
-/** The Host's requests, served on the stand-in below the Core whose stream stays open. */
 const servedOn = Effect.fnUntraced(function* (
   fixture: WarmAdapterFixture,
   around: Parameters<typeof servedRequests>[2] = {},
@@ -581,7 +569,6 @@ describe("the order of what a Session owes", () => {
   );
 });
 
-/** A Host whose lists the test can hold, with a Client of it and a Session. */
 const hostWithAHeldList = Effect.fnUntraced(function* (fixture: WarmAdapterFixture) {
   const list = heldList();
   const dataFolder = yield* throwawayDataFolder;
@@ -950,7 +937,6 @@ describe("an answer to a Harness Request", () => {
   );
 });
 
-/** Its Harness Adapter names conversations only in their files, and fails where `fails` says so. */
 const failingToName = (fails: (name: string) => Effect.Effect<boolean>) =>
   warmAdapterFixture(undefined, undefined, {
     nameConversation: ({ name }) =>
@@ -1227,11 +1213,9 @@ const sessionIn = Effect.fnUntraced(function* (client: HostClient, folder: strin
   return (yield* client.StartSession({ projectId: project.id })).id;
 });
 
-/** Asks the Host until something outside this process is there, which can take a while. */
 const untilThere = (client: HostClient, there: () => boolean) =>
   untilSeen(client, there, String(there), 100_000);
 
-/** As `untilEnded`, of the one Turn there is, whose Snapshots a real `git` takes. */
 const untilTheTurnEnded = (client: HostClient, dataFolder: string) =>
   untilThere(client, () => typeof allRows(dataFolder, "turns")[0]?.["end_reason"] === "string");
 
@@ -1353,7 +1337,6 @@ describe("a second Snapshot still owed of a Turn that the Host's start hides", (
   );
 });
 
-/** A Host killed as Git had published a Turn's second Snapshot at its `last` try, and before it knew. */
 const killedAsItPublished = Effect.fnUntraced(function* (last: number) {
   const dataFolder = yield* throwawayDataFolder;
   const repository = yield* repositoryWithAGitThatStopsItsHost(
@@ -1376,7 +1359,6 @@ const killedAsItPublished = Effect.fnUntraced(function* (last: number) {
   return { dataFolder, folder, left, published, repository, sessionId };
 });
 
-/** The ref of the second Snapshot that the Turn holds, with its commit, as `refsWithCommits` lists it. */
 const publishedRefLine = (
   sessionId: SessionId,
   turn: WholeSession["turns"][number] | undefined,
@@ -1387,7 +1369,6 @@ const publishedRefLine = (
     : assert.fail("The Turn holds no second Snapshot.");
 };
 
-/** A `git` that cannot tell of a second Snapshot's ref the first `failures` times it is asked. */
 const gitThatFailsToLook = Effect.fnUntraced(function* (failures: number) {
   const git = yield* standInGit((wrapper) =>
     [
@@ -1512,7 +1493,6 @@ describe("a Host killed", () => {
             allRows(dataFolder, "harness_conversations")[0]?.["conversation_id"] !== undefined &&
             owedIn(dataFolder).length === 0,
         );
-        // What a Turn that was stopped before its end leaves unsaid.
         inDatabase(dataFolder, (db) =>
           db.prepare("UPDATE harness_conversations SET conversation_id = ?").run(conversation),
         );

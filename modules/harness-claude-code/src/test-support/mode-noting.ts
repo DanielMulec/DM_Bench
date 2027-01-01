@@ -2,10 +2,6 @@ import { Effect } from "effect";
 
 import type { AgentSdk } from "../agent-sdk.ts";
 
-/**
- * Notes how each query of `sdk` starts: its mode, whether it may bypass permissions, and whether
- * Claude Code is told to spare its tasks on an interrupt.
- */
 export const modeNoting = (sdk: AgentSdk) => {
   const started: Array<{
     readonly permissionMode: unknown;

@@ -7,7 +7,6 @@ import type { ResultMessage } from "./usage.ts";
 
 export type TurnEnd = Extract<HarnessReport, { readonly _tag: "TurnEnded" }>;
 
-/** What Claude Code's messages before a result told of the end it is. */
 export interface BeforeTheResult {
   readonly stopped: boolean;
   /** The words of the error message Claude Code made up last. */

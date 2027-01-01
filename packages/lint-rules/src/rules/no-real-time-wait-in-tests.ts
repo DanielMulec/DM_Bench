@@ -77,11 +77,6 @@ const objectAndNameCalled = (callee: ESTree.Node): { object: string; name: strin
   return { object: "", name: "" };
 };
 
-/**
- * No test waits on real time: a wait on a real timer and a sleep on the live clock fail; polling
- * for a state of the page is no such wait. A sleep that no call around it puts on a clock counts
- * as live unless the file moves Effect's test clock.
- */
 export const noRealTimeWaitInTests = defineRule({
   meta: {
     type: "problem",

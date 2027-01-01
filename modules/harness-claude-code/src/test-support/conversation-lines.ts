@@ -24,10 +24,8 @@ import type { ClaudeCodeFolders } from "../project-trust.ts";
 import { readRecording } from "../recordings.ts";
 import { recordedOf } from "../replay/recorded.ts";
 
-/** A line of a conversation's file of Claude Code's, as a test writes it. */
 export type Line = Schema.JsonObject;
 
-/** A folder that stands for Claude Code's own, as `CLAUDE_CONFIG_DIR` names it, removed after the test. */
 export const throwawayClaudeFolder = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(join(tmpdir(), "dm-bench-claude-folder-test-"))),
   (folder) =>
@@ -37,13 +35,11 @@ export const throwawayClaudeFolder = Effect.acquireRelease(
     }),
 );
 
-/** Claude Code's folders with `claudeFolder` named by `CLAUDE_CONFIG_DIR`. */
 export const foldersOf = (claudeFolder: string): ClaudeCodeFolders => ({
   home: () => join(claudeFolder, "no-home"),
   configDir: () => claudeFolder,
 });
 
-/** What a recording's first query delivered up to its first result, with the ids of it a test's file needs. */
 export interface FirstTurn {
   readonly recording: string;
   readonly delivered: ReadonlyArray<SDKMessage>;
@@ -78,11 +74,9 @@ export const firstTurnOf = (recording: string): FirstTurn => {
   return { recording, delivered, conversationId, ownMessage, lastAnswer };
 };
 
-/** A size as the tests name it: in KB, or in MB from one MB on. */
 export const sizeName = (bytes: number): string =>
   bytes < 1024 * 1024 ? `${bytes / 1024} KB` : `${bytes / (1024 * 1024)} MB`;
 
-/** What Claude Code marks a line of its file with, beside its message. */
 interface Marks {
   readonly parentUuid?: string | null;
   readonly isSidechain?: boolean;
@@ -106,16 +100,13 @@ export const answerLine = (uuid: string, text: string, marks: Marks = {}): Line 
   ...marks,
 });
 
-/** The made-up word a test's conversation was told outside DM Bench. */
 export const outsideWord = "quillofrax";
 
-/** The word Claude Code answered with outside DM Bench. */
 export const outsideAnswerWord = "brindlewump";
 
 const outsideMessage = "0b5a1f3e-5f0a-4c55-9a43-6c1d0e7a9b21";
 export const outsideAnswer: UUID = "d4e2c8f1-2b7a-4f3e-8c1d-9e0a5b6c7d82";
 
-/** A user's message and Claude Code's answer from outside DM Bench. */
 export const fromOutside: ReadonlyArray<Line> = [
   userLine(
     outsideMessage,
@@ -128,14 +119,12 @@ export const interruptNote = userLine(randomUUID(), [
   { type: "text", text: "[Request interrupted by user]" },
 ]);
 
-/** A line of Claude Code's file that is no message of the conversation, of about `size` bytes. */
 export const padding = (size: number): Line => ({
   type: "file-history-snapshot",
   messageId: randomUUID(),
   snapshot: { padding: "x".repeat(size) },
 });
 
-/** The kinds of lines after a process's last message that are no message from outside. */
 export const noMessagesFromOutside: ReadonlyArray<readonly [string, ReadonlyArray<Line | string>]> =
   [
     [
@@ -170,10 +159,6 @@ export const noMessagesFromOutside: ReadonlyArray<readonly [string, ReadonlyArra
 const linesOf = (lines: ReadonlyArray<Line | string>) =>
   lines.map((line) => `${typeof line === "string" ? line : JSON.stringify(line)}\n`).join("");
 
-/**
- * Writes the file of the conversation `conversationId` into `project` of Claude Code's folder of
- * projects, a line each, and `halfWritten` after the last line's end.
- */
 export const writeConversation = (
   claudeFolder: string,
   conversationId: string,
@@ -187,15 +172,10 @@ export const writeConversation = (
   return file;
 };
 
-/** Adds `lines` to the end of a conversation's file. */
 export const appendConversation = (file: string, lines: ReadonlyArray<Line | string>): void => {
   appendFileSync(file, linesOf(lines));
 };
 
-/**
- * Puts a pipe in the place of a conversation's file, whose opening for a read that waits would wait
- * for a writer; as the test's scope ends, a writer opens it, which ends any such wait.
- */
 export const pipeInPlaceOf = (file: string) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -211,7 +191,6 @@ export const pipeInPlaceOf = (file: string) =>
       ),
   );
 
-/** Reads of a conversation file's end from disk that a test holds: a read while held waits for the release. */
 export class HeldReads {
   #held: PromiseWithResolvers<void> | undefined;
   #waiting = Promise.withResolvers<void>();

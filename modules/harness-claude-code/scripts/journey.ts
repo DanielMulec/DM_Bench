@@ -24,10 +24,8 @@ import {
 import type { JourneyOptions, JourneyResult } from "./journey-types.ts";
 import { claudeProcesses, eachOnce, stillRunning } from "./processes.ts";
 
-/** The cheapest Model. */
 export const cheapestModel = "haiku";
 
-/** What a live check sets its Sessions to, unless it checks a Model itself: Default is the user's own. */
 export const cheapPicks: OptionPicks = { [modelOption]: cheapestModel };
 
 const entriesNow = (folder: string): ReadonlySet<string> => {
@@ -44,18 +42,9 @@ const watchFolder = (folder: string): (() => ReadonlyArray<string>) => {
     [...entriesNow(folder)].flatMap((entry) => (before.has(entry) ? [] : [join(folder, entry)]));
 };
 
-/**
- * Notes the plan files in Claude Code's own folder of plans now; the paths of those that
- * came after, which Claude Code's plan mode wrote meanwhile, once asked.
- */
 export const watchPlans = (): (() => ReadonlyArray<string>) =>
   watchFolder(claudeCodesOwnFolder("plans"));
 
-/**
- * Notes the folders in Claude Code's own folder of tasks now, where it keeps the todo list of
- * its tools that change one todo under the conversation's id; once asked, the paths of those
- * that came after for the conversations named, which the run's own conversations wrote.
- */
 export const watchTaskLists = (): ((
   conversations: ReadonlySet<string>,
 ) => ReadonlyArray<string>) => {
@@ -65,7 +54,6 @@ export const watchTaskLists = (): ((
     after().filter((path) => conversations.has(path.slice(folder.length + 1)));
 };
 
-/** Tells what Claude Code left in its own folders during a run, to be removed. */
 export const tellWhatToRemove = Effect.fnUntraced(function* (left: {
   readonly plans: ReadonlyArray<string>;
   readonly taskLists: ReadonlyArray<string>;
@@ -78,11 +66,6 @@ export const tellWhatToRemove = Effect.fnUntraced(function* (left: {
   }
 });
 
-/**
- * The command of the scratch folder's own that a journey with `ownCommand` writes into the
- * folder's commands of Claude Code (`.claude/commands/`), under a name no command of the user's
- * has.
- */
 export const foldersOwnCommand = {
   name: "scratch-greeting",
   description: "Greets someone by name, in one word and the name",
@@ -100,13 +83,8 @@ const writeOwnCommand = (workingFolder: string) => {
   );
 };
 
-/** The file of the Project's own that the journey of a delete writes before the first message. */
 export const projectsOwnFile = "notes-of-the-project.txt";
 
-/**
- * Runs the journey against the Harness behind `sdk`, one Turn for each message. It runs on
- * real time and spends the user's usage.
- */
 export const liveJourney = Effect.fn("liveJourney")(function* (
   sdk: AgentSdk,
   messages: ReadonlyArray<string>,

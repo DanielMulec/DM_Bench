@@ -21,11 +21,6 @@ interface ItemSteps extends Pick<StreamSteps, "passedOver" | "stamp" | "whileTak
   readonly hostStops: () => boolean;
 }
 
-/**
- * Saves what the Harness Adapter reports of a Session Item into the Turn that holds it, each report
- * wholly under the permit of `taking`, which the save of the user's answer has too: neither replaces
- * what the other saved, and a word on an answer is never missed.
- */
 export const takingItemReports = (
   stream: StreamState,
   { hostStops, passedOver, planApproved, stamp, whileTaking, withTasks }: ItemSteps,

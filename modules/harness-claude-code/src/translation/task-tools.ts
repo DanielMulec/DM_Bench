@@ -16,7 +16,6 @@ const taskOfTool: ReadonlyMap<
 
 export const canStartATask = (tool: string): boolean => taskOfTool.has(tool);
 
-/** The kind of a task of the type `taskType` that a call of `tool` started; null for no such task. */
 export const taskKindOf = (
   taskType: string | undefined,
   tool: string,
@@ -27,10 +26,7 @@ export const taskKindOf = (
 
 const taskAskedLength = 200;
 
-/**
- * As much of what a task was asked as its Background Task shows, in a string of its own: a slice
- * keeps the whole text it was cut from (`SlicedString`,
- * https://github.com/nodejs/node/blob/v24.x/deps/v8/src/objects/string.h).
- */
+// A slice keeps the whole text it was cut from (`SlicedString`,
+// https://github.com/nodejs/node/blob/v24.x/deps/v8/src/objects/string.h).
 export const copyTaskAskedPrefix = (asked: string): string =>
   Buffer.from(asked.slice(0, taskAskedLength), "utf16le").toString("utf16le");

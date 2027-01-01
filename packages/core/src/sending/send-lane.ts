@@ -3,10 +3,6 @@ import { Effect, Semaphore } from "effect";
 import type { ClientRequest, Receipts } from "../receipts.ts";
 import type { RequestIdUsed, SessionId } from "../shapes.ts";
 
-/**
- * Runs a step on a Session's messages after those begun before it, one at a time: a message being
- * sent, the look at the next Queued Message and an action on one. No Session waits for another's.
- */
 export type SendLane = <A, E>(
   sessionId: SessionId,
   step: Effect.Effect<A, E>,
@@ -39,10 +35,6 @@ export const makeSendLane = (): SendLane => {
     );
 };
 
-/**
- * Answers a request from its Receipt, and else carries it out in steps, each a turn of its own at
- * `receipts`, its id held for it until the last is done.
- */
 export const inStepsUnderItsId = <A extends string | undefined | void, E, B, E2>(
   receipts: Receipts["Service"],
   request: ClientRequest<A, E>,

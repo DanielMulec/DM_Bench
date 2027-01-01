@@ -52,7 +52,6 @@ const closingOf = (whole: WholeSession, id: SessionItemId) => {
   return item === undefined ? assert.fail("The Session does not hold the message.") : item.closing;
 };
 
-/** Whether the message waits in the queue again, and is closed where it stood. */
 const backInTheQueue = (id: SessionItemId) => (whole: WholeSession) =>
   closingOf(whole, id) === "interrupted" &&
   whole.queue.messages.some((message): boolean => message.id === QueuedMessageId.make(id));
@@ -86,7 +85,6 @@ const untilClosing = (client: HostClient, sessionId: SessionId, id: SessionItemI
     `the closing of the message ${id}`,
   );
 
-/** Moves the clock until the Host, stopping in `stopping`, has stopped. */
 const untilStopped = Effect.fnUntraced(function* (stopping: Fiber.Fiber<void>) {
   for (let step = 0; stopping.pollUnsafe() === undefined; step += 1) {
     if (step === 1000) {
@@ -403,7 +401,6 @@ describe("a completed end held up on a stream that then never read the Turn's fi
 });
 
 describe("a stream that failed with a Turn's first message never read, and has not ended yet", () => {
-  /** A stream with a Background Task open on it and a message of an ended Turn in doubt. */
   const withAnEarlierMessage = Effect.fnUntraced(function* () {
     const fixture = warmAdapterFixture();
     fixture.holdTheStop();
@@ -662,7 +659,6 @@ describe("a message that a Harness which works on dropped before it started on i
       const further = yield* send(client, sessionId, dropped);
       const whole = yield* untilEnded(client, sessionId, 2);
 
-      // The stand-in drops it as the start of a Turn too, which then fails.
       assert.deepStrictEqual(endsOf(whole), ["completed", "failed"]);
       assert.strictEqual(closingOf(whole, further), "interrupted");
       assert.deepStrictEqual(fixture.seen.inputs, ["SendMessage", `StartTurn ${dropped}`]);
@@ -671,7 +667,6 @@ describe("a message that a Harness which works on dropped before it started on i
 });
 
 describe("a completed end held up for a message the Harness is still to take", () => {
-  /** A Turn whose Harness reported it completed, held up for a further message it has. */
   const heldUp = Effect.fnUntraced(function* () {
     const fixture = warmAdapterFixture();
     fixture.holdTheStop();
@@ -999,7 +994,6 @@ const kindNoting = (name: string, atHostStart: OwedWorkKind["atHostStart"], done
         : Effect.sync(() => void done.push(`${name}: ${say}`)),
   });
 
-/** The kind, whose pieces that say "throw" throw as they are begun, before there is an effect. */
 const throwing = (kind: ReturnType<typeof kindNoting>): ReturnType<typeof kindNoting> => ({
   ...kind,
   carryOut: (sessionId, saved, isLastTry) => {

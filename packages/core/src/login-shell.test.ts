@@ -1,4 +1,3 @@
-/** A small script stands in for the login shell; the user's own shell never runs. */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, FileSystem, Redacted, Stream } from "effect";
@@ -35,7 +34,6 @@ const keptPath = Effect.acquireRelease(
 const linesOf = (file: string): ReadonlyArray<string> =>
   existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
 
-/** A shell whose later runs wait for `release` and answer with `fresh` first on the `PATH`. */
 const standInShell = (folder: string) => {
   const runs = join(folder, "shell-runs");
   const release = join(folder, "release");
@@ -62,10 +60,6 @@ eval "$2"
   };
 };
 
-/**
- * A Harness Adapter whose every Turn takes the Host's environment mark as a lookup would, waits
- * for `lookedUp`, then asks for a refresh since that mark and notes the `PATH` it then sees.
- */
 const refreshingHarness = (lookedUp: Deferred.Deferred<void>) => {
   const marked: Array<number> = [];
   const seen: Array<string | undefined> = [];

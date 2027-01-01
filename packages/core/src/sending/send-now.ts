@@ -30,7 +30,6 @@ export interface SendNow extends QueuedMessageRequest {
   readonly answered: Message["answered"];
 }
 
-/** What has to come before the message can be sent; nothing is changed until then. */
 type SendNowPrerequisite = "declarationsFirst" | { readonly _tag: "ask"; readonly toAsk: ToAsk };
 
 const refusalFor = (why: NotSentReason): SendRefusal => {
@@ -224,10 +223,6 @@ const sendInTheLane = Effect.fnUntraced(function* (
   }
 });
 
-/**
- * Sends a Queued Message now as `Sending.sendQueuedNow` promises. The wait for what the Harness
- * declares, which only the start of a Turn needs, is outside the Session's send lane.
- */
 export const sendQueuedNow = (state: SendingState, asked: SendNow) => {
   const untilDeclared = Effect.flatMap(
     sessionHere(state, asked.sessionId),

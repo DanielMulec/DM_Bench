@@ -51,7 +51,6 @@ export interface QueueAfterAKill {
   readonly leftAtTheEnd: ReadonlyArray<ProcessIdentity>;
 }
 
-/** Whether the message alone waits in the Session's queue, held or not. */
 export const waitsAlone = (
   { queue: { held, messages } }: WholeSession,
   id: QueuedMessageId,
@@ -78,11 +77,6 @@ const countingQueries = (sdk: AgentSdk) => {
   return { sdk: counting, started };
 };
 
-/**
- * Kills a Host, by the id its process had from its start, while Claude Code's answer streams and
- * a Queued Message waits, then starts another on the same Data Folder and looks what it does for a
- * while. It runs on real time and spends the user's usage.
- */
 export const liveQueueAfterAKill = Effect.fn("liveQueueAfterAKill")(function* (sdk: AgentSdk) {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });

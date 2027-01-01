@@ -47,11 +47,6 @@ const openRegularFile = (file: string, problems: Array<string>): number | undefi
   }
 };
 
-/**
- * Opens a new log file in the Data Folder, keeping the run before's under the second name in
- * place of the one before it. A log that cannot be kept never stops a start, and a file that
- * cannot be opened is written to nowhere.
- */
 export const startLogFile = (dataFolder: string, trouble: (line: string) => void): LogFile => {
   const file = join(dataFolder, logFileNames.current);
   const startProblems: Array<string> = [];

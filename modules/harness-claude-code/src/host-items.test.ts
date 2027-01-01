@@ -127,7 +127,6 @@ describe("Session Items of the Claude Code Harness Adapter", () => {
           noting.asked.map(({ options }) => options.extraArgs?.["thinking-display"]),
           ["summarized"],
         );
-        // Only the display: the thinking itself stays as the user set it.
         assert.deepStrictEqual(
           noting.asked.map(({ options }) => options.thinking),
           [undefined],
@@ -146,7 +145,6 @@ describe("Session Items of the Claude Code Harness Adapter", () => {
         const follower = yield* follow(client, sessionId);
         yield* send(client, sessionId, first);
         yield* playToTheEnd(client, sessionId, follower, { until: toolRunning });
-        // The recording took a second message while the tool ran, before the stop.
         yield* send(client, sessionId, second);
         yield* untilStill(client, sessionId, () => played.handedIn.length === 2);
 

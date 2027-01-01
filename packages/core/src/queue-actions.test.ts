@@ -80,7 +80,6 @@ import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 
 const queuedAs = (id: SessionItemId) => QueuedMessageId.make(id);
 
-/** What a Harness was handed, in the order it was: with its stream, into it or into a Turn. */
 const handedTo = ({ seen, starts }: WarmAdapterFixture) => [
   ...starts.map(({ message }) => message.text),
   ...seen.startTurns.map(({ message }) => message.text),
@@ -104,14 +103,12 @@ const refusedForOf = (exit: Exit.Exit<unknown, { readonly _tag: string }>) => {
   return failure !== undefined && "refusedFor" in failure ? failure.refusedFor : undefined;
 };
 
-/** What of a Session an action can change; a Snapshot of its Turn may be saved meanwhile. */
 const shownOf = (whole: WholeSession) => ({
   queue: whole.queue,
   items: whole.items,
   ends: endsOf(whole),
 });
 
-/** Queued Messages in a held queue, no Turn running, by their texts. */
 const heldWith = Effect.fnUntraced(function* (
   texts: ReadonlyArray<string>,
   fixture: WarmAdapterFixture = warmAdapterFixture(),
@@ -126,7 +123,6 @@ const heldWith = Effect.fnUntraced(function* (
   return { ...session, idOf };
 });
 
-/** As `heldWith`, once the Harness has started a Turn by itself. */
 const heldWhileATurnRuns = Effect.fnUntraced(function* (texts: ReadonlyArray<string>) {
   const session = yield* heldWith(texts);
   yield* Queue.offer(session.fixture.control, "startsATurn");
@@ -783,7 +779,6 @@ describe("Send now asked again under its id after it was refused", () => {
   }
 });
 
-/** Asks on a connection of its own, which `cut` closes while the Host still works on the request. */
 const askedOnItsOwnConnection = Effect.fnUntraced(function* (
   host: Pick<RunningHost, "url">,
   asked: { readonly sessionId: SessionId; readonly messageId: QueuedMessageId } & {
@@ -1060,7 +1055,6 @@ describe("a removal and a move of a Queued Message", () => {
 
 type ActionExit = Exit.Exit<string, { readonly _tag: string }>;
 
-/** Each action on a Queued Message, under a request id of its own. */
 const everyAction = (
   client: HostClient,
   sessionId: SessionId,

@@ -58,11 +58,6 @@ const setEnvironment = (values: Readonly<Record<string, string | undefined>>) =>
   }
 };
 
-/**
- * The task under Full access, with the Host's own environment setting Claude Code's switch for
- * its todo tools when `switched`, and without it otherwise; the Host's environment is as it
- * was afterwards. It runs on real time and spends the user's usage.
- */
 export const liveTodoJourney = Effect.fn("liveTodoJourney")(function* (
   sdk: AgentSdk,
   switched: boolean,
@@ -83,7 +78,6 @@ export const liveTodoJourney = Effect.fn("liveTodoJourney")(function* (
   return { ...result, switched, toolsListed: listed } satisfies TodoJourneyResult;
 });
 
-/** Claude Code's ids of the conversations the runs' Turns ran on. */
 export const conversationsOf = (results: ReadonlyArray<JourneyResult>): ReadonlySet<string> =>
   new Set(
     results.flatMap((result) =>

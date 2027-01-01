@@ -245,11 +245,6 @@ const answerWithin = (changes: TurnChanges, leftOut: ReadonlyArray<FileLines>) =
   };
 };
 
-/**
- * The list with the lines of each file it holds from the Snapshot `before` to the Snapshot
- * `after`, in the list's order, cut at the limits for a file and, in its encoding, for the
- * whole answer.
- */
 export const linesBetween = (
   folder: string,
   before: SnapshotTaken,

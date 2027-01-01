@@ -50,7 +50,6 @@ const continuedTurn = "continued-turn";
 const hostOn = (dataFolder: string, sdk: AgentSdk, change?: (module: HostModule) => HostModule) =>
   startHost({ dataFolder, port: 0, access, modules: [adapterWithoutTrust(sdk, change)] });
 
-/** Names `place` in the first start that resumes a conversation, which the Host's starts never do. */
 const resumingAt = (place: string) => (module: HostModule) => {
   let named = false;
   return withAdapter(module, (adapter) => ({
@@ -134,9 +133,6 @@ const noting = (sdk: AgentSdk, refused?: string, words?: string) => {
   return { sdk: noted, queries, happened };
 };
 
-// An error result before Claude Code's start, with no other message, as Claude Code 2.1.358
-// gave its refusal to resume at a place its conversation does not hold on 27 December 2026,
-// written here from the result of a recording.
 const refusing = (words: string) => {
   const template = delivered("failing-turn").find((message) => message.type === "result");
   if (template?.type !== "result" || template.subtype !== "success") {
@@ -162,9 +158,6 @@ const refusing = (words: string) => {
   };
 };
 
-// The Agent SDK, whose messages stay open after its result, as Claude Code's do while it waits
-// for more, and end, as the Agent SDK's do once Claude Code's process has ended, only once the
-// gate opens.
 const endingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk => ({
   ...sdk,
   query: (params) =>
@@ -177,7 +170,6 @@ const endingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk 
     })),
 });
 
-// Claude Code's query answers a name handed to it only once the gate opens.
 const renamingWhenTold = (sdk: AgentSdk, gate: Deferred.Deferred<void>): AgentSdk => ({
   ...sdk,
   query: (params) =>
@@ -200,11 +192,6 @@ const placesKept = (dataFolder: string) => {
   }
 };
 
-/**
- * A Session's first Turn on one recorded conversation; its next, resuming at a place that is gone,
- * goes on afresh on another, while a name is handed to it, which Claude Code's query answers at
- * once or, with `afterTheTurn`, once the Turn has ended; then the idle time ends the stream.
- */
 const namedAfterARefusedResume = Effect.fnUntraced(function* (
   afterTheTurn: boolean,
   meanwhile: (
@@ -286,7 +273,6 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         );
         assert.include(textOf(cut.items[1]), "eight\nnine");
         assert.strictEqual(cut.turns[0]?.end?.reason, "hostStopped");
-        // The usage Claude Code reported at its result after the interrupt is kept.
         assert.isNotNull(cut.turns[0]?.usage ?? null);
         const [stopped, answered] = [...turnsIn(after).values()];
         assert.deepStrictEqual(
@@ -301,7 +287,6 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
             { resume: conversationOf(stoppedTurn), resumeSessionAt: undefined },
           ],
         );
-        // Claude Code knew that it had been stopped.
         assert.strictEqual(textOf([...itemsIn(after).values()].at(-1)), "yes");
       }),
   );
@@ -423,7 +408,6 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
         yield* send(client, sessionId, first);
         yield* playUntil(client, sessionId);
         const secondId = yield* send(client, sessionId, second);
-        // Claude Code delivered its answer, which it writes to its file only with its result.
         const cutAt = yield* playUntil(
           client,
           sessionId,
@@ -467,7 +451,6 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        // The first Turn on one recorded conversation, the Turn afresh on another.
         const [first = ""] = recordedMessages(secondTurn);
         const [task = ""] = recordedMessages(plainTextAnswer);
         const stale = randomUUID();
@@ -507,7 +490,6 @@ describe("a Turn cut by the Host's stop in the Claude Code Harness Adapter", () 
           );
           assert.notStrictEqual(turns[0]?.conversation.id, turns[1]?.conversation.id);
         }
-        // Claude Code took the message in the new conversation and sent its copy back.
         const message = itemsIn(after).get(messageId);
         assert.deepStrictEqual([message?.turnId, message?.rawId], [cut?.id, messageId]);
         assert.strictEqual(later?.resume, conversationOf(plainTextAnswer));

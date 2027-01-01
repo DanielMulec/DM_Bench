@@ -1,10 +1,6 @@
 import type { ItemWrite } from "./session-records/changes.ts";
 import type { ItemClosing, SessionItemId } from "./shapes.ts";
 
-/**
- * What the Host knows of a message of the user's on its way to the Harness (ADR 0025). `owed` and
- * `neverRead` are never handed over, `handed` is possibly handed over, by the first mark alone.
- */
 type HandOverState = "owed" | "handed" | "neverRead" | "confirmed";
 
 const isMessage = ({ content }: ItemWrite) =>
@@ -13,7 +9,6 @@ const isMessage = ({ content }: ItemWrite) =>
 const isOpenMessage = (item: ItemWrite) =>
   item.content._tag === "UserMessage" && item.closing === null;
 
-/** The messages of one Turn: the one it started with, if any, and those the user sent into it. */
 export class TurnMessages {
   readonly first: SessionItemId | null;
   readonly #states = new Map<SessionItemId, HandOverState>();

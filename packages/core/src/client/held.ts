@@ -126,11 +126,6 @@ const holdRow = (held: Held, session: HeldSession): Held => ({
   sessions: new Map([...held.sessions, [sessionKey(session.ref), session]]),
 });
 
-/**
- * What is held with an update of a Host's list applied: the complete list replaces what was
- * held of that Host, and leaves other Hosts' items; a change adds or replaces its item, and a
- * Session that is gone is held no more.
- */
 export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held => {
   switch (update._tag) {
     case "WholeList": {
@@ -178,11 +173,6 @@ export const heldWith = (held: Held, hostId: HostId, update: ListUpdate): Held =
   }
 };
 
-/**
- * Holds a Session, and its Project, that the Host answered with, unless the list has already
- * told them or told the Session gone, so that the list's own row is never replaced by an older
- * one. Such a Project waits apart until the list tells it, never ahead of one added before it.
- */
 export const holdAnswered = (
   held: Held,
   answered: { readonly session: HeldSession; readonly project?: HeldProject },
@@ -215,18 +205,12 @@ const newestOf = (
 ): Option.Option<HeldSession> =>
   Option.fromUndefinedOr([...held.sessions.values()].filter(counts).toSorted(newestFirst)[0]);
 
-/** The Session of one Host with the newest activity, if that Host has any. */
 export const latestSession = (held: Held, hostId: HostId): Option.Option<HeldSession> =>
   newestOf(held, (session) => session.ref.hostId === hostId);
 
 const latestSessionIn = (held: Held, project: ProjectRef): Option.Option<HeldSession> =>
   newestOf(held, (session) => projectKey(session.project) === projectKey(project));
 
-/**
- * The Session that is open once the list changed what is held: the one open before, unless
- * the list held it and holds it no more, as after it was deleted; then the Session of its
- * Project with the newest activity, or none when its Project has none left.
- */
 export const stillOpen = (
   before: Held,
   after: Held,

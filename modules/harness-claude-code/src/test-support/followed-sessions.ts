@@ -11,10 +11,6 @@ export const newestNumber = (client: HostClient, sessionId: SessionId) =>
     .OpenSession({ sessionId })
     .pipe(Stream.runHead, Effect.map(Option.getOrThrow), Effect.map(numberOf));
 
-/**
- * Follows the Session as a Client does; `waitUntilAtLeast` gives every update received once the change
- * of that number, or a later one, is among them.
- */
 export const follow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const received = yield* Queue.unbounded<SessionUpdate>();
   yield* client.OpenSession({ sessionId }).pipe(
@@ -36,7 +32,6 @@ export const follow = Effect.fnUntraced(function* (client: HostClient, sessionId
   return { waitUntilAtLeast };
 });
 
-/** The Session Items as the updates so far tell them, by id, in the order they were first told. */
 export const itemsIn = (updates: ReadonlyArray<SessionUpdate>) =>
   new Map(updates.flatMap((update) => update.items).map((item) => [item.id, item]));
 
@@ -48,7 +43,6 @@ export const allEnded = (updates: ReadonlyArray<SessionUpdate>) => {
   return turns.length > 0 && turns.every((turn) => turn.end !== null);
 };
 
-/** What a Client that followed the Session holds of it. */
 export interface Held {
   readonly items: ReadonlyArray<SessionItem>;
   readonly turns: ReadonlyArray<Turn>;
@@ -59,10 +53,6 @@ const heldOf = (updates: ReadonlyArray<SessionUpdate>): Held => ({
   turns: [...turnsIn(updates).values()],
 });
 
-/**
- * Follows the Session until what a Client holds of it is as `until` says, for at most a minute of
- * the clock: 600 steps of 100 milliseconds.
- */
 export const playUntilHeld = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,

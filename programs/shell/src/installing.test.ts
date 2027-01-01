@@ -33,7 +33,6 @@ const git = (folder: string, ...args: ReadonlyArray<string>) =>
     env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
   }).trim();
 
-/** Every name in a folder and below it, relative to it. */
 const namesIn = (folder: string): ReadonlyArray<string> =>
   existsSync(folder) ? readdirSync(folder, { recursive: true }).map(String).toSorted() : [];
 

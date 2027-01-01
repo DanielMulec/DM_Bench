@@ -25,7 +25,6 @@ import type { SendingState } from "./state.ts";
 import type { StreamState } from "./stream-state.ts";
 import { endUnhandedContinuation } from "./withdrawing.ts";
 
-/** What a message that starts a Turn starts it with, as Sending checked it. */
 export interface TurnToStart {
   readonly message: Message;
   readonly images: ReadonlyArray<ImageOfMessage>;
@@ -55,11 +54,6 @@ export const conversationToResume = Effect.fnUntraced(function* (
   }));
 });
 
-/**
- * Saves the user's message as a new Turn's first Session Item with what follows from it owed: on
- * `onOpen`, the open stream that takes it, else on its own once the open stream ended. `keep` runs in
- * the save's transaction. Run under the permit of `taking`.
- */
 export const startTurnFor = Effect.fnUntraced(function* (
   state: SendingState,
   toStart: TurnToStart,
@@ -102,7 +96,6 @@ export const startTurnFor = Effect.fnUntraced(function* (
   });
 });
 
-/** A try to have the Harness go on with a cut Turn, once its Turn began. */
 export interface BegunTry {
   readonly turn: TurnId;
   /** Done once the Harness Adapter has the message, or is not to get it. */
@@ -110,7 +103,6 @@ export interface BegunTry {
   readonly outcome: Deferred.Deferred<TryOutcome>;
 }
 
-/** What DM Bench has the Harness go on with a cut Turn by. */
 export interface ContinuationToStart extends TurnPlace {
   readonly setTo: SessionSettings;
   readonly conversation: ConversationWrite;
@@ -122,10 +114,6 @@ export interface ContinuationToStart extends TurnPlace {
   readonly keep: (turn: TurnId) => Effect.Effect<void>;
 }
 
-/**
- * Starts a Turn on a new stream with DM Bench's own message, which goes on with a cut one. Turn and
- * message are saved only as the message is handed over. Run under the permit of `taking`.
- */
 export const startContinuation = Effect.fnUntraced(function* (
   state: SendingState,
   toStart: ContinuationToStart,
@@ -157,10 +145,6 @@ export const startContinuation = Effect.fnUntraced(function* (
   return { turn: turn.id, handOverSettled: owed.left, outcome } satisfies BegunTry;
 });
 
-/**
- * Takes the Queued Message as a Turn that failed for `notSent`, handed to no Harness, which holds the
- * rest of the queue as any failed Turn does. Run under the permit of `taking`.
- */
 export const failQueued = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,

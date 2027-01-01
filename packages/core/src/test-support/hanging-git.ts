@@ -84,7 +84,6 @@ const endProcess = Effect.fnUntraced(function* (
   );
 });
 
-/** A `git` first on `searchPath` that runs the script and then, unless that ended it, the real one. */
 export const standInGit = Effect.fnUntraced(function* (
   scriptBeforeTheRealGit: (folder: string, realGit: string) => string,
 ) {
@@ -102,7 +101,6 @@ export const standInGit = Effect.fnUntraced(function* (
   return { wrapper, gitProgram, searchPath: `${wrapper}:${process.env["PATH"] ?? ""}` };
 });
 
-/** Has the Hosts of this process find programs on the search path until the scope ends. */
 export const withSearchPath = (searchPath: string) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -138,7 +136,6 @@ const repositoryWithAGit = Effect.fnUntraced(function* (
   };
 });
 
-/** Waits, in real time and asking no Host, until something of the stand-in `git` in `wrapper` is there. */
 export const untilTheGit = ({ wrapper }: { readonly wrapper: string }, there: () => boolean) =>
   Effect.suspend(() => {
     const isThere = Deferred.makeUnsafe<void>();
@@ -162,11 +159,6 @@ const filesIn = (wrapper: string) => ({
   launching: join(wrapper, "launching"),
 });
 
-/**
- * A repository of a commit, and a `git` first on `searchPath` that hangs at `at`, once, when told to. A
- * killed Host leaves it running: `endTheHangingGit` ends it, as the end of the scope does, and none
- * hangs after that, also one just being launched, as the first of the two to make `claim` wins.
- */
 export const repositoryWithAGitThatHangs = Effect.fnUntraced(function* (at: string) {
   const aLengthNoOtherSleepHas = `600.${process.pid}`;
   const hanging = `sleep ${aLengthNoOtherSleepHas}`;
@@ -225,11 +217,6 @@ const filesAtTheLast = (wrapper: string) => ({
   stopped: join(wrapper, "stopped"),
 });
 
-/**
- * As `repositoryWithAGitThatHangs`, one whose `git` fails at each `at`, a shell pattern, until the
- * `last`: that one, which `fails` or not, has the Host named by `stopsAtTheLast` stand still with
- * `SIGSTOP` and then ends, of which the Host learns nothing. `untilTheHostStands` waits for both.
- */
 export const repositoryWithAGitThatStopsItsHost = Effect.fnUntraced(function* (
   at: string,
   { fails, last }: { readonly last: number; readonly fails: boolean },

@@ -129,7 +129,6 @@ describe("a change of what a Session is set to, with the next message, in the Cl
       () =>
         Effect.gen(function* () {
           const modeTaken = yield* Deferred.make<void>();
-          // Switched off, the first query starts in Claude Code's plan mode and reports it.
           const played = noting(
             secondTurn,
             {

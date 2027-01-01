@@ -5,19 +5,15 @@ import type { FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 
-/** How much of the file's end is read first, then wider, each only when the read before decided nothing. */
 export const tailReads = [16 * 1024, 2 * 1024 * 1024, 32 * 1024 * 1024] as const;
 
-/** How long a look at the file is given, well inside the Core's limit on the answer of `takesTurn`. */
 export const readLimit = Duration.seconds(2);
 
-/** The whole lines of at most `maxBytes` of a file's end, and whether they are the whole file. */
 export interface TailRead {
   readonly lines: ReadonlyArray<string>;
   readonly wholeFile: boolean;
 }
 
-/** How the end of a conversation's file is read; it fails where the file cannot be read. */
 export type TailReader = (file: string, maxBytes: number) => Promise<TailRead>;
 
 const bytesOf = async (handle: FileHandle, from: number, upTo: number): Promise<Buffer> =>
@@ -52,10 +48,6 @@ export const readTailFromDisk: TailReader = async (file, maxBytes) => {
   }
 };
 
-/**
- * What `decide` tells of the end of `file`, read wider each time it tells undefined, as far as the
- * widest of `tailReads` or the whole file; it fails where the file cannot be read.
- */
 export const widestRead = <A>(
   file: string,
   readTail: TailReader,
@@ -72,7 +64,6 @@ export const widestRead = <A>(
     return undefined;
   });
 
-/** The newest `<conversationId>.jsonl` among the folders of `projects`, by its time of change. */
 export const newestFileOf = (projects: string, conversationId: string) =>
   Effect.promise(async () => {
     const entries = await readdir(projects, { withFileTypes: true }).catch(() => []);
@@ -90,7 +81,6 @@ export const newestFileOf = (projects: string, conversationId: string) =>
     return newest?.file;
   });
 
-/** `look`, or `otherwise` with `warning` logged where it takes longer than `readLimit`. */
 export const withinTheReadLimit = <A>(
   look: Effect.Effect<A>,
   otherwise: A,
@@ -129,7 +119,6 @@ const ConversationLine = Schema.Union([
     ...lineFlags,
   }),
 ]);
-/** A message of the user's or the assistant's, as a line of the file holds it. */
 export type ConversationLine = typeof ConversationLine.Type;
 
 export const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(ConversationLine));
@@ -171,10 +160,6 @@ const interruptLineKindOf = ({ message, type }: ConversationLine): InterruptLine
   return blocks.some(isInterruptedForToolUse) ? "interruptForToolUse" : "interrupt";
 };
 
-/**
- * Whether `messages`, in their order, hold nothing but what Claude Code writes when the user
- * interrupts it: its notes, and refused tool calls with a note for tool use after the last of them.
- */
 export const onlyInterrupted = (messages: ReadonlyArray<ConversationLine>): boolean => {
   const kinds = messages.map(interruptLineKindOf);
   return (

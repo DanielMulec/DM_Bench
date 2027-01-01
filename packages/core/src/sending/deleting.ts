@@ -13,7 +13,6 @@ import { endStream, stopForDelete } from "./stream-stops.ts";
 import type { OpenStream } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
-/** What a delete waits for, of what the Session runs as it begins. */
 interface RunningForSession {
   /** Its open stream, which ends once its Harness Adapter has stopped what it ran. */
   readonly stream: OpenStream | undefined;
@@ -38,10 +37,6 @@ const leftovers = owedPieces(
   Schema.Struct({ folder: Schema.String, files: Schema.Array(ImageId) }),
 );
 
-/**
- * Removing what a deleted Session left outside the database: its Snapshots, and its stored files that
- * no other message names. Both are tried, whichever fails.
- */
 export const removingLeftovers = ({ images, snapshots }: SendingState): OwedWorkKind =>
   leftovers.kind({
     atHostStart: "takenUpAgain",
@@ -115,10 +110,6 @@ const beginDelete = (state: SendingState, sessionId: SessionId, holdId: HoldId) 
     ),
   );
 
-/**
- * Deletes the Session as `Sending.delete` promises, its id held for it until the Session is gone.
- * It keeps no Receipt, which would go with it: asked again, it joins that delete or finds none.
- */
 export const deleteSession = (state: SendingState, asked: SessionRequest) =>
   Effect.flatMap(
     state.receipts.once(deleteRequest(asked), (_keep, holdId) =>

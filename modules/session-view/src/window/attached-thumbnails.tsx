@@ -68,11 +68,6 @@ const Thumbnail = ({
   </li>
 );
 
-/**
- * The row of square thumbnails above the message box's text, as Variant A draws it, each from
- * its local file or from the Host, with a control that removes it, and showing that it is on its way
- * to the Host or that it failed; under the row, the reason each failed.
- */
 export const AttachedThumbnails = ({
   images,
   imageAt,

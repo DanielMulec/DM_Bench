@@ -9,7 +9,6 @@ const notStoredTexts = {
   notFound: "session.image.notFound",
 } as const;
 
-/** Why an image did not reach the Host, in the interface's words. */
 export const notStoredText = (why: NotStored): string => {
   switch (why._tag) {
     case "Refused":
@@ -29,6 +28,5 @@ const refusalTexts = {
   unreadable: "session.image.unreadable",
 } as const satisfies Record<FileRefusal, string>;
 
-/** Why a picked file was not attached, in the interface's words. */
 export const refusedFileText = ({ name, reason }: RefusedFile): string =>
   text("session.image.notAttached", { name, reason: text(refusalTexts[reason]) });

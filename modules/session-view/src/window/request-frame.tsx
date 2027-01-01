@@ -20,7 +20,6 @@ export interface RequestCardProps {
 
 export type CardProps<R> = Omit<RequestCardProps, "request"> & { readonly request: R };
 
-/** Words that say nothing are no words. */
 export const wordsOf = (words: string): string | null => (words.trim().length === 0 ? null : words);
 
 export const WordsField = ({
@@ -40,7 +39,6 @@ export const WordsField = ({
   />
 );
 
-/** The head of a card: an icon in the warm colour and what is asked. */
 export const Head = ({
   icon,
   children,
@@ -56,7 +54,7 @@ export const Head = ({
   </h2>
 );
 
-/** The card of a Harness Request; Stop on it is a deviation from Variant A that #10 approved. */
+// Stop on the card is a deviation from Variant A that #10 approved.
 export const Frame = ({
   answers,
   besideStop,

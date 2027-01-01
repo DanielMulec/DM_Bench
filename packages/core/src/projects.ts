@@ -37,11 +37,6 @@ const projectForFolder = requestKind("ProjectForFolder", Project, FolderRefused)
 const projectTrustChange = requestKind("ChangeProjectTrust", Schema.Void, ProjectNotFound);
 const sessionStart = requestKind("StartSession", SessionRow, ProjectNotFound);
 
-/**
- * The Projects and their Sessions in the Core's database, and their list that Clients subscribe
- * to: a subscriber misses no change and gets none twice. When the user last saw a Session is kept
- * here too, by the Host's clock, and only ever moves forward.
- */
 export class Projects extends Context.Service<
   Projects,
   {

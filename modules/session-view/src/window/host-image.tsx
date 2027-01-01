@@ -9,13 +9,8 @@ import type { ReactNode } from "react";
 
 import { notStoredText } from "./image-texts.ts";
 
-/** The address of a stored image in the page's own memory while it is shown, read from the Host. */
 export type ImageAt = (id: ImageId) => Atom.Atom<AsyncResult.AsyncResult<string, ImageFailure>>;
 
-/**
- * A stored image, drawn by `children` once it is read from the Host: until then a muted square, and
- * one with an alert icon and the reason when it cannot be shown. `square` sizes and rounds both.
- */
 export const HostImage = ({
   id,
   label,

@@ -9,7 +9,6 @@ import { adapterWith } from "./queues.ts";
 import { endsOf } from "./warm-streams.ts";
 import type { WarmAdapterFixture } from "./warm-streams.ts";
 
-/** What DM Bench hands the Harness to go on with a cut Turn, without and with Background Tasks cut. */
 export const goOn = messageOf({ tasksEnded: false });
 export const goOnWithoutTheTasks = messageOf({ tasksEnded: true });
 
@@ -22,10 +21,6 @@ interface GoingOn {
   readonly asked: ReadonlyArray<TurnStart>;
 }
 
-/**
- * The stand-in with DM Bench's own message taken as one of the texts it knows, such as `worksOn`, or
- * answered with the reports given, after which its stream ends.
- */
 export const goingOn = (
   fixture: WarmAdapterFixture,
   as: string | ((start: TurnStart) => string | ReadonlyArray<HarnessReport>),
@@ -52,7 +47,6 @@ export const goingOn = (
 export const askedIn = ({ items }: WholeSession) =>
   items.flatMap(({ content }) => (content._tag === "ContinuationMessage" ? [content.text] : []));
 
-/** The ends of the Session's Turns, those that DM Bench's own message started marked as such. */
 export const endsWithContinuations = (whole: WholeSession) => {
   const goingOnTurns = new Set(
     whole.items.flatMap(({ content, turnId }) =>
@@ -93,7 +87,6 @@ export const continuationsOwed = (dataFolder: string, sessionId: SessionId) =>
 export const isOwed = (dataFolder: string, sessionId: SessionId) =>
   continuationsOwed(dataFolder, sessionId).length > 0;
 
-/** Puts a continuation on the Session's list, as a crash can leave one there. */
 export const putBackOnTheList = (dataFolder: string, sessionId: SessionId, piece: string) =>
   inDatabase(dataFolder, (db) =>
     db

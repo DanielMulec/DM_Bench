@@ -3,7 +3,6 @@ import { Cause, Effect, Exit, Fiber, FiberSet } from "effect";
 import type { SessionId } from "../shapes.ts";
 import type { SendingState } from "./state.ts";
 
-/** Notes the fiber under the key while it runs. */
 export const keepWhileRunning = <Key, A, E>(
   fibers: Map<Key, Fiber.Fiber<A, E>>,
   key: Key,
@@ -21,10 +20,6 @@ const neverDoneOnceTheHostStops = (
   state: Pick<SendingState, "hostStops">,
 ): Effect.Effect<undefined> => (state.hostStops ? Effect.never : Effect.undefined);
 
-/**
- * Waits for work of `state.running` that a piece of owed work stands for. Work cut by the Host's stop
- * never ends here, so that its piece stays on the list; work cut otherwise is done.
- */
 export const joinedUnlessHostStops = <A, E>(
   state: Pick<SendingState, "hostStops">,
   fiber: Fiber.Fiber<A, E>,
@@ -35,11 +30,6 @@ export const joinedUnlessHostStops = <A, E>(
       : ended,
   );
 
-/**
- * Runs work a piece of owed work stands for in the scope that the Host's stop closes, noted in
- * `onItsWay` meanwhile, and waits for it as `joinedUnlessHostStops` does. None begins once the Host
- * stops or the Session is being deleted.
- */
 export const runForThePiece = <A, E>(
   state: SendingState,
   onItsWay: Map<SessionId, Fiber.Fiber<unknown, unknown>>,

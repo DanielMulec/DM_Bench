@@ -4,11 +4,6 @@ import type { HarnessAnswer } from "../harness-contract.ts";
 import { HarnessDeclarations, PermissionMode, SessionSettings } from "../shapes.ts";
 import type { OptionPicks, SlashCommand } from "../shapes.ts";
 
-/**
- * What the Host keeps of what the Harness declared in one Working Folder: the newest answer a
- * Turn there brought, or one asked without a message before any Turn did. An asked answer that
- * comes later leaves the Slash Commands a Turn declared; they change when the Harness reports it.
- */
 export interface KeptInFolder {
   readonly answer: Option.Option<HarnessAnswer>;
   readonly slashCommands: ReadonlyArray<SlashCommand>;
@@ -42,10 +37,6 @@ const settledPicks = (
   }
 };
 
-/**
- * What is declared with what the Harness declared in a Working Folder, as kept at one moment,
- * for any picks; with no answer kept, no Harness Option is declared.
- */
 export interface Declarations {
   /** The Slash Commands the Harness takes in the folder, in its order. */
   readonly slashCommands: ReadonlyArray<SlashCommand>;

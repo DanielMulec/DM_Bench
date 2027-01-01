@@ -20,10 +20,6 @@ const sayingOf = ({ tokensAfter, tokensBefore }: Compaction): string =>
         after: tokenCount(tokensAfter),
       });
 
-/**
- * The line across the conversation where the Harness compacted it, as Variant A draws it: what
- * it held before and after, where the Harness says.
- */
 export const CompactionLine = ({ compaction }: { readonly compaction: Compaction }) => (
   <div
     data-compaction={compaction.by}

@@ -7,7 +7,6 @@ import { Effect, Redacted, Stream } from "effect";
 import { settingsTold } from "./declarations.ts";
 import type { RunningHost } from "./hosts.ts";
 
-/** Asks the Host as a Client does, over the same connection code the Window uses. */
 export const askHost = <A, E>(
   host: RunningHost,
   ask: (client: HostClient) => Effect.Effect<A, E>,
@@ -23,7 +22,6 @@ export const listOf = async (host: RunningHost) => {
   return head._tag === "Some" && head.value._tag === "WholeList" ? head.value.projects : [];
 };
 
-/** Each Project's folder with the ids of its Sessions, the oldest activity first. */
 export const sessionsOf = async (host: RunningHost) =>
   (await listOf(host)).map(({ project, sessions }) => ({
     folder: project.folder,
@@ -64,7 +62,6 @@ export const settingsOfSession = async (host: RunningHost, sessionId: SessionId)
   return head._tag === "Some" ? head.value.settings : undefined;
 };
 
-/** Has another Client queue messages in the Session, whose Turn runs. */
 export const queueByHost = async (
   host: RunningHost,
   sessionId: SessionId,

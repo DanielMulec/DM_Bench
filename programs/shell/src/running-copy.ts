@@ -6,11 +6,6 @@ const execFileWithin = promisify(execFile);
 
 const row = /^\s*(\d+) (.+)$/u;
 
-/**
- * Whether a process runs whose executable lies inside the folder, by the path `ps` names for each
- * process. Fails when the listing is not one `ps` would give, so that a copy is never taken for
- * one that does not run.
- */
 export const processRunsIn = async (folder: string): Promise<boolean> => {
   const prefixes = [...new Set([folder, realpathSync(folder)])].map(
     (path) => `${path.replace(/\/+$/u, "")}/`,

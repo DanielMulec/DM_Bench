@@ -10,7 +10,6 @@ import { filtersOf, repositoryOf, whereNoRepository } from "./repository.ts";
 
 export type TurnSide = "before" | "after";
 
-/** A Turn whose Snapshots are of the Working Folder `folder`. */
 export interface PlaceOfTurn {
   readonly folder: string;
   readonly sessionId: SessionId;
@@ -138,11 +137,6 @@ const dropConflictsLeft = Effect.fnUntraced(function* (top: string, run: GitRun)
   }
 });
 
-/**
- * Captures the Working Folder as a commit of each file Git tracks or does not ignore under it but
- * one in conflict once staged; a file whose filter a pathspec names is taken as the index holds it.
- * It runs no filter, writes only objects, and removes its index file at its end, also on failure.
- */
 export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -165,10 +159,6 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
 
 // An empty old value has `update-ref` write no ref that stands already
 // (https://git-scm.com/docs/git-update-ref).
-/**
- * Points the Snapshot's ref at the commit `commitOf` answered, which makes it the Snapshot. The ref of
- * one after a Turn is written once: this fails where it stands already.
- */
 export const pointRefAt = (place: SnapshotPlace, commit: string) =>
   Effect.asVoid(
     git(place.folder, [
@@ -182,7 +172,6 @@ export const pointRefAt = (place: SnapshotPlace, commit: string) =>
 
 // `rev-parse --verify --quiet` ends with 1 and says nothing where there is no such ref
 // (https://git-scm.com/docs/git-rev-parse); any other failure tells nothing of the ref.
-/** The commit the Snapshot's ref points at; none where Git finds no such ref, or where there is no repository. */
 export const commitAtRef = (
   place: SnapshotPlace,
 ): Effect.Effect<Option.Option<string>, GitFailed> => {
@@ -197,14 +186,9 @@ export const commitAtRef = (
   );
 };
 
-/** Removes the Snapshot's ref again, while it still points at the commit `pointRefAt` wrote. */
 export const dropRefAt = (place: SnapshotPlace, commit: string) =>
   Effect.asVoid(git(place.folder, ["update-ref", "--no-deref", "-d", refOf(place), commit]));
 
-/**
- * Removes every ref of the Session's Snapshots from the folder's repository, and no other; a
- * folder in no repository holds none.
- */
 export const removeRefsOf = (folder: string, sessionId: SessionId) =>
   Effect.gen(function* () {
     // `for-each-ref` takes a pattern that ends in `/` as every ref below it, and

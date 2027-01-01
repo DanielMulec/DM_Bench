@@ -18,7 +18,6 @@ const refused = new SendRefused({ reason: "noHarness", message: "No Harness." })
 
 type Failure = RpcClientError.RpcClientError | SendRefused;
 
-/** A request to a Host the test plays, which goes out from the time given by its number on. */
 const requestTo = Effect.fnUntraced(function* ({ goesOutFrom } = { goesOutFrom: 1 }) {
   const connectionOpen = yield* SubscriptionRef.make(true);
   const answers: Array<Deferred.Deferred<string, Failure>> = [];

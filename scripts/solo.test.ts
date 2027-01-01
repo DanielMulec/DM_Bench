@@ -43,7 +43,6 @@ const heldBy = (pid: number) => {
   writeFileSync(join(lock, "pid"), `${pid}\n`);
 };
 
-/** A clock that moves only as the wait sleeps, and does `meanwhile` with the seconds passed. */
 const waiting = (meanwhile: (seconds: number) => void = () => undefined) => {
   const began = performance.timeOrigin + performance.now();
   const reports: Array<number> = [];
@@ -150,7 +149,6 @@ const elevenSecondsOn = () => now() + 11_000;
 
 describe("the solo lock among several that wait", () => {
   const alive = new Set([11, 22, 33]);
-  /** Tries for the lock as `pid`, and does `meanwhile` as it has learnt that a holder ended. */
   const tries = (pid: number, meanwhile: () => void = () => undefined, clock = now) => {
     let waits = [meanwhile];
     return tryToTake(lock, pid, {

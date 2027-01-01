@@ -26,14 +26,12 @@ const QueryStart = Schema.Struct({
   effort: Schema.optionalKey(Schema.String),
   title: Schema.optionalKey(Schema.String),
 });
-/** The start of a recorded query, as the Harness Adapter handed it in. */
 export type QueryStart = typeof QueryStart.Type;
 
 const Named = Schema.Struct({
   conversation: ClaudeConversationId,
   name: Schema.String,
 });
-/** A name the Harness Adapter wrote into a conversation, or handed the query that runs it. */
 export type Named = typeof Named.Type;
 
 const SettingCall = Schema.Union([
@@ -51,7 +49,6 @@ const Call = Schema.Union([
   Schema.Struct({ stopTask: Schema.String }),
   SettingCall,
 ]);
-/** A call the Harness Adapter makes to Claude Code while a query runs. */
 export type Call = typeof Call.Type;
 
 const TitleCall = Schema.Struct({
@@ -62,11 +59,6 @@ const TitleCall = Schema.Struct({
   persistSession: Schema.Boolean,
   framed: Schema.optionalKey(Schema.Literal(true)),
 });
-/**
- * What the Harness Adapter asked a title call, as it handed it in; null where it handed none
- * or a preset. With `framed`, `prompt` is the prompt as handed in; without, it is the first
- * message alone, which `titlePromptOf` frames.
- */
 export type TitleCall = typeof TitleCall.Type;
 
 const Line = Schema.Union([
@@ -101,7 +93,6 @@ type Line = typeof Line.Type;
 
 const decodeLine = Schema.decodeUnknownSync(Schema.fromJsonString(Line));
 
-/** Whether a value is a message of the Agent SDK's, by the `type` every message has. */
 export const isMessage = (value: unknown): value is SDKMessage =>
   typeof value === "object" && value !== null && "type" in value && typeof value.type === "string";
 
@@ -142,10 +133,6 @@ const isAnswer = (tool: string, value: unknown): value is PermissionResult | nul
   );
 };
 
-/**
- * What Claude Code asked when it asked whether a tool may run, with what a request shows of
- * it.
- */
 export interface Ask {
   readonly tool: string;
   readonly input: Parameters<CanUseTool>[1];
@@ -181,7 +168,6 @@ interface RecordedAskFields {
   readonly suppressAlwaysAllowRule?: boolean | undefined;
 }
 
-/** The fields of an ask a recording keeps beside its tool call. */
 export const askFieldsOf = ({
   agentID,
   blockedPath,
@@ -258,7 +244,6 @@ const entryOf = (line: Line): ReadonlyArray<Entry> => {
 export const readRecording = (name: string): ReadonlyArray<Entry> =>
   entriesOf(readFileSync(join(recordingsFolder, `${name}.jsonl`), "utf8"));
 
-/** The entries of a recording given as its text. */
 export const entriesOf = (recording: string): ReadonlyArray<Entry> =>
   recording
     .split("\n")

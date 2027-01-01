@@ -5,13 +5,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { AttachedImage } from "./attached-images.ts";
 
-/** The images as they are kept; one still on its way, or that failed, has no stored file to name. */
 export const keptImagesOf = (attached: ReadonlyArray<AttachedImage>): UnsentDraft["images"] =>
   attached.flatMap(({ name, state }) =>
     state._tag === "Stored" ? [{ image: state.image, name }] : [],
   );
 
-/** The images as attached ones, each shown from the Host. */
 export const attachedAgain = ({
   images,
 }: Pick<UnsentDraft, "images">): ReadonlyArray<AttachedImage> =>
@@ -23,11 +21,6 @@ export const attachedAgain = ({
     state: { _tag: "Stored", image },
   }));
 
-/**
- * The atoms of a message being written, for the page's life: its text and its images, each as it
- * was kept until it is changed here, also where that is read only after the page stopped waiting for
- * it. `persistDraft`, once mounted, keeps every change from then on.
- */
 export const makeUnsentAtoms = (runtime: Atom.AtomRuntime<WindowClient>, ref: DraftRef) => {
   const kept = Atom.keepAlive(
     runtime.atom(

@@ -104,7 +104,6 @@ export const untilHolds = <Seen, E, R>({
     }).pipe(Effect.onInterrupt(() => Effect.map(unmet, tell)));
   });
 
-/** The Session once it holds; the failure names `awaited`, or `holds` as it is written. */
 export const untilWhole = (
   client: HostClient,
   sessionId: SessionId,

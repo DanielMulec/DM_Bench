@@ -15,10 +15,6 @@ const setWithinTheLimit = <E>(
   call: (running: StartedQuery) => Effect.Effect<void, E>,
 ) => Deferred.await(started).pipe(Effect.flatMap(call), Effect.timeoutOption(settingsChangeLimit));
 
-/**
- * How Claude Code took what was set before a next Turn's message; `words` is null for no answer
- * within `settingsChangeLimit`. `QueryClosed`: the query closed first, and no answer is Claude Code's.
- */
 export type SettingsOfNextTurn =
   | { readonly _tag: "Taken" }
   | { readonly _tag: "NotTaken"; readonly words: string | null }
@@ -59,10 +55,6 @@ const fieldNames: Record<Setting["field"], string> = {
   mode: "mode",
 };
 
-/**
- * What a stream's Claude Code process runs with, for the Turns after its first. A setting is unknown
- * while its call is in flight and after no answer in time; a refusal puts back what was known.
- */
 export class RunningProcess {
   /** Claude Code's query, once it has begun its Harness Conversation. */
   readonly started = Deferred.makeUnsafe<StartedQuery>();

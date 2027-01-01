@@ -7,7 +7,6 @@ const questionAnswered = "question-answered";
 
 export type AskingTurn = "first" | "second";
 
-/** The lines in which Claude Code asked its three questions, and which the test's stand-in never answers. */
 export const askingLines = (
   t: number,
   { agentID, conversation, parent }: { agentID?: string; conversation: string; parent?: string },
@@ -38,10 +37,6 @@ export const askingLines = (
 
 const isOfTheMessageShown = (line: Played) => "out" in line && line.out.type === "user";
 
-/**
- * Claude Code that takes the messages of `second-turn` and asks its three questions in that Turn of the
- * two, where it waits.
- */
 export const askingIn = (turn: AskingTurn) =>
   replayRecording(secondTurn, {
     edit: (lines, query) => {

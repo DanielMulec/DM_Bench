@@ -37,7 +37,6 @@ const parseSwitches = () => {
   }
 };
 
-/** What the launch test was started with; it ends here, with the reason, when that is not usable. */
 export const readSwitches = () => {
   const values = parseSwitches();
   const executable = resolve(values.executable ?? refuse("Name the executable with --executable."));

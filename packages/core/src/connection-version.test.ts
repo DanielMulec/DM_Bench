@@ -34,7 +34,6 @@ type Json =
 
 const named = (key: PropertyKey): Json => (typeof key === "symbol" ? { symbol: String(key) } : key);
 
-/** Sorted by their keys, so that the order in which an annotation was written does not count. */
 const sorted = (value: unknown): Json => {
   switch (typeof value) {
     case "string":
@@ -57,7 +56,6 @@ const sorted = (value: unknown): Json => {
   }
 };
 
-/** A check by what it says of itself, as its function cannot be read: one that says nothing fails. */
 const checkShape = (check: SchemaAST.Check<never>): Json => {
   if (check._tag === "FilterGroup") {
     return ["all of", ...check.checks.map(checkShape)];
@@ -115,12 +113,6 @@ const ownShape = (ast: SchemaAST.AST, shapeOf: (ast: SchemaAST.AST) => Json): Js
   }
 };
 
-/**
- * What a Schema says of the values it takes, on both sides of each transformation. Its names, its
- * brands, its constructor defaults and the order of its fields are left out: they are not sent. A
- * transformation counts as being there, with both its sides; a change inside its functions does not
- * show. A Schema met again inside itself is given as how many levels up it stands.
- */
 const schemaShape = (root: SchemaAST.AST): Json => {
   const around: Array<SchemaAST.AST> = [];
   const shapeOf = (ast: SchemaAST.AST): Json => {

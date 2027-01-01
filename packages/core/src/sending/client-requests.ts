@@ -26,13 +26,11 @@ import type {
 import type { SentMessage } from "./message.ts";
 import { passesAtAStart } from "./refusals.ts";
 
-/** A Client Request of a Session, by the id its Client made for it. */
 export interface SessionRequest {
   readonly requestId: ClientRequestId;
   readonly sessionId: SessionId;
 }
 
-/** A Client Request about one Session Item. */
 export interface SessionItemRequest extends SessionRequest {
   readonly itemId: SessionItemId;
 }
@@ -106,7 +104,6 @@ const withoutContent =
     content: null,
   });
 
-/** `queue` left out and `queue: false` are one and the same request. */
 export const messageRequest = (
   id: ClientRequestId,
   { images = [], queue = false, sessionId, text }: SentMessage,
@@ -154,7 +151,6 @@ export const stopRequest = withoutContent(stop);
 
 export const allTasksStopRequest = withoutContent(allTasksStop);
 
-/** The request that deletes a Session, which is never accepted with a Receipt. */
 export const deleteRequest = withoutContent(deletion);
 
 export const taskStopRequest = ({
@@ -168,10 +164,6 @@ export const taskStopRequest = ({
   content: { itemId },
 });
 
-/**
- * The request that gives an answer, with its words as the Client sent them: under one id they stay
- * the same to the letter.
- */
 export const answerRequest = (given: Answer): ClientRequest<void, AnswerRefused> => ({
   id: given.requestId,
   kind: answer,

@@ -19,20 +19,14 @@ import { isDeepStrictEqual } from "node:util";
 import type { SettableMode } from "./modes.ts";
 import { orphanGuard, spawnGuarded } from "./orphan-guard.ts";
 
-/** The Agent SDK or Claude Code failed, in its own words. */
 export class AgentSdkFailed extends Data.TaggedError("AgentSdkFailed")<{
   readonly message: string;
 }> {}
 
-/**
- * Claude Code's query closed before Claude Code answered a call that sets what it goes on with;
- * the words are the Agent SDK's, and none is an answer of Claude Code's.
- */
 export class AgentQueryClosed extends Data.TaggedError("AgentQueryClosed")<{
   readonly message: string;
 }> {}
 
-/** No `claude` is on the search path, so Claude Code is not installed or cannot be found. */
 export class ClaudeMissing extends Data.TaggedError("ClaudeMissing")<{
   readonly searched: ReadonlyArray<string>;
   /** The Host's environment as the search read it, when the search was handed a way to read it. */
@@ -49,7 +43,6 @@ export interface QueryParams {
   readonly options: QueryOptions;
 }
 
-/** A query of one prompt, which Claude Code answers once and ends, as `claude -p` runs one. */
 export interface OnceParams {
   readonly prompt: string;
   readonly options: QueryOptions;
@@ -73,11 +66,6 @@ const decodeTitleKept = Schema.decodeUnknownOption(
   Schema.Struct({ customTitle: Schema.optional(Schema.String) }),
 );
 
-/**
- * A command Claude Code takes as `/name` at the start of a message. It leaves out `builtin` for a
- * command of the user's, a project's, a plugin's or an MCP server's; a command with no description
- * or hint is taken, though the Agent SDK's types give every command both.
- */
 export const ClaudeCodeCommand = Schema.Struct({
   name: Schema.String,
   description: Schema.optionalKey(Schema.String),
@@ -87,7 +75,6 @@ export const ClaudeCodeCommand = Schema.Struct({
 });
 export type ClaudeCodeCommand = typeof ClaudeCodeCommand.Type;
 
-/** What the Harness Adapter reads of Claude Code's start-up answer. */
 export const StartUpAnswer = Schema.Struct({
   models: Schema.Array(
     Schema.Struct({
@@ -109,7 +96,6 @@ const decodeStartUp = (answer: unknown) =>
     ),
   );
 
-/** A query of Claude Code that runs: what it delivers, and the calls it takes meanwhile. */
 export interface AgentQuery {
   /**
    * Claude Code's start-up answer once it has given it, which it does as it starts, before
@@ -270,7 +256,6 @@ const settingFailed = (cause: unknown) =>
 // The Agent SDK signals Claude Code's process about two seconds after its query closes (#40).
 export const processGrace = Duration.seconds(5);
 
-/** How long the end of a process group just killed is waited for. */
 export const afterTheKill = Duration.seconds(1);
 
 const stderrCharactersKept = 4000;
@@ -526,17 +511,12 @@ const onceMoreWhenMissing = <A, R>(
     );
   });
 
-/**
- * The Agent SDK that, when a query or a start-up finds no `claude`, has the Host refresh its
- * environment and looks once more before it reports Claude Code missing.
- */
 export const refreshingWhenMissing = (sdk: AgentSdk, host: AdapterHost): AgentSdk => ({
   ...sdk,
   query: (params) => onceMoreWhenMissing(host, () => sdk.query(params)),
   startUp: (workingFolder) => onceMoreWhenMissing(host, () => sdk.startUp(workingFolder)),
 });
 
-/** The real Agent SDK, on the user's installed Claude Code, as found on the Host's `PATH`. */
 export const agentSdkOn = (host: AdapterHost): AgentSdk =>
   agentSdkSearching(() => process.env["PATH"], host.environmentMark);
 

@@ -17,7 +17,6 @@ import type { ComponentType, ReactNode } from "react";
 
 import type { SendNowDoes, ShownQueued } from "../client.ts";
 
-/** What the user can do with a Queued Message in its row. */
 export interface QueueActions {
   /** The messages an action is under way on, on which no other begins. */
   readonly busy: Pick<ReadonlySet<QueuedMessageId>, "has">;

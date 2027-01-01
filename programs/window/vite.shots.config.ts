@@ -16,7 +16,6 @@ const colourScheme = async ({ page }: BrowserCommandContext, scheme: "light" | "
   await page.emulateMedia({ colorScheme: scheme });
 };
 
-/** The configuration of `pnpm shots`, apart from `pnpm check`'s: see `docs/agents/interface.md`. */
 export default defineConfig({
   root: import.meta.dirname,
   plugins: [windowPageForJourneys()],

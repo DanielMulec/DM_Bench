@@ -117,10 +117,6 @@ const imageGone: ImagesRead = Result.fail(
   }),
 );
 
-/**
- * Edits a Queued Message as `Sending.editQueued` promises, its images checked and kept until it is
- * saved, as those of a sent message are.
- */
 export const editQueued = (state: SendingState, edit: QueuedEdit) => {
   const { images, receipts, slot, taking } = state;
   const request = queueEditRequest(edit);

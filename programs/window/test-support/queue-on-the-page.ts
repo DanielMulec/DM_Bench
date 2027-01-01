@@ -6,7 +6,6 @@ import type { FrameLocator } from "vite-plus/test/browser";
 import { shell } from "./shell-state.ts";
 import { messageBoxIn } from "./window-page.ts";
 
-/** The rows of the opened queue, each as its state and the first line it shows. */
 export const queuedRowsIn = (all: (selector: string) => ReadonlyArray<Element>) =>
   all("[data-queued]").map((row) => ({
     state: row.getAttribute("data-state"),
@@ -18,7 +17,6 @@ export const queueIn = (window: FrameLocator) =>
 
 export const messagesSent = () => shell.requestIds.filter(({ name }) => name === "SendMessage");
 
-/** Whether each message the page sent says that the user chose to queue it. */
 export const choicesToQueueSent = () =>
   messagesSent().map(({ asked }) => {
     const message: unknown = JSON.parse(asked);

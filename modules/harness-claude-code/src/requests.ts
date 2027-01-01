@@ -22,11 +22,6 @@ const keepPlanningMessage = (words: string | null): string =>
 
 const withdrawnMessage = "The request was withdrawn before the user answered.";
 
-/**
- * The Harness Requests of a stream that wait for the user's answer, by their Session Item's id.
- * None takes an answer once Claude Code gave up its wait, the Turn was stopped or the stream ended;
- * an answer the Core took before the stop may still be on its way (#95).
- */
 export class WaitingRequests {
   readonly #waiting = new Map<
     SessionItemId,
@@ -163,11 +158,6 @@ const resultOf = (
   }
 };
 
-/**
- * The one place that answers what Claude Code asks about a tool, as a Harness Request; an ask
- * given up, or overtaken by the Turn's end, before its request opened is never reported. An Allow
- * runs the tool on Claude Code's input; a question's answers go back under each question's text.
- */
 export const answerRequests =
   (
     translation: Pick<Translation, "toolCallRead" | "requestOpened" | "requestClosed">,

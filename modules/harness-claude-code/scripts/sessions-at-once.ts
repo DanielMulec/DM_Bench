@@ -49,11 +49,6 @@ const sendInOneOf = Effect.fnUntraced(function* (
   return updates;
 });
 
-/**
- * Runs Turns in several Sessions at once against the Harness behind `sdk`, one Session for
- * each list of messages, and gives up after five minutes. It runs on real time and spends the
- * user's usage.
- */
 export const liveSessionsAtOnce = Effect.fn("liveSessionsAtOnce")(function* (
   sdk: AgentSdk,
   messagesOfEach: ReadonlyArray<ReadonlyArray<string>>,

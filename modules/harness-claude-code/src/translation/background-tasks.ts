@@ -60,11 +60,9 @@ const taskSubtypes: ReadonlySet<string> = new Set(
   ),
 );
 
-/** Whether a message of Claude Code's is one about its tasks. */
 export const isTaskMessage = (message: SDKMessage): boolean =>
   message.type === "system" && taskSubtypes.has(message.subtype);
 
-/** A task of Claude Code's as this stream saw it start. */
 interface SeenTask {
   readonly id: SessionItemId;
   /** Whether it runs in the background, where it was started or moved to. */
@@ -102,11 +100,6 @@ const changed = (
     ...change,
   });
 
-/**
- * Claude Code's tasks along one stream, read into Background Tasks. Its live set, as each
- * `background_tasks_changed` replaces it (Agent SDK 0.3.357), holds the stream; an `ambient` task
- * is not reported. It may open a Turn per task's notice (`background-watch-and-commands.jsonl`).
- */
 export class BackgroundTasks {
   readonly #toolCalls: ToolCalls;
   readonly #now: () => number;

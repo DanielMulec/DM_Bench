@@ -62,10 +62,6 @@ export const sameOpen = (a: Option.Option<SessionRef>, b: Option.Option<SessionR
     ? sessionKey(a.value) === sessionKey(b.value)
     : Option.isNone(a) && Option.isNone(b);
 
-/**
- * The Session the Window opens at start: the first of those named, in their order, that the
- * list holds; else the one of the Host with the newest activity; else none.
- */
 export const openAtStart = (
   held: Held,
   hostId: HostId,
@@ -86,7 +82,6 @@ export const openSession = (state: WindowState): Option.Option<OpenSession> => {
   );
 };
 
-/** What the Shell's channel, the Host and the connection fail with. */
 export type Failure =
   | { readonly _tag: "NoShellChannel" }
   | { readonly _tag: "ShellFailed"; readonly detail: string }

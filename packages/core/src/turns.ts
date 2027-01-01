@@ -25,7 +25,6 @@ import { endOnceHeldUp, failedUnexplained, followingItsEnd } from "./turn-ending
 import { usageOfBothEnds } from "./turn-usage.ts";
 import type { PermissionMode, SessionItemId } from "./shapes.ts";
 
-/** Starts recording a Turn, from the moment its message is saved. */
 export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
   const records = yield* SessionRecords;
   const snapshots = yield* Snapshots;

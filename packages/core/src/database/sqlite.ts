@@ -99,11 +99,6 @@ const makeConnection = (db: DatabaseSync) => {
   return connection;
 };
 
-/**
- * The Core's one connection to its database file: all access to the database goes through it
- * (ADR 0029), on the Host's own thread, through Node's `node:sqlite` (ADR 0028). The database is
- * closed by whoever opened it.
- */
 export const makeSqlClient = Effect.fnUntraced(function* (db: DatabaseSync) {
   const connection = makeConnection(db);
   const { acquirer, borrower, isTransaction, onCommitFailure, transactionAcquirer } =

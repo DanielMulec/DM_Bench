@@ -83,10 +83,6 @@ import {
 } from "./test-support/warm-streams.ts";
 import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 
-/**
- * Waits until the Host is through with the Queued Message whose Turn it is asking the open stream to
- * take: a message sent after that ask began is refused only behind it.
- */
 const behindTheOneAsked = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const message = { sessionId, itemId: newMessageId(), text: "/clear" };
   assert.strictEqual(refusalOf(yield* Effect.exit(client.SendMessage(message))), "commandHeldBack");
@@ -206,7 +202,6 @@ describe("a message sent while a Turn runs", () => {
   );
 });
 
-/** The fingerprint a Host kept of a message sent to it before a message could be queued. */
 const fingerprintBeforeTheQueue = (sessionId: SessionId, text: string) =>
   createHash("sha256")
     .update(`["SendMessage",{"sessionId":"${sessionId}"},{"images":[],"text":"${text}"}]`)
@@ -479,7 +474,6 @@ describe("a message sent into a Turn that ended before it was handed over", () =
       yield* fixture.openTheGate;
       const whole = yield* untilEnded(client, sessionId, 3);
 
-      // The stand-in drops the message as the start of a Turn too, which then fails.
       assert.deepStrictEqual(endsOf(whole), ["completed", "completed", "failed"]);
       assert.deepStrictEqual(textsIn(whole), [worksOnThenReads, "Queued before.", dropped]);
       assert.deepStrictEqual(waitingIn(whole), { held: true, texts: ["Queued after."] });
@@ -506,7 +500,6 @@ describe("a held queue", () => {
         }),
       );
 
-      // What a Host took before it stopped, the next one would tell.
       const held = { held: true, texts: ["Next."] };
       assert.deepStrictEqual([stopped, ...seen].map(waitingIn), [held, held, held, held]);
       assert.deepStrictEqual(
@@ -664,7 +657,6 @@ describe("the next Queued Message, while the open stream is asked whether it tak
       const sent = yield* Fiber.join(sending);
       const whole = yield* untilEnded(client, sessionId, 2);
 
-      // The Host holds the id of a message for it from its admission on, before it was answered.
       assert.strictEqual(refusalOf(underItsId), "itemIdTaken");
       assert.isTrue(Exit.isSuccess(sent));
 
@@ -980,7 +972,6 @@ describe("the next Queued Message after a restart, before the Harness has declar
 });
 
 describe("a message sent while the Host waits for what the Harness declares, to start the next Queued Message's Turn", () => {
-  /** After a restart: "Waits." is free to go, and the Harness is asked and gives no answer yet. */
   const askedForDeclarations = Effect.gen(function* () {
     const dataFolder = yield* throwawayDataFolder;
     const first = yield* hostOfItsOwn(warmAdapterFixture(), dataFolder);
@@ -1185,7 +1176,6 @@ describe("the images of a Queued Message", () => {
   );
 });
 
-/** What came of a Session with a Queued Message while its delete is held open. */
 const whileDeleting = (dataFolder: string, { starts, seen }: WarmAdapterFixture) => {
   const rowsOf = (table: "queued_messages" | "turns") =>
     inDatabase(dataFolder, (db) => db.prepare(`SELECT * FROM ${table}`).all());
@@ -1205,7 +1195,6 @@ const nothingStarted = {
 };
 
 describe("a Queued Message of a Session whose delete is under way", () => {
-  // A message sent takes its turn behind a look for the next Queued Message under way (`Sending`).
   it.effect("starts no Turn as the running one ends", () =>
     Effect.gen(function* () {
       const fixture = warmAdapterFixture("1 hour");

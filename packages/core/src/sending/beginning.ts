@@ -299,10 +299,6 @@ interface TurnToBegin
   readonly item: ItemWrite;
 }
 
-/**
- * Begins a Turn on `onOpen`, the open stream that takes it, else on a new one once the open one has
- * ended, with its message's hand-over owed. Run under the permit of `taking`.
- */
 export const beginTurn = Effect.fnUntraced(function* (
   state: SendingState,
   place: TurnPlace & { readonly setTo: SessionSettings },

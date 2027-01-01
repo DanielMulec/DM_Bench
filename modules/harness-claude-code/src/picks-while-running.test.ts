@@ -50,7 +50,6 @@ const toolRunning = (whole: WholeSession) =>
 
 const turnRuns = (whole: WholeSession) => whole.turns.some((turn) => turn.end === null);
 
-/** Every change of the Session's settings a second Client is told, as it is told them. */
 const toldTo = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
   yield* client.OpenSessionSettings({ sessionId }).pipe(
@@ -61,7 +60,6 @@ const toldTo = Effect.fnUntraced(function* (client: HostClient, sessionId: Sessi
   return told;
 });
 
-/** Takes what the Client is told until what it is told holds. */
 const toldUntil = Effect.fnUntraced(function* (
   told: Queue.Queue<SettingsOfSession>,
   holds: (settings: SessionSettings) => boolean,
@@ -77,7 +75,6 @@ const toldUntil = Effect.fnUntraced(function* (
 const toldMode = (told: Queue.Queue<SettingsOfSession>, permissionMode: PermissionMode) =>
   toldUntil(told, (settings) => settings.permissionMode === permissionMode);
 
-/** Plays `plan-approved-accept-edits` up to its plan approval, the Session on Ask for approval. */
 const planWaiting = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
   yield* send(client, sessionId, planned);
@@ -92,10 +89,6 @@ const planWaiting = Effect.fnUntraced(function* (client: HostClient, sessionId: 
 const refusalOf = (refused: { readonly _tag: string; readonly message: string }) =>
   "reason" in refused && typeof refused.reason === "string" ? refused.reason : refused._tag;
 
-/**
- * The recording's query, on which Claude Code refuses `bypassPermissions`, as a process started
- * without the option that permits it does; the recorded mode change is made in its place.
- */
 const refusingBypass = (sdk: AgentSdk): AgentSdk => ({
   ...sdk,
   query: (params) =>
@@ -123,7 +116,6 @@ const secondQueryStartedWith =
   (start: Parameters<NonNullable<PlaybackOptions["startedWith"]>>[0], query: number) =>
     query === 1 ? { ...start, ...changed } : start;
 
-/** The query of `sdk`, which does `taken` once a `setPermissionMode` on it has succeeded. */
 const doneOnModeTaken = (sdk: AgentSdk, taken: Deferred.Deferred<void>): AgentSdk => ({
   ...sdk,
   query: (params) =>
@@ -134,7 +126,6 @@ const doneOnModeTaken = (sdk: AgentSdk, taken: Deferred.Deferred<void>): AgentSd
     })),
 });
 
-/** The query of `sdk`, noting each answer Claude Code is given to an ask of its own in `given`. */
 const notingAnswers = (sdk: AgentSdk, given: Array<PermissionResult | null>): AgentSdk => ({
   ...sdk,
   query: (params) => {
@@ -157,11 +148,6 @@ const notingAnswers = (sdk: AgentSdk, given: Array<PermissionResult | null>): Ag
   },
 });
 
-/**
- * `plan-approved-accept-edits` with its plan approved in Accept edits, picked during the Turn, and
- * the Turn stopped while Claude Code sets that mode, which waits for `modeTaken`. With `stopHeld`,
- * Claude Code answers the interrupt only once the test delivers its result; else at once (#95).
- */
 const stoppedWhileTheModeIsSet = Effect.fnUntraced(function* (stopHeld: boolean) {
   const modeTaken = yield* Deferred.make<void>();
   const modeSetDone = yield* Deferred.make<void>();
@@ -193,7 +179,6 @@ const stoppedWhileTheModeIsSet = Effect.fnUntraced(function* (stopHeld: boolean)
   return { client, given, modeSetDone, modeTaken, played, sessionId };
 });
 
-/** The recording without the Turn of its second message: the command's end opens the next Turn. */
 const withoutTheMessageMeanwhile: PlaybackOptions = {
   edit: (lines) => {
     const meanwhile = lines.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? lines.length;
@@ -502,8 +487,6 @@ describe("a pick while a Turn runs, in the Claude Code Harness Adapter", () => {
         const whole = yield* playUntil(client, sessionId, turnsEnded(2));
         yield* Deferred.succeed(modeTaken, undefined);
 
-        // The recording has no such query, so the new one fails before it reads the message, and so
-        // does the one more it is then handed to.
         assert.deepStrictEqual(
           played.started.map(({ resume }) => resume !== null),
           [false, true, true],

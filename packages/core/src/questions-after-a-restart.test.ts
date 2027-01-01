@@ -80,7 +80,6 @@ const open = { closing: null, answer: null };
 const cancelled = { closing: "cancelled" as const, answer: null };
 const interrupted = { closing: "interrupted" as const, answer: null };
 
-/** A Session whose second Turn waits on the request `id` as its Host ends. */
 const leftWaiting = Effect.fnUntraced(function* (
   end: End,
   {
@@ -126,7 +125,6 @@ const leftWaitingAndStarted = Effect.fnUntraced(function* (
   fixture: WarmAdapterFixture = warmAdapterFixture(),
 ) {
   const left = yield* leftWaiting(end, waiting);
-  // The killed Host ran on the real clock, the next one runs on the test's.
   yield* TestClock.setTime(yield* TestClock.withLive(Clock.currentTimeMillis));
   const { client, stopHost } = yield* hostOfItsOwn(fixture, left.dataFolder);
   return { ...left, client, fixture, stopHost };
@@ -148,7 +146,6 @@ const messageInOwnWords = (words: string) =>
   "DM Bench was restarted before I could answer. Here is what I say to it now.\n\n" +
   `You asked: Which colour?\nMy answer: ${words}`;
 
-/** An answer to `questionId` whose second words the stand-in takes as its message. */
 const blueAnd = (words: string) =>
   new QuestionAnswers({
     answers: [new PickedOptions({ labels: ["Blue"] }), new OwnAnswer({ text: words })],
@@ -624,7 +621,6 @@ describe("Stop on a question a restart left open", () => {
   );
 });
 
-/** Two questions left open, and the first answered with words of which its Turn is made. */
 const firstOfTwoAnswered = Effect.fnUntraced(function* (
   words: string,
   fixture: WarmAdapterFixture = warmAdapterFixture(),
@@ -766,7 +762,6 @@ describe("two questions a restart left open", () => {
 
 const itsQueuedAnswer = messageInOwnWords("Red.");
 
-/** The first answer's Turn runs in another Permission Mode than the Session is set to by now. */
 const runningInAnotherMode = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,
@@ -775,7 +770,6 @@ const runningInAnotherMode = Effect.fnUntraced(function* (
   yield* client.ChangeSessionSettings({ sessionId, permissionMode: "askForApproval" });
 });
 
-/** As `firstOfTwoAnswered`, with a message in the held queue and the second answer queued behind it. */
 const secondAnswerQueued = Effect.gen(function* () {
   const left = yield* firstOfTwoAnswered(worksOn, undefined, ["Queued."]);
   yield* runningInAnotherMode(left.client, left.sessionId);
@@ -925,7 +919,6 @@ describe("an answer queued behind a held message", () => {
       const fixture = warmAdapterFixture();
       const { client } = yield* hostNow(fixture, dataFolder);
       const first = before.queue.messages[0] ?? assert.fail("Nothing is queued.");
-      // A change of the queue has the Host look for the next message to take.
       yield* client.EditQueuedMessage({
         requestId: newRequestId(),
         sessionId,
@@ -947,7 +940,6 @@ describe("an answer queued behind a held message", () => {
   );
 });
 
-/** Of three questions left open, the first answered, its Turn running in another Permission Mode. */
 const firstOfThreeAnswered = Effect.fnUntraced(function* (queued: ReadonlyArray<string>) {
   const left = yield* leftWaitingAndStarted("stopped", {
     asks: asksThreeQuestions,
@@ -1081,7 +1073,6 @@ describe("an answer given after the Turn before it ended", () => {
   );
 });
 
-/** The second answer on its way while the open stream is asked whether it takes its Turn. */
 const secondAnswerAsking = Effect.fnUntraced(function* () {
   const answersTheHost = yield* Deferred.make<boolean>();
   const fixture = warmAdapterFixture(undefined, () => Deferred.await(answersTheHost));
@@ -1184,10 +1175,6 @@ describe("an answer that waits for the open stream's word", () => {
   );
 });
 
-/**
- * A Session whose third Turn runs as its Host stops cleanly, while the subagent of a Background Task that
- * its second Turn began waits on a question or a permission.
- */
 const leftRunningBesideASubagent = Effect.fnUntraced(function* (asks: "question" | "permission") {
   const dataFolder = yield* throwawayDataFolder;
   const fixture = warmAdapterFixture();
@@ -1212,7 +1199,6 @@ const leftRunningBesideASubagent = Effect.fnUntraced(function* (asks: "question"
   return { dataFolder, id, sessionId };
 });
 
-/** A Session whose third Turn, on the answer of the first of two questions, runs as its Host is killed. */
 const leftRunningBesideAQuestion = Effect.gen(function* () {
   const { dataFolder, sessionId } = yield* leftWaiting("stopped", {
     asks: asksTwoQuestions,

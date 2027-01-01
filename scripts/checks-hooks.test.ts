@@ -76,15 +76,12 @@ describe("the pre-commit hook", { timeout: 120_000 }, () => {
 describe("the commit-msg hook", { timeout: 120_000 }, () => {
   const repository = repositoryForTests();
   const change = { "packages/core/src/spacing.ts": "export const spacing = 1;\n" };
-  // A commit whose message is written in the editor, which Git hands over with its comment
-  // lines and, with `--verbose`, the scissors line and the diff below it.
   const commitEdited = (
     message: string,
     files: Record<string, string>,
     options: ReadonlyArray<string> = [],
   ) => {
     plant(repository.folder, { ".message": message });
-    // The editor `true` leaves the message as it is.
     return commit(
       repository.folder,
       files,
@@ -123,7 +120,6 @@ describe("the commit-msg hook", { timeout: 120_000 }, () => {
 
   it("rejects a message whose only number is in a comment line or below the scissors line", () => {
     const inComment = commitEdited("Change the spacing\n\n# for #12\n", change);
-    // With `--verbose`, the change's diff with the number goes below the scissors line.
     const belowScissors = commitEdited(
       "Change the spacing\n",
       { "packages/core/src/spacing.ts": "// for #12\nexport const spacing = 1;\n" },
@@ -184,8 +180,6 @@ describe("the commit-msg hook", { timeout: 120_000 }, () => {
     git(repository.folder, ["checkout", "--quiet", "main"]);
     const merged = git(repository.folder, ["merge", "--no-ff", "--no-edit", "side"]);
     git(repository.folder, ["merge", "--abort"]);
-    // Git's revert commits without the hook; its message meets the hook where the revert is
-    // committed by `git commit`, as after a conflict.
     git(repository.folder, ["checkout", "--quiet", "side"]);
     git(repository.folder, ["revert", "--no-commit", "HEAD"]);
     const reverted = git(repository.folder, ["commit", "--no-edit"]);

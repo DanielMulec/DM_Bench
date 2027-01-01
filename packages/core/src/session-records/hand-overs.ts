@@ -5,7 +5,6 @@ import type { SessionId, SessionItemId } from "../shapes.ts";
 import type { ItemWrite, SentWith } from "./changes.ts";
 import { encodePicks, placeKept } from "./queue.ts";
 
-/** The two marks of each message on its way to a Harness (ADR 0025), the user's or DM Bench's own. */
 export const handOverStatements = (sql: Database["Service"]) => {
   const unmarked = (
     sessionId: SessionId,

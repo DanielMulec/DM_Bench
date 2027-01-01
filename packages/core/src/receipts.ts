@@ -6,7 +6,6 @@ import { Database } from "./database/database.ts";
 import { RequestIdUsed } from "./shapes.ts";
 import type { ClientRequestId, ProjectId, SessionId, TurnId } from "./shapes.ts";
 
-/** A kind of Client Request, with what its Receipt keeps of an answer and of a refusal. */
 export interface RequestKind<A, E> {
   readonly name: string;
   readonly answer: Schema.Codec<A, string>;
@@ -23,7 +22,6 @@ export const requestKind = <A, AE, E, EE>(
   refusal: Schema.fromJsonString(Schema.toCodecJson(refusal)),
 });
 
-/** A Client Request as the Host knows it again by its id. */
 export interface ClientRequest<A, E> {
   readonly id: ClientRequestId;
   readonly kind: RequestKind<A, E>;
@@ -34,7 +32,6 @@ export interface ClientRequest<A, E> {
   readonly liftable?: (refusal: E) => boolean;
 }
 
-/** What the Receipt of an accepted request names, where the request itself does not. */
 interface NamedInReceipt {
   /**
    * The Project the request was answered with, as adding a folder is. Without it a Receipt keeps
@@ -45,16 +42,8 @@ interface NamedInReceipt {
   readonly turnId?: TurnId;
 }
 
-/**
- * Keeps the Receipt of an accepted request. It is run inside the transaction that saves the
- * request's change, so that both are saved or neither, and by itself where nothing changes.
- */
 export type KeepReceipt<A> = (answer: A, named?: NamedInReceipt) => Effect.Effect<void>;
 
-/**
- * Holds the request's id for it, also after its step, until the release it answers is run: until
- * then another request under the id is refused, and the same one is not. Only its step runs it.
- */
 export type HoldId = () => () => void;
 
 const ReceiptRow = Schema.Struct({
@@ -84,10 +73,6 @@ const refuseUsed = (id: ClientRequestId) =>
     message: `The id ${id} was used before, by another Client Request.`,
   });
 
-/**
- * The Receipts of the Client Requests, in the Core's database: a Session's are removed with it, a
- * Project's stay for good. The requests are carried out one at a time.
- */
 export class Receipts extends Context.Service<
   Receipts,
   {

@@ -1,7 +1,3 @@
-/**
- * The Claude Code Harness Adapter's own tests play a recording of the real Claude Code; this
- * stand-in covers what those recordings hold no lines for.
- */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, Queue, Redacted, Stream } from "effect";
@@ -88,7 +84,6 @@ const request = (answered: boolean) =>
     ofTheSubagent,
   );
 
-/** What the test has the stand-in do; `holdsTheStop` has it end a stopped Turn only at `stopEnds`. */
 type Control = "works" | "asks" | "ends" | "holdsTheStop" | "stopEnds";
 
 const harnessWithASubagent = Effect.fnUntraced(function* () {

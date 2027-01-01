@@ -15,7 +15,6 @@ import { fittedTitle } from "./titles.ts";
 /** How long a name write is given before it is given up. */
 export const nameLimit = Duration.seconds(5);
 
-/** What a name write reads and keeps, of one Session's Harness Conversations. */
 export interface NameWrite {
   readonly projects: Projects["Service"];
   readonly records: SessionRecords["Service"];
@@ -24,17 +23,12 @@ export interface NameWrite {
   readonly sessionId: SessionId;
 }
 
-/** The Session's title, to be written into its newest Harness Conversation. */
 export interface NameToWrite {
   readonly title: string;
   readonly workingFolder: string;
   readonly conversation: ConversationName;
 }
 
-/**
- * The Session's title and its newest Harness Conversation, unless the title is the fitted name last
- * written into that conversation, or `writtenAhead`, a name written into one not recorded yet.
- */
 export const nameToWrite = Effect.fnUntraced(function* (write: NameWrite, writtenAhead?: string) {
   const found = yield* write.projects.session(write.sessionId);
   const conversation = yield* write.records.conversationNameOf(write.sessionId, write.harness);
@@ -56,15 +50,9 @@ export const nameToWrite = Effect.fnUntraced(function* (write: NameWrite, writte
   });
 });
 
-/** The end of the log line of a name write that was not kept. */
 export const triedAgain =
   "it is tried again when the Session's title next changes or its stream has ended";
 
-/**
- * Writes the Session's title into its newest Harness Conversation's file once the Harness has
- * reported its id, as `nameToWrite` says, unless another title than `titleRevision` is set by now or
- * that one was given up. A write that fails, or is given up at its limit, keeps the name last written.
- */
 export const writeNameIntoFile = Effect.fnUntraced(function* (
   nameConversation: NonNullable<HarnessAdapter["nameConversation"]>,
   write: NameWrite,

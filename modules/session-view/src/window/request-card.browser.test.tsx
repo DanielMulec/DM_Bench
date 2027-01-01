@@ -88,7 +88,6 @@ const previewOf = (container: HTMLElement) => {
 const line = (sign: ChangedLine["sign"], lineText: string) =>
   new ChangedLine({ sign, text: lineText });
 
-// A line's tint is read from its class, since a component test loads no style sheet.
 const diffLinesOf = (container: HTMLElement) =>
   [...container.querySelectorAll<HTMLElement>("[data-slot=diff-line]")].map((row) => ({
     cells: [...row.children].map((cell) => cell.textContent),

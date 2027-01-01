@@ -2,10 +2,6 @@ import { argv, exit, stderr } from "node:process";
 
 const misused = 2;
 
-/**
- * Runs a QA command on what stands after its name and ends with the exit code it gives: 1 where it
- * throws, and 2, with its usage, where it gives none.
- */
 export const runCommand = async (
   usage: string,
   work: (args: ReadonlyArray<string>) => Promise<number | undefined>,

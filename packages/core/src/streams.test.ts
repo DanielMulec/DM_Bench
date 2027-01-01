@@ -149,7 +149,6 @@ const hostWith = (harness: ReturnType<typeof holdingHarness>) =>
 
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
-// The test's own `git`, which reads neither the user's nor the system's settings.
 const gitIn = (folder: string, ...args: ReadonlyArray<string>) =>
   execFileSync("git", args, {
     cwd: folder,
@@ -336,7 +335,6 @@ describe("a Harness's stream that outlives its Turn", () => {
         const sessionId = yield* newSession(client);
         yield* send(client, sessionId, goodbye);
         yield* untilEnded(client, sessionId, 1);
-        // A name is written only once the Session has no open stream.
         yield* client.RenameSession({ sessionId, title: "Farewell" });
         yield* untilSeen(client, () => harness.noted.includes("named Farewell"));
 

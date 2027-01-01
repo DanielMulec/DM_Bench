@@ -225,10 +225,6 @@ const recordedTaskIds = (played: string) =>
       : [],
   );
 
-/**
- * The recording with the second command's end, and the empty set of live tasks after it, at the
- * very time of the first command's end, right after it and before Claude Code's own Turn for it.
- */
 const bothCommandsEndingAtOnce: PlaybackOptions = {
   edit: (lines) => {
     const [first = "", second = ""] = recordedTaskIds(watchAndCommands);
@@ -248,10 +244,6 @@ const bothCommandsEndingAtOnce: PlaybackOptions = {
   },
 };
 
-/**
- * The recording with the watch marked by Claude Code as no activity of its own (`ambient`), in
- * the set of live tasks alone or also where it started.
- */
 const withTheWatchAmbient = (where: "inTheLiveSet" | "alsoAtItsStart"): PlaybackOptions => ({
   edit: (lines) => {
     const [, , watch = ""] = recordedTaskIds(watchAndCommands);
@@ -277,11 +269,6 @@ const withTheWatchAmbient = (where: "inTheLiveSet" | "alsoAtItsStart"): Playback
   },
 });
 
-/**
- * The recording up to the empty set of live tasks inside Claude Code's Turn for the first
- * command, which then never ends: the Agent SDK delivers nothing more and does not answer an
- * interrupt.
- */
 const silentAfterTheLastTaskLeft = (sdk: Playback): AgentSdk => ({
   ...sdk,
   query: (params) =>

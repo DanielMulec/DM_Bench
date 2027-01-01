@@ -131,11 +131,6 @@ const MarkdownBlock = memo(function MarkdownBlock({ markdown }: { readonly markd
   );
 });
 
-/**
- * The text of an answer, drawn from its Markdown; HTML in it passes an allow-list cleaner, and no
- * raw HTML is inserted. While it is `arriving`, Markdown that has only half arrived is drawn as if
- * it were closed.
- */
 export const AnswerText = ({
   text,
   arriving,

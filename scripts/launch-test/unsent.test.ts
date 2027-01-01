@@ -1,7 +1,3 @@
-/**
- * What the launch test does when an answer it asks for is not what it takes, in real Chromium on a
- * page that has the Window's message box and its database.
- */
 import { shellChannelName } from "@dm-bench/core/client";
 import { imagesPath } from "@dm-bench/core/shapes";
 import { KeptDraft, unsentStorage } from "@dm-bench/core/test-unsent";
@@ -83,7 +79,6 @@ const openPage = async (shellAnswer: unknown): Promise<Page> => {
 
 const readRecords = Schema.decodeUnknownSync(Schema.Array(KeptDraft));
 
-/** Every draft in the page's database, once that is deleted, which waits for every use to close. */
 const draftsLeft = async (window: Page) =>
   readRecords(
     await window.evaluate<unknown, typeof unsentStorage>(

@@ -8,7 +8,6 @@ const itemId = (...parts: ReadonlyArray<string>): SessionItemId =>
 
 const blockNamespaceFromBeforeThinking = "text";
 
-/** A text or thinking block's Session Item: by the message and the block's place in it. */
 export const blockItemId = (conversation: string, message: string, block: number): SessionItemId =>
   itemId(blockNamespaceFromBeforeThinking, conversation, message, String(block));
 
@@ -21,11 +20,9 @@ export const todoListItemId = (conversation: string, toolUseId: string): Session
 export const requestItemId = (conversation: string, toolUseId: string): SessionItemId =>
   itemId("request", conversation, toolUseId);
 
-/** A compaction's Session Item: by Claude Code's id of the boundary it wrote. */
 export const compactionItemId = (conversation: string, boundary: string): SessionItemId =>
   itemId("compaction", conversation, boundary);
 
-/** A Background Task's Session Item: by Claude Code's own id of the task. */
 export const taskItemId = (conversation: string, taskId: string): SessionItemId =>
   itemId("task", conversation, taskId);
 

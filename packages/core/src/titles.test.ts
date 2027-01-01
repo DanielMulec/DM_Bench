@@ -4,7 +4,6 @@ import { TestClock } from "effect/testing";
 
 import { beginningOf, madeTitle } from "./titles.ts";
 
-// The title made from a title call that answers `answer` every time, once every try is over.
 const titleFrom = (answer: string) =>
   Effect.gen(function* () {
     const making = yield* Effect.forkChild(
@@ -26,7 +25,6 @@ describe("a made title", () => {
           "  title:\t \u201cLighthouse lens optics\u201d  ",
           "Lighthouse lens optics",
           '"Title: Lighthouse lens optics"',
-          // A label inside the title is part of it.
           "Lighthouse lens optics: Title: a guide",
         ];
 
@@ -56,7 +54,6 @@ describe("a made title", () => {
           "Suggested Title: Listing directory and git log",
           "My short conversation title : Listing directory and git log",
           '"Shell command title: Listing directory and git log"',
-          // Four words before the label are a title of their own words.
           "One two three four title: Listing directory",
           "Subtitle: Listing directory",
           "Title fights in boxing",

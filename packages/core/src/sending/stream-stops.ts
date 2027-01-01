@@ -15,10 +15,6 @@ const noteStop = (stream: StreamState, by: "user" | "deleteOrHost") =>
     }
   });
 
-/**
- * Hands the stop asked of the Turn that runs on the stream, if any, to its Harness Adapter, once. Run
- * under the permit of `taking`.
- */
 export const handStop = (stream: StreamState) =>
   Effect.sync(() => {
     const { turn } = stream;
@@ -41,23 +37,12 @@ const takeBackOnceStopped = (stream: StreamState) =>
       : Effect.void,
   );
 
-/**
- * Asks the Turn that runs on the stream, if any, to stop, under the permit of `taking`: from then on it
- * takes no answer, nor its Harness Adapter a message it has not taken, for which the list of owed work
- * waits no more; `handStop` hands the stop on. The user's closes the open Background Tasks (#95).
- */
 export const askStop = (stream: StreamState, by: "user" | "deleteOrHost") =>
   Effect.uninterruptible(Effect.andThen(noteStop(stream, by), takeBackOnceStopped(stream)));
 
-/** Asks the Turn on the stream to stop for a delete and hands the stop on, in one step. */
 export const stopForDelete = (stream: StreamState) =>
   Effect.andThen(askStop(stream, "deleteOrHost"), handStop(stream));
 
-/**
- * Hands the Host's stop to the Turn on the stream, unless its end is saved already, as
- * `stopForDelete` does: it ends the Harness's work as the user's does, so that the Harness keeps in
- * its conversation that its work was stopped, and the Turn is left to the Host's next start.
- */
 export const stopForHost = (stream: StreamState) =>
   Effect.uninterruptible(
     Effect.andThen(
@@ -68,10 +53,6 @@ export const stopForHost = (stream: StreamState) =>
     ),
   );
 
-/**
- * Has the stream end once no Turn runs on it, also while it is held: at once when none runs.
- * Run under the permit of `taking`.
- */
 export const endStream = (stream: StreamState) =>
   Effect.sync(() => {
     if (stream.phase === "open") {

@@ -6,10 +6,6 @@ import { DatabaseSync } from "node:sqlite";
 
 import { makeSqlClient } from "./sqlite.ts";
 
-/**
- * One step of the data's format. Its id is its place in the numbered list. A step that fails
- * is undone together with its record.
- */
 export interface Migration {
   readonly id: number;
   readonly name: string;
@@ -140,10 +136,6 @@ const migrate = Effect.fnUntraced(function* (
   }
 });
 
-/**
- * The Core's one database file in the Data Folder, opened with the settings it needs, its
- * format brought up to date from the one numbered list of migrations.
- */
 export class Database extends Context.Service<Database, SqlClient.SqlClient>()(
   "dm-bench/core/database/Database",
 ) {

@@ -72,7 +72,6 @@ const agent = item(
   new ToolCall({ tool: "Agent", asked: "Look around", result: null, refused: false }),
 );
 const answer = item("the-answer", 2, new AnswerText({ text: "Done." }));
-// A subagent that reports after the main agent's answer.
 const late = item(
   "a-late-call",
   3,

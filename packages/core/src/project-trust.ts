@@ -4,12 +4,10 @@ import type { HarnessAdapter } from "./harness-contract.ts";
 
 const trustLimit = Duration.millis(1500);
 
-/** Whether Project Trust is on for the Project of a Working Folder. */
 export type ProjectTrustOn = (
   workingFolder: string,
 ) => Effect.Effect<boolean, { readonly message: string }>;
 
-/** Runs an effect beside the caller, in a scope that the Host's stop closes. */
 export type RunBeside = (effect: Effect.Effect<void>) => Effect.Effect<Fiber.Fiber<void>>;
 
 const reasonOf = (cause: Cause.Cause<{ readonly message: string }>): string =>
@@ -51,11 +49,6 @@ const recordWithinLimit = (
   );
 };
 
-/**
- * Runs the operation only while `switchedOn` says Project Trust is on for the folder, and waits
- * `trustLimit` at most for it, run beside the caller, whose end interrupts it without waiting; a
- * failure and a timeout go to the log, and the caller goes on to start the Harness.
- */
 export const recordProjectTrust = (
   adapter: HarnessAdapter,
   workingFolder: string,

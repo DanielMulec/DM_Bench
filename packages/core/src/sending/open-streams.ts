@@ -36,22 +36,12 @@ import {
 import type { AnsweredRequest, StreamState, StreamTurn } from "./stream-state.ts";
 import { tellEachUnconfirmed } from "./unconfirmed-answers.ts";
 
-/**
- * How long the Host waits, when it stops, for its open streams and title calls to stop their
- * Harness, and a delete for the Session's stream, title call and name write to end.
- */
 export const stopGrace = Duration.seconds(10);
 
-/**
- * How long the Host's stop gives its open streams to end once it handed their Turns its stop,
- * out of `stopGrace`: a Harness Adapter ends a stopped Turn within a limited time of its own,
- * and the rest of `stopGrace` goes to closing what is left.
- */
 export const turnsStopWithin = Duration.seconds(6);
 
 const textSaveInterval = Duration.millis(400);
 
-/** Reports `take` takes by themselves, apart from the Turn's own. */
 type NonTurnReport = {
   readonly _tag:
     | "ConversationNamed"
@@ -69,7 +59,6 @@ const passedOver = (report: HarnessReport) =>
 
 export type TurnStarted = Extract<HarnessReport, { readonly _tag: "TurnStarted" }>;
 
-/** What runs a stream is handed by Sending. */
 export interface StreamRun {
   /** Runs a step under the permit of `taking`. */
   readonly whileTaking: <A>(step: Effect.Effect<A>) => Effect.Effect<A>;
@@ -121,11 +110,6 @@ export interface StreamRun {
   readonly planApproved: Effect.Effect<void>;
 }
 
-/**
- * Runs the stream, saving what the Harness Adapter reports into the Turn that runs on it, and what
- * a Background Task reports into the Turn holding it, before it is published (ADR 0022), until it
- * is over (`isOver`) or the Harness Adapter's stream ends.
- */
 export const runStream = (
   stream: StreamState,
   adapter: HarnessAdapter,

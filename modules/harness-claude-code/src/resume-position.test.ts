@@ -67,7 +67,6 @@ describe("the place a later Turn resumes Claude Code's conversation at", () => {
       named.map(([conversation]) => conversation),
       [conversationOf(first) ?? "-"],
     );
-    // Reported once the result came, just before the Turn's end.
     assert.strictEqual(moved[0]?.[1], (ended[0] ?? 0) - 1);
     assert.strictEqual(conversationOf(second), conversationOf(first));
   });

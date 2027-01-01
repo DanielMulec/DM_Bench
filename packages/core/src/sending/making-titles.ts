@@ -48,10 +48,6 @@ const makeTitle = Effect.fnUntraced(function* (
     : Effect.logInfo("The made title was dropped: the title had changed.");
 });
 
-/**
- * Making the one title that replaces the title a Session's first message gave it, beside its Turn. A
- * title changed since, as by a rename, stays; a call that made none is given up, as `madeTitle` says.
- */
 export const makingTitles = (state: SendingState): OwedWorkKind =>
   titles.kind({
     atHostStart: "takenUpAgain",
@@ -60,11 +56,6 @@ export const makingTitles = (state: SendingState): OwedWorkKind =>
       runForThePiece(state, state.titleCalls, sessionId, makeTitle(state, sessionId, piece)),
   });
 
-/**
- * Owes what follows from a message of the user's, in the transaction that saves it: its hand-over,
- * and a title of the Session's where the message gave it its first one and the Harness Adapter makes
- * titles.
- */
 export const oweForMessage =
   (state: SendingState, sessionId: SessionId, message: SessionItemId) =>
   ({ firstTitle }: Saved): Effect.Effect<void> =>

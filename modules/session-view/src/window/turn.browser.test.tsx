@@ -172,7 +172,6 @@ describe("the end of a Turn that failed", () => {
   }
 });
 
-// A Turn that completed after three seconds.
 const completedTurn = new Turn({
   id: TurnId.make("a-turn"),
   conversation: new TurnConversation({

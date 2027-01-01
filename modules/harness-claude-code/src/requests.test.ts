@@ -1,9 +1,3 @@
-/**
- * An ask of Claude Code's about a tool that is given up, or that the Turn's end overtakes, in
- * the step between the moment its tool call's message is read and the moment its Harness
- * Request would open. A real Agent SDK gives no hold on that step, so the tool call's message
- * is read here at a moment the test chooses.
- */
 import type { HarnessReport } from "@dm-bench/core/host";
 import { Allow, SessionItemId } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
@@ -16,10 +10,6 @@ const withdrawn = {
   message: "The request was withdrawn before the user answered.",
 };
 
-/**
- * Claude Code asks about a Write whose tool call's message is read when `read` settles, and
- * `between` runs right after the request's wait saw that message read.
- */
 const askedAsTheToolCallIsRead = async (
   between: (waiting: WaitingRequests, abort: AbortController) => void,
 ) => {

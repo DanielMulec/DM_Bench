@@ -90,10 +90,6 @@ const sameRow = (before: Option.Option<RowInDatabase>, after: RowInDatabase): bo
   before.value.turn_end_reason === after.turn_end_reason &&
   before.value.last_seen === after.last_seen;
 
-/**
- * What a save changed of the Session's row: the row, when it changed, or that the Session is
- * gone, when the save removed it.
- */
 export const rowChangeOf = (
   sessionId: SessionId,
   before: Option.Option<RowInDatabase>,
@@ -122,6 +118,5 @@ export const rowColumns = `sessions.id, sessions.project_id, sessions.title, ses
   ended.id AS turn_ended_id, ended.ended_at AS turn_ended_at,
   ended.end_reason AS turn_end_reason`;
 
-/** A Session's last activity at `now`, later than every Session's last activity so far. */
 export const risingLastActivity = (sql: Database["Service"], now: number) =>
   sql`MAX(${now}, COALESCE((SELECT MAX(last_activity) FROM sessions), -1) + 1)`;

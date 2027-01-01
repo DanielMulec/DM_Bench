@@ -72,9 +72,5 @@ export interface SendingState {
   hostStops: boolean;
 }
 
-/**
- * The Session, unless the Host does not have it or, at the moment this is called, is deleting
- * it, which counts the same.
- */
 export const sessionHere = (state: SendingState, sessionId: SessionId) =>
   state.deletions.has(sessionId) ? Effect.succeedNone : state.projects.session(sessionId);

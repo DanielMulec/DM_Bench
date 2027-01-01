@@ -24,11 +24,9 @@ import {
 } from "./test-support/warm-streams.ts";
 import { sessionWithAnEndedTurn } from "./test-support/sessions.ts";
 
-/** The clock up to `minutes` and `seconds` after the Host's start, where the Host started at 0. */
 const toMinutes = (minutes: number, seconds = 0) =>
   toMillis(Duration.toMillis(Duration.sum(Duration.minutes(minutes), Duration.seconds(seconds))));
 
-/** Runs SQL on the Host's database beside the Host, as something outside DM Bench could. */
 const onTheDatabase = (dataFolder: string, statement: string) =>
   Effect.sync(() => {
     const db = new DatabaseSync(join(dataFolder, databaseFileName));
@@ -39,10 +37,6 @@ const onTheDatabase = (dataFolder: string, statement: string) =>
     }
   });
 
-/**
- * Takes `table` away from the Host's database a minute after a Session's Turn ended, and back at
- * 36 minutes: the stream is open at 35, past its 30 minutes, and at 39:59, and ended at 40.
- */
 const idleWhileTableAway = (table: string) =>
   Effect.gen(function* () {
     const fixture = warmAdapterFixture();
@@ -66,7 +60,6 @@ const idleWhileTableAway = (table: string) =>
     assert.isTrue(beforeTheNextLook);
   });
 
-/** A stream whose Turn ended at the clock's start and that is open, as the sweep reads one. */
 const idleStreamAtTheStart = () =>
   ({
     phase: "open",
@@ -76,10 +69,6 @@ const idleStreamAtTheStart = () =>
     endNow: Deferred.makeUnsafe<void>(),
   }) as const;
 
-/**
- * Sweeps one idle stream up to the look at 15 minutes, with the idle time reading as `reads`
- * gives, one by one, and 15 minutes after them; tells whether the sweep had the stream end.
- */
 const sweptAtFifteen = (reads: ReadonlyArray<IdleTime>) =>
   Effect.gen(function* () {
     const stream = idleStreamAtTheStart();
@@ -101,7 +90,6 @@ describe("the idle sweep's second read", () => {
     "keeps a stream past its time when the idle time reads never right before its end, and ends it when it still reads its time",
     () =>
       Effect.gen(function* () {
-        // The looks at 5, 10 and 15 minutes read 15 at their start; the one at 15 reads again.
         const turnedNever = yield* sweptAtFifteen([15, 15, 15, null]);
         const stillFifteen = yield* sweptAtFifteen([15, 15, 15, 15]);
 
@@ -113,7 +101,6 @@ describe("the idle sweep's second read", () => {
 
 const notAsked = () => assert.fail("The stream asked its Turn for something else.");
 
-/** A Turn as a stream holds it, which counts its saves and ends with the first report it takes. */
 const countedTurn = () => {
   const counted = { saves: 0, ended: false };
   const ended = Deferred.makeUnsafe<void>();

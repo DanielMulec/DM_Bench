@@ -233,11 +233,6 @@ interface SettingsPageProps {
 export const settingsTitleOf = (at: SettingsAt): string =>
   text(at._tag === "Project" ? "frame.projectSettings" : "frame.settings");
 
-/**
- * The Settings page, which the frame sets inside the main area's fault boundary: DM Bench's own
- * settings, or one Project's. A switch shows what the Host reported last, so a change that did
- * not reach the Host leaves it as it was, and the Window's refusal says why.
- */
 export const SettingsPage = ({ atoms, at, project }: SettingsPageProps) => {
   throwWhenListed("settingsPage");
   const close = useAtomSet(atoms.closeSettings);

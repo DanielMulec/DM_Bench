@@ -1,4 +1,3 @@
-/** `modules/harness-claude-code/recordings/README.md` says what each recording covers. */
 export const subagent = "subagent";
 
 export const stoppedTurn = "stopped-turn";
@@ -15,7 +14,6 @@ export const fullAccessWrite = "full-access-write";
 
 export const slashCommands = "slash-commands";
 
-/** The scratch folder's own Slash Command in `slashCommands`. */
 export const foldersOwnCommand = "scratch-greeting";
 
 export const backgroundTaskStopped = "background-task-stopped";

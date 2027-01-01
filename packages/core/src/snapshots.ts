@@ -21,7 +21,6 @@ import { folderOfItsRepository } from "./snapshots/repository.ts";
 
 const snapshotIndexFolder = "snapshot-indexes";
 
-/** Whether a Turn's second Snapshot is worth capturing after its first came to `before`. */
 export const secondIsWorthTrying = (
   before: SnapshotOutcome | null | undefined,
 ): before is SnapshotOutcome =>
@@ -29,7 +28,6 @@ export const secondIsWorthTrying = (
   before !== undefined &&
   (before._tag === "SnapshotTaken" || before.reason === "failed");
 
-/** A Turn of a Session in a Working Folder, whose two Snapshots a list of changes was made of. */
 export interface TurnOfFolder {
   readonly folder: string;
   readonly sessionId: SessionId;
@@ -62,10 +60,6 @@ const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
     return yield* linesBetween(there.folder, turn.before, turn.after, changes);
   });
 
-/**
- * The Snapshots of Working Folders, kept in each Project's own Git repository (ADR 0033).
- * Captures in one folder run one at a time.
- */
 export class Snapshots extends Context.Service<
   Snapshots,
   {

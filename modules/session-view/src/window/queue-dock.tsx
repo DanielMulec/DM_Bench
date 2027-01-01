@@ -37,10 +37,6 @@ const HeldControls = ({
   </span>
 );
 
-/**
- * The Session's Queued Messages, docked right above the message box while one waits or is being
- * saved, in the order the Host takes them. The head of a held queue offers what is done with all of it.
- */
 export const QueueDock = ({
   actions,
   whole,

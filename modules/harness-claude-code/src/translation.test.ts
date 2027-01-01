@@ -1,7 +1,3 @@
-/**
- * The translation of Claude Code's messages where the recordings show no case of their own:
- * real recorded messages, with what a case changes taken out of them.
- */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HarnessReport } from "@dm-bench/core/host";
 import {
@@ -77,10 +73,6 @@ const copyOf = (id: UUID): SDKMessage => ({
   isReplay: true,
 });
 
-/**
- * A Turn that ended so, of whose messages, `ids`, Claude Code has told nothing: a completed one has
- * its first alone, since it would wait for a further one.
- */
 const turnThat = (ends: "completed" | "failed" | "interrupted") => {
   const ids = ends === "completed" ? [randomUUID()] : [randomUUID(), randomUUID()];
   const [first = "", further] = ids;
@@ -96,7 +88,6 @@ const turnThat = (ends: "completed" | "failed" | "interrupted") => {
   return { ids, translation };
 };
 
-/** A next Turn whose message Claude Code has not read, with a failed result given before. */
 const keptBack = () => {
   const id = randomUUID();
   const translation = new Translation(randomUUID(), false, [], () => 0);
@@ -239,7 +230,6 @@ describe("the translation of Claude Code's messages", () => {
       taken.map(([id]): string => id),
       [first?.uuid ?? "", handed?.uuid ?? ""],
     );
-    // Taken before the end of the work that took it.
     assert.isBelow(taken[1]?.[1] ?? Infinity, ends[1] ?? -1);
   });
 
@@ -389,7 +379,6 @@ describe("the translation of Claude Code's messages", () => {
   });
 
   it("closes a tool call whose error result comes after the user's stop as interrupted, and one with no stop before it as failed", () => {
-    // Claude Code answered the Bash call the stop cut short with an error result.
     const messages = queryOf("message-not-taken", "first");
     const toolResultAt = messages.findIndex(holdsToolResult);
     const stoppedTranslation = new Translation("a-message", false, [], () => 0);
@@ -566,7 +555,6 @@ describe("the detail of a permission Claude Code asks for", () => {
   });
 
   it("cuts a huge detail at its limit with a mark, never inside a character of two code units", () => {
-    // An emoji takes two code units; one would straddle the cut.
     const command = `${"a".repeat(detailLimit - 3)}${"😀".repeat(5000)}`;
 
     const { opened } = permissionAsked({ tool: "Bash", input: { command } });
@@ -745,10 +733,6 @@ const heapInMegabytes = (): number => {
   return process.memoryUsage().heapUsed / 1024 / 1024;
 };
 
-/**
- * The messages of the Turn of `message`, whose 10 tool calls, of a tool that starts no task and of
- * one that can in turn, are each asked and answered `text`.
- */
 const turnOfToolCalls = (message: string, text: () => string): ReadonlyArray<SDKMessage> => {
   const messages = queryOf("tool-calls", "first");
   const init = messages.find((message) => message.type === "system" && message.subtype === "init");

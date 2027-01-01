@@ -1,4 +1,3 @@
-/** Time passes on the test clock only, apart from the connection's pings and `git`. */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { databaseFileName, startHost } from "@dm-bench/core/host";
@@ -165,8 +164,6 @@ const wholeOf = (client: HostClient, sessionId: SessionId) =>
 
 const endOf = (update: SessionUpdate) => update.turns[0]?.end ?? null;
 
-// A sleep for `millis` that began at this instant, as a lock retry's does; the Turn's own
-// sleeps, seen before, do not count even when they fall due as soon.
 const sleepBegunFor = (seen: Set<unknown>, millis: number) =>
   TestClock.testClockWith((clock) =>
     Effect.sync(() => {
@@ -787,7 +784,6 @@ describe("Project Trust for Claude Code", () => {
   });
 });
 
-/** An Agent SDK that notes the keys recorded in the file as each query and each start-up begin. */
 const sdkThatNotesTrust = (file: string) => {
   const played = replayRecording(recording);
   const atQueries: Array<ReadonlyArray<string>> = [];
@@ -811,7 +807,6 @@ const sdkThatNotesTrust = (file: string) => {
 
 type Noted = ReturnType<typeof sdkThatNotesTrust>;
 
-/** A Turn in the folder to its end, with the keys recorded as its query began. */
 const noteATurnIn = Effect.fnUntraced(function* (client: HostClient, noted: Noted, folder: string) {
   const before = noted.atQueries.length;
   const sessionId = yield* sendIn(client, folder);

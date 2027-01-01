@@ -96,10 +96,6 @@ const withChange = (
   };
 };
 
-/**
- * What the Session is set to as its Turn starts, or a message is sent into its running Turn; read
- * under the permit of `taking`, no change crosses it.
- */
 export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
   Effect.flatMap(
     state.settings.settledNow(sessionId),
@@ -109,11 +105,6 @@ export const settingsForTurn = (state: SendingState, sessionId: SessionId) =>
     }),
   );
 
-/**
- * What a Queued Message's Turn is to run with, also where the Harness cannot (`whyNotRunnable`): the
- * picks and Plan it was sent with, in the Permission Mode the Session is told to be set to now, with
- * what is declared at that moment; none for a Session that is gone. Read under the permit of `taking`.
- */
 export const settingsForQueued = (
   state: SendingState,
   sessionId: SessionId,
@@ -127,7 +118,6 @@ export const settingsForQueued = (
     })),
   );
 
-/** Why the Harness cannot run a Queued Message's Turn as it is set, or undefined where it can. */
 export const whyNotRunnable = (
   { permissionMode, picks, plan }: SessionSettings,
   now: Declarations,
@@ -157,11 +147,6 @@ const checkAndSave = Effect.fnUntraced(function* (
   }
 });
 
-/**
- * Checks the change and saves it, uninterruptibly once checked, also while a Turn runs, which goes
- * on with what it started with. It ends no stream: the next message asks the Harness Adapter
- * whether the open stream takes it.
- */
 export const takeSettings = (state: SendingState, change: ChangeOfSession) =>
   state.receipts.once(settingsRequest(change), (keep) =>
     state.taking.withPermit(Effect.uninterruptible(checkAndSave(state, change, keep))),

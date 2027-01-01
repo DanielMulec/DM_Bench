@@ -39,10 +39,6 @@ const PickRow = Schema.Struct({ option: Schema.String, value: Schema.String });
 const settledOf = (declared: Declarations, settings: SessionSettings, revision: number) =>
   new SettingsOfSession({ ...declared.settle(settings), revision });
 
-/**
- * A save of a Session's settings, a new declaration of the Harness in a Working Folder, which
- * every Session there shows, or that a Session was deleted.
- */
 type Published =
   | {
       readonly _tag: "Saved";
@@ -58,11 +54,6 @@ type Published =
     }
   | { readonly _tag: "Gone"; readonly sessionId: SessionId };
 
-/**
- * What each Session is set to, kept with the Session but no part of its Session Record, and what
- * the Harness declares per Working Folder: asked once a run per folder, replaced by each Turn's
- * answer there. Saves and declarations are told one at a time, in the order they were kept.
- */
 export class Settings extends Context.Service<
   Settings,
   {

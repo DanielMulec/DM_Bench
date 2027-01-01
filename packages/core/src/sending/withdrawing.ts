@@ -8,10 +8,6 @@ import type { OpenStream, StreamState } from "./stream-state.ts";
 import { askStop, endStream } from "./stream-stops.ts";
 import { stoppedBeforeTheHarness } from "./turn-ends.ts";
 
-/**
- * Follows `dropContinuation`, once that is saved: the wait of what was dropped ends, for its time or for a
- * place to start, and no stream is waited for.
- */
 export const onceContinuationDropped = (
   { owedWork, startPlaces }: Pick<SendingState, "owedWork" | "startPlaces">,
   sessionId: SessionId,
@@ -30,21 +26,12 @@ const endContinuation = Effect.fnUntraced(function* (open: OpenStream) {
   yield* endStream(open);
 });
 
-/**
- * Ends the Session's continuation, with its stream, where no Harness has its message yet: one of the
- * user's takes its place, as in T3 Code, where a newer run drops it (#108). Run under the permit of `taking`.
- */
 export const endUnhandedContinuation = ({ streams }: SendingState, sessionId: SessionId) =>
   Effect.suspend(() => {
     const open = streams.get(sessionId);
     return open !== undefined && isUnhandedContinuation(open) ? endContinuation(open) : Effect.void;
   });
 
-/**
- * Runs `save`, which saves that the Harness never read the message that started the stream's Turn. Where
- * that is a continuation's and going on is switched off by then, the same save takes the continuation off
- * the list: its Turn goes to no other stream, and runs on its own until that or a stop ends it.
- */
 export const savedAsNeverRead = Effect.fnUntraced(function* (
   state: SendingState,
   stream: StreamState,
@@ -86,11 +73,6 @@ const switchGoingOnOff = Effect.fnUntraced(function* (
   }
 });
 
-/**
- * Changes DM Bench's own settings as `Sending.changeBenchSettings` promises. The switch, on or off, is one
- * step with every hand-over and every report of a message never read, under the permit of `taking`, so
- * that each of them comes wholly before it or wholly after it.
- */
 export const changeBenchSettings = (state: SendingState, change: BenchSettingsChange) => {
   if (change.continueCutTurns === undefined) {
     return state.benchSettings.change(change);

@@ -7,7 +7,6 @@ import { assertPlaceableIn, placeCopy } from "./placing.ts";
 import type { Placing, PlacingSteps } from "./placing.ts";
 import { versionOfPackage, versionStamp } from "./version-stamp.ts";
 
-/** The steps of an install that start programs of their own. */
 export interface InstallSteps extends PlacingSteps {
   readonly build: (builtApp: string) => Promise<void>;
   /** Packages the built app as `DM Bench.app` into the output folder, under the version. */
@@ -140,7 +139,6 @@ const removeRunFolder = (runFolder: string, say: (line: string) => void): void =
   }
 };
 
-/** A step that fails ends the install with the install folder as it was. */
 export const installCopy = async (request: InstallRequest): Promise<InstallOutcome> => {
   const { checkout, installDir, say, scratch, steps, stopReason } = request;
   let version: string;

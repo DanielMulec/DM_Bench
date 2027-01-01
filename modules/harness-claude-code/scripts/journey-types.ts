@@ -14,11 +14,6 @@ import type { Duration, Effect } from "effect";
 
 import type { ProcessIdentity } from "./processes.ts";
 
-/**
- * How the journey answers a Harness Request; `pick` picks each question's first options, `stop`
- * stops the Turn and `stopTask` the Background Task whose subagent asked, as Stop on its card
- * does.
- */
 export type RequestReply =
   | "allow"
   | "allowForSession"
@@ -29,7 +24,6 @@ export type RequestReply =
   | "stop"
   | "stopTask";
 
-/** What the journey hands what it does between the first Turn and the second. */
 export interface BetweenTurns {
   readonly client: HostClient;
   readonly sessionId: SessionId;
@@ -153,7 +147,6 @@ export interface JourneyResult {
   readonly deleted: DeleteSeen | undefined;
 }
 
-/** What the journey saw of a delete while the last answer streamed. */
 export interface DeleteSeen {
   /** The `claude` processes seen as the delete was asked. */
   readonly runningAtDelete: ReadonlyArray<ProcessIdentity>;

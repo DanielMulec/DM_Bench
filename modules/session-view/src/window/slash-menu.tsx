@@ -152,9 +152,6 @@ export interface SlashMenu {
   readonly onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
 }
 
-/**
- * The menu of the Slash Commands the Harness declares, which sends nothing itself.
- */
 export const useSlashMenu = ({
   commands,
   draft,

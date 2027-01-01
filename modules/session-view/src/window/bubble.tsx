@@ -4,14 +4,8 @@ import { Bubble as BubbleShape, BubbleContent } from "@dm-bench/ui/bubble";
 import { Message, MessageContent } from "@dm-bench/ui/message";
 import type { ReactNode } from "react";
 
-/** Only `notSent` says anything of a message's delivery; one in doubt says nothing, as in Orca (#99). */
 type BubbleState = "sending" | "saved" | "notSent";
 
-/**
- * A message of the user's, with a line under it where it was not sent or went into a Turn. A
- * message that begins with a Slash Command is set in the monospace font, and one without text, or
- * with whitespace alone, has no bubble, only its `images`.
- */
 export const Bubble = ({
   id,
   state,

@@ -25,7 +25,6 @@ import type {
   QueueNotChanged,
 } from "../client.ts";
 
-/** A Stop that was not carried out, and what it was to end. */
 export type UndoneStop =
   | {
       readonly _tag: "NotStopped";
@@ -36,7 +35,6 @@ export type UndoneStop =
     }
   | { readonly _tag: "TaskNotStopped"; readonly itemIds: ReadonlyArray<SessionItemId> };
 
-/** What was asked of one Queued Message. */
 export type QueuedChange = { readonly id: QueuedMessageId } & (
   | { readonly _tag: "Remove" }
   | {
@@ -52,7 +50,6 @@ export type QueuedChange = { readonly id: QueuedMessageId } & (
     }
 );
 
-/** A Client Request of the message box or of a request card that was not carried out, and why. */
 export type FailedRequest =
   | { readonly _tag: "NotSent"; readonly why: NotSent }
   | { readonly _tag: "NotAnswered"; readonly why: NotAnswered; readonly itemId: SessionItemId }
@@ -66,7 +63,6 @@ export type FailedRequest =
     }
   | { readonly _tag: "QueueNotResumed"; readonly why: QueueNotChanged };
 
-/** What a request failed with, or that it never came to an answer. */
 export const failureOrNotReached = <E>(
   exit: Exit.Failure<unknown, E>,
 ): E | { readonly _tag: "NotReached"; readonly detail: string } => {
@@ -211,11 +207,6 @@ const isUndone = (
   }
 };
 
-/**
- * Whether a refusal still holds: until the Window holds its Turn, tasks or request ended, and for the
- * Turn's mode also until it holds settings and the Session Record as late as the Host compared, or later,
- * on the Turn's mode. A request with a lost answer holds until the Session Record shows it done.
- */
 export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean => {
   if (failed.why._tag === "NotAllAnswered") {
     const { ids } = failed.why;
@@ -250,10 +241,6 @@ export const stillHolds = (failed: FailedRequest, now: RefusalGrounds): boolean 
   }
 };
 
-/**
- * The last request of the message box or of a request card that failed, until what it says holds no
- * more. Why a message was not sent is told by its atom, also of one sent before this view was drawn.
- */
 export const useFailedRequest = (
   notSentAtom: Atom.Writable<NotSent | undefined>,
   now: RefusalGrounds,
@@ -278,7 +265,6 @@ export const useFailedRequest = (
   return [last.failed, setFailed] as const;
 };
 
-/** What the session view says of a Client Request that was not carried out. */
 export const failedRequestText = (failed: FailedRequest): string => {
   const refusal = refusalText(failed);
   if (refusal !== undefined) {

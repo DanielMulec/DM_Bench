@@ -1,19 +1,11 @@
 import { Option, Schema } from "effect";
 
-/**
- * The most of a detail a permission holds, in UTF-16 code units: a notebook cell or a command
- * can be long, and the request travels to every Client and is saved in the Session Record.
- */
 export const detailLimit = 10_000;
 
 const cutMark = "\n…";
 
 const endsInFirstHalfOfTwoUnitCharacter = /[\uD800-\uDBFF]$/;
 
-/**
- * The text cut to `limit` code units, the mark that it was cut among them, never between the
- * two halves of a character that takes two code units.
- */
 export const cutText = (text: string, limit: number, mark: string): string => {
   if (text.length <= limit) {
     return text;
@@ -48,11 +40,6 @@ const uncappedDetail = (tool: string, input: unknown): string | null => {
   }
 };
 
-/**
- * What the tool call Claude Code asks about will do, from its input, cut short when long; null
- * for any other tool, an input of another shape, and nothing to show. A file write or edit
- * shows its change to the file instead (`fileChangeOf`).
- */
 export const permissionDetailOf = (tool: string, input: unknown): string | null => {
   const detail = uncappedDetail(tool, input);
   return detail === null || detail === "" ? null : cutText(detail, detailLimit, cutMark);

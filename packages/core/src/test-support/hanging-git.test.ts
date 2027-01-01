@@ -16,10 +16,8 @@ import { throwawayDataFolder } from "./warm-streams.ts";
 
 type Repository = Effect.Success<ReturnType<typeof repositoryWithAGitThatHangs>>;
 
-// Above the largest process id of macOS and of Linux.
 const idOfNoProcess = 2 ** 31 - 1;
 
-/** The stand-in's `git status`, started as a Host does, in a process group of its own, and how it ends. */
 const launched = ({ folder, gitProgram }: Pick<Repository, "folder" | "gitProgram">) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -103,11 +101,9 @@ describe("the git that hangs", () => {
   );
 });
 
-/** The watchers of this process, of which one that was closed goes a moment later. */
 const watchers = () =>
   process.getActiveResourcesInfo().filter((resource) => resource === "FSEventWrap").length;
 
-/** A read of the disk, for whose answer the event loop waits, and closes meanwhile what was closed. */
 const aTurnOfTheEventLoop = Effect.promise(() => stat(process.cwd()));
 
 const untilWatching = (count: number) =>

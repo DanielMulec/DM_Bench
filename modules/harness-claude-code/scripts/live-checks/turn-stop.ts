@@ -34,19 +34,16 @@ const killedByTheLatest = [processGrace, afterTheKill, goneLookedForEvery].reduc
   stopLimit,
 );
 
-/** What the journey saw `quietWaitAfterTheStop` after the stopped Turn's processes were gone. */
 interface AfterTheStop {
   readonly inWorkingFolder: ReadonlyArray<string>;
   readonly claudeRunning: ReadonlyArray<ProcessIdentity>;
 }
 
-/** The journey's result, with what it saw after the quiet wait; undefined if it never got there. */
 export interface TurnStopRun {
   readonly result: JourneyResult;
   readonly afterTheStop: AfterTheStop | undefined;
 }
 
-/** Runs the journey of a Turn stopped while its command runs in the background, then a message. */
 export const liveTurnStop = Effect.fnUntraced(function* (sdk: AgentSdk) {
   let afterTheStop: AfterTheStop | undefined;
   const options: JourneyOptions = {
@@ -68,7 +65,6 @@ export const liveTurnStop = Effect.fnUntraced(function* (sdk: AgentSdk) {
   return { result, afterTheStop } satisfies TurnStopRun;
 });
 
-/** Logs what the journey saw of the processes and the Working Folder. */
 export const logTurnStop = Effect.fnUntraced(function* ({ result, afterTheStop }: TurnStopRun) {
   yield* Console.log(`Running when stopped: ${JSON.stringify(result.runningWhenStopped)}`);
   yield* Console.log(

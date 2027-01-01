@@ -6,11 +6,6 @@ import { ChangesUnavailable, SessionNotFound } from "./shapes.ts";
 import type { SessionId, TurnId } from "./shapes.ts";
 import { Snapshots } from "./snapshots.ts";
 
-/**
- * Answers the list of a Turn's changes with the lines of each file it holds, between its two
- * Snapshots in its Session's Working Folder. A Turn the Session does not hold, and one without both
- * Snapshots or a list, has no changes available.
- */
 export const makeChangeLines = Effect.gen(function* () {
   const projects = yield* Projects;
   const records = yield* SessionRecords;

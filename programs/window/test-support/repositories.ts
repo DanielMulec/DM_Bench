@@ -154,7 +154,6 @@ const unmakeRepository = (folder: string) => {
   rmSync(join(folder, ".git"), { recursive: true });
 };
 
-/** Removes every repository and folder made for the page of that Vitest session. */
 export const endRepositories = (sessionId: string): void => {
   for (const [folder, madeBy] of made) {
     if (madeBy === sessionId) {
@@ -164,7 +163,6 @@ export const endRepositories = (sessionId: string): void => {
   }
 };
 
-/** The browser commands for the repositories of the Window's journeys. */
 export const repositoryCommands = {
   makeRepository: (page: TestPage, files: Readonly<Record<string, string>>, name?: string) =>
     makeRepository(page, files, name),

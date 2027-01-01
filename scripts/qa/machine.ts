@@ -18,7 +18,6 @@ const MachineState = Schema.Struct({
   temporary: Schema.Record(Schema.String, Schema.Array(Schema.String)),
 });
 
-/** What of a Mac a QA run may leave changed, as it is at one moment. */
 export type MachineState = typeof MachineState.Type;
 
 export const readMachineState = Schema.decodeUnknownSync(Schema.fromJsonString(MachineState));
@@ -26,13 +25,11 @@ export const readMachineState = Schema.decodeUnknownSync(Schema.fromJsonString(M
 const harnessItself = new RegExp(String.raw`^(?:\S*/)?(?:${harnessNames.join("|")})(?:\s|$)`, "u");
 const ownParts = /\/(?:Electron|DM Bench[^/]*)\.app\/|\/programs\/host\/src\/main\.ts/u;
 
-/** Whether a run starts such a process: a Harness, or the Shell or the Host of a DM Bench. */
 export const isOfARun = ({ command }: Pick<SeenProcess, "command">): boolean =>
   harnessItself.test(command) || ownParts.test(command);
 
 const soloLock = "dm-bench-check.lock";
 
-/** Whether a temporary file or folder is named as those of DM Bench's tests and runs are. */
 export const isTemporaryOfARun = (name: string): boolean =>
   /^dm-?bench-/u.test(name) && !name.startsWith(soloLock);
 
@@ -52,7 +49,6 @@ export const machineStateNow = async (): Promise<MachineState> => ({
   temporary: temporaryNow([...new Set([tmpdir(), "/tmp"])]),
 });
 
-/** One line for each process, temporary file and Harness's file that came since `before`. */
 export const leftSince = async (before: MachineState): Promise<ReadonlyArray<string>> => {
   const known = new Set(before.processes);
   const processes = (await processesNow()).filter((each) => !known.has(identityOf(each)));

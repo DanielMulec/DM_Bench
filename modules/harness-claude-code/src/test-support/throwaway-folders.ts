@@ -20,10 +20,6 @@ const testsGitEnvironment = {
   GIT_COMMITTER_EMAIL: "someone@example.com",
 };
 
-/**
- * Runs the test's own `git`, which names no repository of the program that runs the tests, as a hook
- * that runs them would, and reads neither the user's nor the system's settings.
- */
 export const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
   execFileSync("git", args, {
     cwd: folder,

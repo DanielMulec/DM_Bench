@@ -13,12 +13,10 @@ const Mutation = Schema.Struct({
   new: Schema.String,
 });
 
-/** One way to break a file: `old`, which stands in it exactly once, becomes `new`. */
 export type Mutation = typeof Mutation.Type;
 
 const decode = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.NonEmptyArray(Mutation)));
 
-/** The mutations of a list; throws where it has another shape or none. */
 export const readMutations = (list: string): ReadonlyArray<Mutation> =>
   decode(readFileSync(list, "utf8"));
 
@@ -66,7 +64,6 @@ const bytesToBreak = ({ file, new: changed, old }: Mutation, root: string) => {
 const reasonOf = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
-/** Why mutations cannot be made in the files under `root`, a line for each such one. */
 export const problemsOf = (
   mutations: ReadonlyArray<Mutation>,
   root: string,
@@ -106,11 +103,6 @@ const breakUnderGuard = async (mutation: Mutation, root: string) => {
   return { path, before, guard };
 };
 
-/**
- * Runs the tests with the mutation in place and puts the file back however that ends. One that can no
- * longer be made is an ERROR, told to `tell`. Throws where the file could not be put back: its guard
- * does that once this process has ended.
- */
 export const tryMutation = async (
   mutation: Mutation,
   root: string,

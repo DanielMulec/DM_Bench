@@ -86,11 +86,8 @@ const serve = (id: string, images: StoredImages["Service"]) =>
     }),
   );
 
-/**
- * The path of a request as the Client wrote it, before any `..` is resolved, without its query,
- * also where the Client wrote its target whole, with a scheme and a host
- * (https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2).
- */
+// A request can name its target whole, with a scheme and a host:
+// https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2
 export const pathAsWritten = (request: HttpServerRequest.HttpServerRequest): string => {
   const target = NodeHttpServerRequest.toIncomingMessage(request).url ?? request.url;
   return target.replace(/^https?:\/\/[^/?#]*/iu, "").split("?")[0] ?? "";
@@ -99,11 +96,6 @@ export const pathAsWritten = (request: HttpServerRequest.HttpServerRequest): str
 export const isImagesPath = (pathname: string): boolean =>
   pathname === imagesPath || pathname.startsWith(`${imagesPath}/`);
 
-/**
- * Answers `POST /images`, which stores the body and answers its id, type and size, and `GET
- * /images/<id>`; each is refused without valid access in `accessHeader` before anything is read or
- * written, a preflight needs none, and a path that is not an id the Host made is no such image.
- */
 export const answerImages = (
   request: HttpServerRequest.HttpServerRequest,
   pathname: string,

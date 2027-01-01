@@ -155,11 +155,6 @@ const AnsweredPlan = ({ approval }: { readonly approval: PlanApproval }) => {
   );
 };
 
-/**
- * A question or a plan the user answered, as it stays in the conversation, with the task of
- * the subagent that asked when `subagentTask` names one. A permission, or an item that is no
- * Harness Request, draws nothing.
- */
 export const DecisionView = ({ item, subagentTask }: Omit<KeptItem, "rows">) => {
   if (item.content._tag !== "HarnessRequest" || item.content.request._tag === "Permission") {
     return null;

@@ -42,7 +42,6 @@ const permissionNoStandingRule = "permission-no-standing-rule";
 const answersAndKindsIn = ({ items }: { readonly items: ReadonlyArray<SessionItem> }) =>
   items.map(({ content }) => (content._tag === "AnswerText" ? content.text : content._tag));
 
-/** The answers on a request's card, Stop aside, as they stand from left to right. */
 const answersOn = (card: Locator) =>
   card
     .getByRole("button")
@@ -67,7 +66,6 @@ describe("a Harness Request in the session view", () => {
       .toBeVisible();
     await expect.element(card.getByText("/scratch/work/notes.txt", { exact: true })).toBeVisible();
     await expect.element(messageBoxIn(window)).not.toBeInTheDocument();
-    // Nothing goes on while the request waits.
     const waiting = await playUntil(requestWaiting);
     expect(turnEnded(waiting)).toBe(false);
     const asked = toolCallIn(waiting.items, "Write");
@@ -187,9 +185,6 @@ describe("a Harness Request in the session view", () => {
       280,
     );
     await sendIn(window, await commands.recordedMessage(permissionAllowed));
-    // The user scrolls up while the Turn still runs, long before the request opens: once the
-    // message is saved, and while the Host's clock stands still, the list is taller than it
-    // shows and stands at its end.
     const beforeRequest = await playUntil(
       (saved) =>
         saved.items.some((item) => item.content._tag === "UserMessage") || requestWaiting(saved),
@@ -285,9 +280,6 @@ describe("a Harness Request in the session view", () => {
   });
 });
 
-// The recordings of a question with three questions under Full access, answered; of plans
-// approved under "Accept edits" and under Full access; of a plan sent back to keep planning,
-// and stopped when it came again.
 const questionAnswered = "question-answered";
 
 const planApprovedAcceptEdits = "plan-approved-accept-edits";
@@ -310,7 +302,6 @@ const decisionIn = (window: FrameLocator, name: string) =>
 const openRequestIn = (saved: { readonly items: ReadonlyArray<SessionItem> }) =>
   requestsIn(saved).find((item) => item.closing === null);
 
-/** A Session in the Window whose Host stopped and started again while its Turn waited on a question. */
 const questionLeftOpen = async () => {
   const opened = await sessionInWindow({ recording: questionAnswered });
   const { host, playUntil, window } = opened;
@@ -348,7 +339,6 @@ describe("questions and plan approvals in the session view", () => {
     await next.click();
     await expect.element(numbered("1")).toBeVisible();
     await expect.poll(marked).toBe(2);
-    // Nothing goes on while the request waits, also under Full access.
     expect(turnEnded(await playUntil(requestWaiting))).toBe(false);
 
     await optionIn(window, "Coffee", "radio").click();
@@ -369,7 +359,6 @@ describe("questions and plan approvals in the session view", () => {
     await optionIn(window, "Mug", "radio").click();
     await ownAnswerIn(window, "Which cup would you like?").fill("A tall glass");
     await expect.element(optionIn(window, "Mug", "radio")).not.toBeChecked();
-    // Previous goes back with the answers given kept; words of whitespace alone are no answer.
     await buttonIn(window, "session.request.previous").click();
     await expect.element(optionIn(window, "Cake", "checkbox")).toBeChecked();
     await buttonIn(window, "session.request.previous").click();
@@ -687,7 +676,6 @@ describe("questions and plan approvals in the session view", () => {
     await sendIn(window, await commands.recordedMessage(planApprovedFullAccess));
     await playUntil(requestWaiting);
     await expect.element(requestCardIn(window)).toBeVisible();
-    // Under Full access too, the plan waits for the user.
     expect(turnEnded(await playUntil(requestWaiting))).toBe(false);
 
     await reload();

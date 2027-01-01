@@ -7,7 +7,6 @@ import type { AnsweredRequest, StreamState } from "./stream-state.ts";
 const withoutEmptyWords = (words: string | null): string | null =>
   words !== null && words.trim().length === 0 ? null : words;
 
-/** The answer with words that say nothing taken as no words. */
 export const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
   switch (answer._tag) {
     case "Deny":
@@ -21,11 +20,9 @@ export const tidiedAnswer = (answer: RequestAnswer): RequestAnswer => {
 
 const equalAnswers = Schema.toEquivalence(RequestAnswer);
 
-/** Whether two answers are the same once tidied. */
 export const sameAnswer = (one: RequestAnswer, other: RequestAnswer): boolean =>
   equalAnswers(tidiedAnswer(one), tidiedAnswer(other));
 
-/** Whether the report closes its Harness Request with another answer than the user gave, or none. */
 export const contradicts = (
   { closing, content }: ItemReported,
   given: RequestAnswer | null,
@@ -42,10 +39,6 @@ const unconfirmedIdOf = (request: SessionItemId): SessionItemId =>
 
 // The answer stays and the request stays closed, as in both apps; Orca hands it over once and then
 // writes a line (#102).
-/**
- * Saves into the Turn that holds the Harness Request, once, that the Harness did not confirm the
- * answer, unless the Host stops, which cuts what waited for it. Run under the permit of `taking`.
- */
 export const tellUnconfirmed = (
   stream: Pick<StreamState, "unconfirmed">,
   request: SessionItemId,
@@ -66,7 +59,6 @@ export const tellUnconfirmed = (
         });
   });
 
-/** As `tellUnconfirmed`, of every answer still waited for that `is` tells, as what asked for it is over. */
 export const tellEachUnconfirmed = (
   stream: Pick<StreamState, "unconfirmed">,
   is: (given: AnsweredRequest) => boolean,

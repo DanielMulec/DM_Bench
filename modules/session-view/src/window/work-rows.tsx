@@ -37,7 +37,6 @@ import { AnswerUnconfirmedLine } from "./quiet-notices.tsx";
 import { TaskRow } from "./task-row.tsx";
 import { TodoListRow } from "./todo-list-row.tsx";
 
-/** The text of an answer, or of the work between steps, a subagent's muted. */
 export const AnswerTextItem = ({
   item,
   between = false,
@@ -365,10 +364,6 @@ const Row = ({ row, sentInto }: { readonly row: WorkRow; readonly sentInto: stri
   }
 };
 
-/**
- * A message the user sent into the Turn, as a bubble where it was sent, with its images above
- * it and a line that says so.
- */
 export const SentInto = ({
   item,
   caption,
@@ -387,7 +382,6 @@ export const SentInto = ({
     </Bubble>
   ) : null;
 
-/** A Background Task's subagent's own rows, on its card; nothing while it has none. */
 export const SubagentWork = ({
   rows,
   sentInto,
@@ -396,7 +390,6 @@ export const SubagentWork = ({
   readonly sentInto: string;
 }) => (rows.length === 0 ? null : <WorkRows rows={rows} sentInto={sentInto} />);
 
-/** The rows of a Turn's work, each with its `subagent` rows under it, marked as the subagent's. */
 export const WorkRows = ({
   rows,
   sentInto,

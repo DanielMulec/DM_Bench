@@ -78,7 +78,6 @@ import {
 import { until, untilHolds, untilWhole } from "../test-support/waits.ts";
 import { deleteRequest, messageRequest } from "./client-requests.ts";
 
-/** Sending as the Host builds it, with no connection before it, until `stop` stops it as the Host does. */
 const liveSending = Effect.fnUntraced(function* (...on: Parameters<typeof servicesOn>) {
   const run = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(run, Exit.void));
@@ -150,7 +149,6 @@ const offersForSession = (dataFolder: string) =>
       .get(turnRequestId),
   )?.["offers"] === 1;
 
-/** Notes with each Receipt saved from now on what the item holds in that same transaction. */
 const noteAtEachReceipt = (dataFolder: string, item: SessionItemId, itemValueSql: string) =>
   inDatabase(dataFolder, (db) =>
     db.exec(`CREATE TABLE noted (outcome TEXT, held);
@@ -167,11 +165,6 @@ const notedIn = (dataFolder: string) =>
       .map((row) => [row["outcome"], row["held"]]),
   );
 
-/**
- * A Harness's first answer, given at `answer`, which tells whether the fiber that keeps its
- * declarations had ended when a fiber it forked with the answer ran. It does not tell what a fiber
- * that had not ended waited for: the test compares one with the permit free and one with it held.
- */
 const installing = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const answers = yield* Deferred.make<void>();
@@ -216,7 +209,6 @@ const sendingWithTwoSessions = Effect.gen(function* () {
   };
 });
 
-/** Runs `run` and tells at which permits it, and the fibers it started, wait. */
 const notingItsPermits = <A, E>(run: Effect.Effect<A, E>) => {
   const waiting = new Map<object, object>();
   return {
@@ -237,20 +229,14 @@ const notingItsPermits = <A, E>(run: Effect.Effect<A, E>) => {
   };
 };
 
-/** An answer to `subagentsQuestionId`. */
 const colour = (label: string) =>
   new QuestionAnswers({ answers: [new PickedOptions({ labels: [label] })] });
 
-/** An answer to `questionId`. */
 const blueAnd = (file: string) =>
   new QuestionAnswers({
     answers: [new PickedOptions({ labels: ["Blue"] }), new PickedOptions({ labels: [file] })],
   });
 
-/**
- * A Session whose Turn asks `asks` and is stopped by the user, which its Harness tells nothing of, on a
- * Host that then stops, and waits for another Session's Turn until `letTheHostStop` moves the clock.
- */
 const stoppedByTheUserThenTheHost = Effect.fnUntraced(function* (
   asks: string,
   request: SessionItemId,
@@ -272,7 +258,6 @@ const stoppedByTheUserThenTheHost = Effect.fnUntraced(function* (
 
   const noSession = SessionId.make("none");
   const stopping = yield* Effect.forkChild(stop);
-  // A Host that does not stop refuses it as sent to no Session of its own.
   yield* untilSaved(
     Effect.map(Effect.exit(say(noSession, "Hello.")), refusalOf),
     (refusal) => refusal === "hostStopping",
@@ -283,7 +268,6 @@ const stoppedByTheUserThenTheHost = Effect.fnUntraced(function* (
 });
 
 describe("a request taken by the Host", () => {
-  // The Host's stop closes its connections before this, so a Client is not told the refusal.
   it.effect("while the Host stops keeps no Receipt, and is taken at the next start", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;
@@ -572,8 +556,6 @@ describe("a request taken by the Host", () => {
         const requestId = newRequestId();
         const request = { requestId, sessionId, itemId };
 
-        // The hand-over keeps the permit of `taking`, for which the stream's end, the Host's stop and the
-        // answer then wait in this order. The stop takes the message back, which the Harness never reads.
         held.add(other);
         yield* say(other, "Read this later.");
         yield* Deferred.await(handing);
@@ -667,7 +649,6 @@ describe("a request taken by the Host", () => {
       yield* Queue.offer(fixture.control, "offersNoAllowForSession");
       yield* until(() => fixture.seen.emittedReportTags.length > emittedBefore);
       yield* onItsWay(client, Effect.void);
-      // The answer's look for its Receipt goes ahead, and the read before the withdrawal's save.
       yield* holding.letOneThrough;
       const lookedUp = [offersForSession(dataFolder), refusing.pollUnsafe()];
       yield* holding.letOneThrough;
@@ -690,8 +671,6 @@ describe("a request taken by the Host", () => {
     }),
   );
 
-  // However far the answer has come as its offer is withdrawn: a check of the offer in any step
-  // before the transaction that saves the Receipt would accept it at the step after.
   for (const steps of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
     it.effect(
       `as an answer accepted only while it is offered, withdrawn at its step ${steps}`,
@@ -733,7 +712,6 @@ describe("a request taken by the Host", () => {
               ? { kept: [["accepted", 1]], inputs: ["AnswerRequest", "StopTurn"] }
               : { kept: [["refused", 0]], inputs: ["StopTurn"] },
           );
-          // Its first steps look for its Receipt, and by the last it is through.
           if (steps === 0 || steps === 8) {
             assert.strictEqual(refusalOf(answered), steps === 0 ? "answerNotOffered" : undefined);
           }
@@ -776,7 +754,6 @@ describe("a request taken by the Host", () => {
       }),
   );
 
-  /** The answer to a permission, `steps` of it done as the Harness gives the request up. */
   const answeredAsItIsGivenUp = Effect.fnUntraced(function* (steps: number) {
     const fixture = warmAdapterFixture();
     const { client, database } = yield* hostWithItsDatabase(fixture);
@@ -818,8 +795,6 @@ describe("a request taken by the Host", () => {
       }),
   );
 
-  // However far the answer has come, its look for its Receipt done, as the Harness closes its request
-  // with none.
   for (const steps of [2, 3, 4, 5, 6, 7, 8]) {
     it.effect(
       `as an answer the Harness gives the request up at its step ${steps} is saved and at once said not to be confirmed`,
@@ -868,8 +843,6 @@ describe("a request taken by the Host", () => {
             answer: new KeepPlanning({ words: null }),
           }),
         );
-        // The other Session's Turn ends, whose save has the permit that the report and then the answer
-        // wait for once the answer's look for its Receipt went ahead.
         yield* Queue.offer(fixture.control, "endsItsTurn");
         yield* emitted(1);
         yield* onItsWay(client, Effect.void);
@@ -919,7 +892,6 @@ describe("a request taken by the Host", () => {
             answer: new KeepPlanning({ words: null }),
           }),
         );
-        // Once its two looks for its Receipt went ahead, the answer has the permit the report waits for.
         yield* holding.letOneThrough;
         yield* holding.letOneThrough;
         yield* Queue.offer(fixture.control, planRequest(new Approve({})));
@@ -951,7 +923,6 @@ describe("a request taken by the Host", () => {
       }),
   );
 
-  // However far the answer has come as the record of its Harness Request gets another.
   for (const steps of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
     it.effect(
       `as an answer accepted a second time only while the record holds it, changed at its step ${steps}`,
@@ -979,7 +950,6 @@ describe("a request taken by the Host", () => {
           assert.deepStrictEqual(kept, [
             Exit.isSuccess(answered) ? ["accepted", "Allow"] : ["refused", "Deny"],
           ]);
-          // Its first steps look for its Receipt, and by the last it is through.
           if (steps === 0 || steps === 8) {
             assert.strictEqual(refusalOf(answered), steps === 0 ? "requestNotOpen" : undefined);
           }
@@ -1016,7 +986,6 @@ describe("a request taken by the Host", () => {
       const declaredThere = (yield* settingsOf(client, other)).declared.unsupportedModes;
       const holding = yield* database.hold;
       const changing = yield* onItsWay(client, client.ChangeSessionSettings(change));
-      // Past the look for its Receipt, the change waits to read the settings, under their permit.
       yield* holding.letOneThrough;
       const endedHere = yield* atThePermit.answer;
       const changed = changing.pollUnsafe();
@@ -1039,7 +1008,6 @@ describe("a request taken by the Host", () => {
         [
           ["fullAccess", []],
           ["askForApproval", []],
-          // Declared after the save, so the mode the Harness cannot run is shown as one it can.
           ["fullAccess", ["askForApproval"]],
         ],
       );

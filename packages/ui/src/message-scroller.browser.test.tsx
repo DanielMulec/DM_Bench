@@ -12,12 +12,10 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-// The words this library is handed, which hold no text of their own.
 const latest = "Latest";
 const listName = "Rows";
 const rowText = (index: number) => `Row ${index}`;
 
-// The library's own styles are not loaded here, so the list's height and scrolling are set on it.
 const render = (rows: number, followKey = 0, height = 200) => {
   root?.render(
     <MessageScroller

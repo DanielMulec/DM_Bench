@@ -34,10 +34,6 @@ class AnswerRefusedForNow extends AnswerRefused {
 
 export const passesAtAStart = (refusal: AnswerRefused): boolean => "passesAtAStart" in refusal;
 
-/**
- * Refuses an answer as no Turn waits, for a cause that the Host's next start can lift: the Host stops, or
- * has no Harness. A Client is told an `AnswerRefused` like any other.
- */
 export const refuseAnswerForNow = (message: string) =>
   Effect.fail(new AnswerRefusedForNow({ reason: "noTurnWaiting", message }));
 
@@ -59,10 +55,6 @@ export const refuseToEndTasks = (
     { _tag: "BackgroundTasks", itemIds },
   );
 
-/**
- * Refuses a message that starts with a command DM Bench holds back, with the Slash Commands the
- * Harness `declared` in the Session's folder.
- */
 export const refuseHeldBack = (text: string, declared: ReadonlyArray<SlashCommand>) => {
   const heldBack = heldBackCommandOf(text, declared);
   return heldBack === null

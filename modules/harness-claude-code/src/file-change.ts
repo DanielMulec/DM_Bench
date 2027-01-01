@@ -3,11 +3,6 @@ import { Option, Schema } from "effect";
 
 import { cutText } from "./permission-detail.ts";
 
-/**
- * The most text of a change's lines a permission holds, in UTF-16 code units, as with its
- * detail: a file write's content can be megabytes, and the request travels to every Client
- * and is saved in the Session Record.
- */
 export const changeLimit = 10_000;
 
 const editSideLimit = Math.floor(changeLimit / 2);
@@ -167,11 +162,6 @@ const decodeEdit = Schema.decodeUnknownOption(
   }),
 );
 
-/**
- * The change the tool call Claude Code asks about will make to a file, from its input, cut
- * short when long; null for any other tool and an input of another shape. No file is read
- * before the user allows the call, so an edit's lines carry no numbers.
- */
 export const fileChangeOf = (tool: string, input: unknown): FileChange | null => {
   switch (tool) {
     case "Write":

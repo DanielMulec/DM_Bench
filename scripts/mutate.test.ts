@@ -320,7 +320,6 @@ describe("scripts/mutate.ts", { timeout: 60_000 }, () => {
   });
 });
 
-/** Tries a mutation, and does `meanwhile` after the first look at the file, as the guard starts. */
 const tried = async (meanwhile: (code: string) => void) => {
   const code = join(folder, "code");
   mkdirSync(code);
@@ -369,7 +368,6 @@ describe("the guard of a broken file", { timeout: 30_000 }, () => {
   const [before, broken] = [Buffer.from("before"), Buffer.from("broken")];
   const restoreGuard = join(import.meta.dirname, "mutate/restore-guard.ts");
 
-  /** Runs a guard whose runner dies at once, with `now` in the file; gives what is there after it. */
   const afterADeath = async (now: string) => {
     const kept = join(folder, "dm-bench-mutate-kept");
     const file = join(folder, "file.ts");

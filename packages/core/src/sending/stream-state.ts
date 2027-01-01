@@ -9,7 +9,6 @@ import type { StartedTurn } from "../started-turn.ts";
 import type { FirstMessage, OwedMessage, TryOutcome } from "./owed-message.ts";
 import type { StreamTasks } from "./stream-tasks.ts";
 
-/** The Turn that runs on a Session's open stream, or ran on it last, as Sending holds it. */
 export interface StreamTurn {
   readonly started: StartedTurn;
   /** Which Turn it is to the Harness Adapter, as a message sent into it says. */
@@ -50,11 +49,9 @@ export interface StreamTurn {
   sentInto: ReadonlyArray<OwedMessage>;
 }
 
-/** The messages of a Turn, in the order they were sent. */
 export const messagesOf = ({ first, sentInto }: StreamTurn): ReadonlyArray<OwedMessage> =>
   first === null ? sentInto : [first.owed, ...sentInto];
 
-/** A message as it is handed over, with the Turn it is of. */
 export interface HandedMessage {
   readonly turn: StreamTurn;
   readonly owed: OwedMessage;
@@ -66,19 +63,16 @@ interface GivenInput {
   readonly handed: HandedMessage | null;
 }
 
-/** A Harness Request as the user answered it, with the Turn that holds it. */
 export interface AnsweredRequest {
   readonly answered: ItemWrite;
   readonly holder: StartedTurn;
 }
 
-/** An answer the Harness did not confirm yet. */
 interface UnconfirmedAnswer extends AnsweredRequest {
   /** Whether it was handed to the Harness Adapter, which it is once at most. */
   offered: boolean;
 }
 
-/** A name handed to the stream (`NameConversation`) whose answer is waited for. */
 export interface NameHanded {
   readonly attempt: number;
   /** When it is given up, in milliseconds on Effect's clock. */
@@ -87,17 +81,8 @@ export interface NameHanded {
   readonly answered: Deferred.Deferred<NameAnswer | null>;
 }
 
-/**
- * Where a stream is in its life: open; to end once no Turn runs on it, held or not; or ended,
- * once the Harness Adapter's stream has, after which it takes nothing more.
- */
 type StreamPhase = "open" | "ending" | "ended";
 
-/**
- * A Session's stream, as Sending holds it from the moment the message of the Turn that opens it
- * is saved, apart from the fiber that runs it. Its Turn, whether it is held and its phase change
- * only under the permit of `taking`, apart from the end of its Turn.
- */
 export interface StreamState extends StreamTasks {
   /** Tells it from every other stream, also one of another run of the Host. */
   readonly id: string;
@@ -159,7 +144,6 @@ export interface StreamState extends StreamTasks {
   namedAhead: { readonly conversationId: string; readonly name: string } | null;
 }
 
-/** The open Harness Request with that id that a Turn on the stream holds, with that Turn. */
 export const openRequestOn = (
   { subagents, turn }: Pick<StreamState, "subagents" | "turn">,
   itemId: SessionItemId,
@@ -178,14 +162,12 @@ export interface OpenStream extends StreamState {
   readonly fiber: Fiber.Fiber<void>;
 }
 
-/** Whether a Turn runs on the stream: one that has not ended and that the Host did not cut. */
 export const turnRuns = ({ turn }: StreamState): boolean =>
   !turn.started.ended() && !turn.started.cutByHost();
 
 export const turnTakesReports = (stream: StreamState): boolean =>
   turnRuns(stream) && !stream.draining;
 
-/** Gives the stream its next Turn. Run under the permit of `taking`. */
 export const giveTurn = (stream: StreamState, turn: StreamTurn): void => {
   const given = { turn, namesHandedAtTurn: stream.namesHanded } satisfies Partial<StreamState>;
   Object.assign(stream, given);
@@ -218,18 +200,12 @@ export const tellOutcomeAtItsEnd = ({ first, started }: StreamTurn): void => {
   }
 };
 
-/** Whether the stream has nothing more to run. */
 export const isOver = (stream: StreamState): boolean =>
   stream.turn.started.cutByHost() || (!turnRuns(stream) && stream.phase !== "open");
 
-/**
- * Whether the stream may take the Session's next Turn, as its Harness Adapter is then asked: it is
- * not over and no Turn runs on it. Read under the permit of `taking`.
- */
 export const openForNextTurn = (stream: StreamState): boolean =>
   !isOver(stream) && !turnRuns(stream);
 
-/** An open stream with nothing on it but the Turn that opens it, before its fiber runs. */
 export const newStream = Effect.fnUntraced(function* (turn: StreamTurn) {
   return {
     id: randomUUID(),

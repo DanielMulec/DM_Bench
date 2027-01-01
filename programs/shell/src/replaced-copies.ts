@@ -46,7 +46,6 @@ const stderrOf = (error: unknown): string =>
     ? error.stderr
     : "";
 
-/** Removes an app from macOS's Launch Services; returns what went wrong, if anything. */
 export const forgetApp = async (app: string): Promise<string | undefined> => {
   if (process.platform !== "darwin") {
     return undefined;
@@ -61,10 +60,6 @@ export const forgetApp = async (app: string): Promise<string | undefined> => {
   }
 };
 
-/**
- * Removes each replaced copy in the hidden folder, only while `app` beside it is an Installed
- * Copy, and keeps one a process runs in. Returns what happened, as lines for the log.
- */
 export const removeReplacedCopies = async (given: {
   readonly app: string;
   readonly hidden: string;

@@ -31,10 +31,6 @@ export const thumbnailsIn = (view: Window | null) =>
     ) ?? []),
   ].map((thumbnail) => thumbnail.dataset["state"] ?? "");
 
-/**
- * Has the page's requests that store an image wait until the test lets them go, or fail as a
- * Host that cannot be reached.
- */
 export const holdStoring = (view: Window | null, how: "wait" | "fail") => {
   const letGo = Promise.withResolvers<void>();
   if (view !== null) {
@@ -60,7 +56,6 @@ export const theCircle = async (recording = imageDescribed) => {
   return circle;
 };
 
-/** The one draft kept of the Session, each image by its name and its stored file. */
 export const draftKeptOf = async (sessionId: string) => {
   const [kept, ...others] = await draftsKeptOf(sessionId);
   return kept === undefined || others.length > 0

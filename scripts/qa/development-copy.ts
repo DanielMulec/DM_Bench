@@ -41,7 +41,6 @@ type ShellSwitch = (typeof shellSwitches)[number];
 const isShellSwitch = (given: string): given is ShellSwitch =>
   shellSwitches.some((each) => each === given);
 
-/** The switches given for the Shell; throws where one of them is not for a QA run to set. */
 export const shellSwitchesIn = (given: ReadonlyArray<string>): ReadonlyArray<ShellSwitch> => {
   if (!given.every(isShellSwitch)) {
     throw new Error(
@@ -51,7 +50,6 @@ export const shellSwitchesIn = (given: ReadonlyArray<string>): ReadonlyArray<She
   return given;
 };
 
-/** The port in a Data Folder's `debugging-port`, or undefined while it holds none. */
 export const portIn = (dataFolder: string): number | undefined => {
   const file = join(dataFolder, "debugging-port");
   const written = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
@@ -59,13 +57,11 @@ export const portIn = (dataFolder: string): number | undefined => {
   return /^\d{1,5}$/u.test(written) && port >= 1 && port <= 65_535 ? port : undefined;
 };
 
-/** The Shell's process id, as `pnpm dev` prints it. */
 export const shellNamedIn = (output: string): number | undefined => {
   const pid = /^DM Bench Development Copy: Shell process (\d+),/mu.exec(output)?.[1];
   return pid === undefined ? undefined : Number(pid);
 };
 
-/** The executable of the copy built last; one still being built is in a folder named so. */
 export const builtLastIn = (copies: string): string => {
   const [last] = globSync("*/*.app/Contents/MacOS/*", { cwd: copies })
     .filter((path) => !/^[^/]*\.building-/u.test(path))
@@ -77,10 +73,6 @@ export const builtLastIn = (copies: string): string => {
   return last.path;
 };
 
-/**
- * What starts a Development Copy on `dataFolder`: `pnpm dev`'s script, or the copy `built` last where
- * the Shell is given switches, which that script would refuse.
- */
 export const startCommand = (
   dataFolder: string,
   switches: ReadonlyArray<ShellSwitch>,
@@ -144,7 +136,6 @@ const processOf = ({ command, pid, started }: SeenProcess): SeenProcess => ({
   started,
 });
 
-/** The Shell of that id and the Host it started, once both run. */
 export const shellAndHostIn = (
   rows: Awaited<ReturnType<typeof readProcesses>>,
   shellPid: number,
@@ -246,10 +237,6 @@ const startClaimed = async (
   }
 };
 
-/**
- * Starts a Development Copy with its Window hidden and gives what is noted of it once its debugging
- * port is open and its Host runs. It outlives this process; one that does not come up is ended.
- */
 export const startCopy = async (
   run: RunFolder,
   switches: ReadonlyArray<ShellSwitch>,
@@ -265,13 +252,8 @@ export const startCopy = async (
   }
 };
 
-/** What of a Development Copy is told to end: all of it by a quit, or one process by a kill. */
 export type Ending = "quit" | "crash the Shell" | "crash the Host";
 
-/**
- * The process an ending signals, out of those of the copy that run: only one that was noted as the
- * copy came up. A quit may find none, where only others of the copy were left.
- */
 export const targetOf = (
   ending: Ending,
   { host, root, shell }: Started,
@@ -301,10 +283,6 @@ const signalIfRunning = async (target: SeenProcess, signal: NodeJS.Signals): Pro
   }
 };
 
-/**
- * Ends the run's Development Copy and gives which of its processes were left at the limit, half a
- * minute later, each of which was then killed.
- */
 export const endCopy = async (
   run: RunFolder,
   ending: Ending,
@@ -343,7 +321,6 @@ export const endCopy = async (
   };
 };
 
-/** What a QA command prints of an ending. */
 export const describeEnding = (
   ending: Ending,
   { left, processes, seconds, signalled }: Awaited<ReturnType<typeof endCopy>>,

@@ -22,7 +22,6 @@ import type {
   TurnUsage,
 } from "../shapes.ts";
 
-/** A Session Item as it is to be saved; its place in the order is given at its first save. */
 export interface ItemWrite {
   readonly id: SessionItemId;
   readonly rawId: string | null;
@@ -33,7 +32,6 @@ export interface ItemWrite {
   readonly content: ItemContent;
 }
 
-/** A Turn as it is to be saved, on the Harness Conversation with the id `conversation`. */
 export interface TurnWrite {
   readonly id: TurnId;
   readonly conversation: string;
@@ -59,7 +57,6 @@ export interface TurnWrite {
   readonly continues?: TurnId;
 }
 
-/** A Harness Conversation of a Session, by DM Bench's own id for it. */
 export interface ConversationWrite {
   readonly id: string;
   readonly harness: string;
@@ -69,7 +66,6 @@ export interface ConversationWrite {
   readonly resumeAt: string | null;
 }
 
-/** What a Session was set to as a message was sent, which the message keeps while it waits. */
 export interface SentWith {
   readonly picks: OptionPicks;
   readonly plan: boolean;
@@ -77,10 +73,6 @@ export interface SentWith {
 
 type QueuedWrite = Pick<QueuedMessage, "id" | "images" | "sentBy" | "text"> & SentWith;
 
-/**
- * What a save changes of the Session's queue. A message back from its Turn waits where it was sent,
- * behind those sent before it.
- */
 export type QueueChange =
   | {
       readonly _tag: "AddedLast";
@@ -111,7 +103,6 @@ export type QueueChange =
     }
   | { readonly _tag: "Released" };
 
-/** What one save changes. `newItems` must not be in the Session yet. */
 export interface Changes {
   readonly conversations?: ReadonlyArray<ConversationWrite>;
   readonly turns?: ReadonlyArray<TurnWrite>;
@@ -127,7 +118,6 @@ export interface Changes {
   readonly queue?: ReadonlyArray<QueueChange>;
 }
 
-/** A Session Item that was to be new already is in its Session. */
 export class ItemIdTaken extends Data.TaggedError("ItemIdTaken")<{
   readonly id: SessionItemId;
 }> {}
@@ -142,7 +132,6 @@ export interface Saved {
   readonly admitted: boolean;
 }
 
-/** What goes into the transaction of a save, beside its changes. */
 export interface SavedBeside<E> {
   /** Runs last, also where the changes are not admitted, with what the save came to. */
   readonly keep: (saved: Saved) => Effect.Effect<void>;

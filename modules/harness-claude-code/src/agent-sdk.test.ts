@@ -1,7 +1,3 @@
-/**
- * The real Agent SDK as the Claude Code Harness Adapter starts it, on a `claude` of the test's
- * own in a throwaway folder on the search path.
- */
 import type { CanUseTool, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
@@ -29,8 +25,6 @@ const allowEverything: CanUseTool = async (_tool, input) => ({
   updatedInput: input,
 });
 
-// Settles once the process's warnings given so far have gone out: Node hands each to its
-// listeners on the next tick.
 const warningsGoneOut = Effect.promise(
   () =>
     new Promise<void>((resolve) => {
@@ -51,8 +45,6 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
         yield* Effect.addFinalizer(() => Effect.sync(() => process.off("warning", listener)));
         const folder = yield* folderWithFakeClaude;
         const sdk = agentSdkSearching(() => folder);
-        // An in-process MCP server in an agent's own servers, for which the Agent SDK warns as
-        // the query starts, with a code of its own.
         const inProcessServer = { type: "sdk" as const, name: "in-process", instance: {} };
 
         yield* Effect.scoped(
@@ -83,11 +75,8 @@ describe("the Agent SDK as the Claude Code Harness Adapter starts it", () => {
         assert.notInclude(codes, "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED");
         assert.include(codes, "CLAUDE_SDK_AGENT_IN_PROCESS_SERVER");
         assert.include(codes, "DM_BENCH_TEST_WARNING");
-        // The query's scope closed once the fake Claude Code had ended.
         assert.isAbove(pid, 0);
         assert.isFalse(isRunning(pid));
-        // Only the start of the query passes it over: a warning of that code given later goes
-        // out.
         process.emitWarning("canUseTool is shadowed.", {
           code: "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED",
         });

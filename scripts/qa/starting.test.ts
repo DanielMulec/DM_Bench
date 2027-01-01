@@ -1,4 +1,3 @@
-/** Starts and ends of a stand-in for the Development Copy: real processes, but no Electron. */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +20,6 @@ beforeEach(() => {
 });
 
 const isAlive = thisMachine.isRunning;
-/** The process ids noted whole; 0, which an empty line would read as, is this test's own group. */
 const pids = (): ReadonlyArray<number> => {
   const noted = existsSync(join(folder, "pids")) ? readFileSync(join(folder, "pids"), "utf8") : "";
   return [...noted.matchAll(/^[1-9]\d*(?=\n)/gmu)].map(([pid]) => Number(pid));
@@ -36,10 +34,6 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
-/**
- * A launcher that starts a Shell, which starts a Host, each detached and noted in `pids`. The Host
- * outlives the Shell where it is `stubborn`.
- */
 const standIn = (does: "comes up" | "is stubborn" | "never opens its port" = "comes up") => {
   const script = join(folder, "stand-in.cjs");
   writeFileSync(
@@ -147,9 +141,8 @@ describe("a Development Copy that is started for QA", { timeout: 60_000 }, () =>
       if (pid === shell.pid && signal === "SIGTERM") {
         kill(pid, "SIGKILL");
         const deadline = performance.now() + 10_000;
-        while (isAlive(pid) && performance.now() < deadline) {
-          // Its launcher, another process, reaps it meanwhile.
-        }
+        // oxlint-disable-next-line eslint/no-empty -- its launcher, another process, reaps it meanwhile
+        while (isAlive(pid) && performance.now() < deadline) {}
       }
       return kill(pid, signal);
     });

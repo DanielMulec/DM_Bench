@@ -31,10 +31,6 @@ const backgroundCommand = "background-command-finished";
 
 const fortyMinutes = 40 * 60 * 1000;
 
-/**
- * The first Turn of the recording, whose command in the background then runs 40 minutes more and
- * ends with no Turn after it, of the user's or of Claude Code's own.
- */
 const aCommandOfFortyMinutes: PlaybackOptions = {
   edit: (lines) => {
     const second = lines.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? lines.length;
@@ -56,7 +52,6 @@ const hostOn = (dataFolder: string, sdk: AgentSdk, change?: (module: HostModule)
 
 const endsOf = (whole: WholeSession) => whole.turns.map((turn) => turn.end?.reason ?? null);
 
-/** Each query's start, as the Harness Adapter handed it its options. */
 const startsNoted = (sdk: AgentSdk) => {
   const resumed: Array<string | null> = [];
   const noted: AgentSdk = {
@@ -70,12 +65,6 @@ const startsNoted = (sdk: AgentSdk) => {
   return { sdk: noted, resumed };
 };
 
-/**
- * Holds each `StartTurn` between DM Bench, which noted it as handed over, and the Harness Adapter,
- * which has not begun it, as Effect's run loop may, which lets other fibers run after any step once
- * a fiber took 2,048 without a wait (`MaxOpsBeforeYield`): `held` is done once one is there, and it
- * goes on when `goOn` is.
- */
 const startsHeldOnTheirWay =
   (held: Deferred.Deferred<void>, goOn: Deferred.Deferred<void>) =>
   (module: HostModule): HostModule =>

@@ -72,11 +72,6 @@ const EndLine = ({ task }: { readonly task: BackgroundTask }) => {
   );
 };
 
-/**
- * A Background Task's row, in the place of the tool call that started it, as Variant A draws a
- * subagent's card. Opened, it shows what it was asked, a subagent's own rows (`children`) and the
- * Harness's line at its end, a subagent's report in Markdown; it stays opened when its Turn ends.
- */
 export const TaskRow = ({
   item,
   task,

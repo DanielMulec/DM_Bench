@@ -1,7 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** A stand-in for a copy of the app: its Info.plist with the bundle id, and a label as its executable. */
 export const putCopy = (folder: string, label: string, bundleId = "dev.dm-bench.app"): void => {
   mkdirSync(join(folder, "Contents/MacOS"), { recursive: true });
   writeFileSync(join(folder, "Contents/MacOS/DM Bench"), label);

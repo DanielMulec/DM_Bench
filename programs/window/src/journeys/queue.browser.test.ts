@@ -85,7 +85,6 @@ import {
   tasksDockIn,
 } from "../../test-support/window-page.ts";
 
-/** What is docked on the message box, from the top, and the box itself. */
 const docksIn = (all: (selector: string) => ReadonlyArray<Element>) =>
   [...(all("[data-queue-dock]")[0]?.parentElement?.children ?? [])].map(
     (part) =>
@@ -94,17 +93,11 @@ const docksIn = (all: (selector: string) => ReadonlyArray<Element>) =>
       ) ?? (part.querySelector("textarea") === null ? "something else" : "the message box"),
   );
 
-/** How a message's bubble is drawn, but for its id and its text. */
 const drawnBubble = ({ id }: SessionItem) =>
   bubbleOf(id)
     ?.outerHTML.replace(id, "its id")
     .replace(bubbleOf(id)?.textContent ?? "", "its text");
 
-/**
- * A Session with an ended Turn, opened again on a simulated crash: its Host stopped, and what it saved
- * was rewritten as a crash leaves it at the hand-over of the message that starts the next Turn, before
- * its first mark was saved or once it was `marked`.
- */
 const openedAfterSimulatedCrash = async (marked: boolean) => {
   const { host, playUntil, second, sessionId, window } = await sessionAtWork();
   await playUntil(allTurnsEnded);
@@ -600,7 +593,6 @@ describe("the queue above the message box", () => {
     const itsDocks = ["data-todo-dock", "data-queue-dock", "the message box"];
     await expect.poll(() => docksIn(all)).toEqual(itsDocks);
 
-    // No recording has a todo list and a background task at once.
     shell.besideItsItems = {
       id: "a-background-task",
       rawId: null,
@@ -824,7 +816,6 @@ describe("the head of a held queue", () => {
   });
 });
 
-/** Edits "One.", the first of a held queue, while the message box holds "My own" of the Session's. */
 const editingInAHeldQueue = async (queued: (next: string) => ReadonlyArray<string>) => {
   const opened = await sessionWithHeldQueue(queued);
   const { window } = opened;
@@ -835,14 +826,9 @@ const editingInAHeldQueue = async (queued: (next: string) => ReadonlyArray<strin
   return { ...opened, box: "My own\n\nEdited." };
 };
 
-/** The answers of the Host to the page's removals that are held back. */
 const removalsAnswered = () =>
   shell.heldMessages.filter(({ name, tag }) => tag === "Exit" && name === "RemoveQueuedMessage");
 
-/**
- * Clicks "Clear all" while the Host's answers are held back, and loses them all with the connection once
- * the Host has given them; no other connection is to be had.
- */
 const clearAllUnanswered = async (
   { host, sessionId, window }: SessionAtTheHost & { readonly window: FrameLocator },
   messages: number,

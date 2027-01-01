@@ -3,10 +3,8 @@ import { join } from "node:path";
 
 import { installedApp } from "./installed-app.ts";
 
-/**
- * DM Bench's own folder inside the install folder. No entry made directly in it ends in `.app`,
- * the suffix by which macOS takes a folder for an app: https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFBundles/BundleTypes/BundleTypes.html
- */
+// macOS takes a folder whose name ends in `.app` for an app:
+// https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFBundles/BundleTypes/BundleTypes.html
 export const hiddenFolderName = ".dm-bench";
 
 export const hiddenEntries = {
@@ -39,7 +37,6 @@ export const removeEmptyFolder = (folder: string): void => {
 const plistString = (plist: string, key: string): string | undefined =>
   new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`, "u").exec(plist)?.[1];
 
-/** Whether the folder is a Mac app whose Info.plist names the Installed Copy's bundle id and whose executable is there. */
 export const isInstalledCopyBundle = (folder: string): boolean => {
   if (!isRealFolder(folder)) {
     return false;
@@ -62,7 +59,6 @@ export const isInstalledCopyBundle = (folder: string): boolean => {
 const replacedSlotIn = (hidden: string): string =>
   mkdtempSync(join(hidden, hiddenEntries.replacedPrefix));
 
-/** Moves a copy that waits out of the way under a replaced copy's name; undefined when none waits. */
 export const retireReady = (hidden: string): string | undefined => {
   const ready = join(hidden, hiddenEntries.ready);
   if (!isThere(ready)) {
@@ -83,7 +79,6 @@ export const retireReady = (hidden: string): string | undefined => {
   }
 };
 
-/** Stranded: the second rename and the move back failed, so no app is in place. */
 export type Swap =
   | { readonly _tag: "Swapped"; readonly replaced: string }
   | { readonly _tag: "Untouched"; readonly reason: string }
@@ -127,7 +122,6 @@ export const swapIn = (given: {
   return { _tag: "Swapped", replaced };
 };
 
-/** What a swap that did not happen left, for the log and the script's last line. */
 export const swapFailureText = (swap: Exclude<Swap, { _tag: "Swapped" }>, app: string): string => {
   switch (swap._tag) {
     case "Untouched":

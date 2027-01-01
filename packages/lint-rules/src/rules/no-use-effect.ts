@@ -34,11 +34,6 @@ const hookUsesThroughReact = (reference: ESTree.Node): ReadonlyArray<Ranged> => 
   return [];
 };
 
-/**
- * The Client holds its state in Effect Atoms (ADR 0012): `useEffect`, `useLayoutEffect` and
- * `useInsertionEffect` from `react` fail, imported by name or renamed, or read off React's object.
- * A bridge to the DOM, a timer or the Shell says what it bridges in its switch-off.
- */
 export const noUseEffect = defineRule({
   meta: {
     type: "problem",

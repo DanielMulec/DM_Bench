@@ -260,7 +260,6 @@ describe("the Window", () => {
     await expect.element(alert).not.toHaveTextContent(requestId);
     expect(await savedSession(host, sessionId())).toMatchObject({ items: [], turns: [] });
     Reflect.deleteProperty(makesIds, "randomUUID");
-    // This page was made to use one id for all it asked, which the check after a journey refuses.
     shell.requestIds.length = 0;
   });
 
@@ -288,8 +287,6 @@ describe("the Window", () => {
   });
 });
 
-// The recording of a first message with the answer of its title call, and the title the
-// Harness made in it.
 const titleCall = "title-call";
 
 const madeTitle = "Cat Who Learned to Bake Bread";
@@ -311,7 +308,6 @@ describe("the sidebar", () => {
       ]);
     await sendIn(window, await commands.recordedMessage());
 
-    // The message is the newest activity of its Project.
     await expect.poll(() => sidebarOf(all)[0]?.sessions).toEqual([inApp?.id, newer?.id]);
     const orders: Array<ReadonlyArray<string | undefined>> = [];
     await playUntilIn(host, () => inApp?.id ?? SessionId.make(""))(turnEnded, async (saved) => {
@@ -375,7 +371,6 @@ describe("the sidebar", () => {
     const [project] = await listOf(host);
     expect(project?.sessions.find((row) => row.id === started)?.title).toBe(cutShort(message));
     expect(rowIn(all, first)?.title).toBe(text("frame.untitled"));
-    // The recording holds no title call's answer: the call fails, and nothing says so.
     await commands.advanceClock(host.url, 60_000);
     await expect.element(headIn(window)).toHaveTextContent(cutShort(message));
     expect(rowIn(all, started)?.title).toBe(cutShort(message));
@@ -479,7 +474,6 @@ const textOfAnswer = (items: ReadonlyArray<SessionItem>) => {
 
 const itemIdsOf = (saved: SavedSession | undefined) => saved?.items.map((item) => item.id);
 
-// Each a second after the one before, so that the last has the newest activity.
 const startSessionsInTurn = async (host: RunningHost, folders: ReadonlyArray<string>) => {
   const started = [];
   for (const folder of folders) {
@@ -529,7 +523,6 @@ describe("the Window at start", () => {
 
     const { address, reload, window } = openWindow(named);
     await expect.element(openProjectIn(window)).toHaveTextContent("app");
-    // A second window of the same Host opens the other Session, which its storage keeps then.
     const beside = openWindow("", 600, { beside: true });
     await expect.element(openProjectIn(beside.window)).toHaveTextContent("app");
     await switchTo(beside.window, "site");
@@ -550,7 +543,6 @@ describe("the Window at start", () => {
     await expect.element(openProjectIn(unknown.window)).toHaveTextContent("app");
     expect(unknown.address()).toBe(addressOf(hostId, older?.id ?? ""));
     await commands.stopHost(host.url);
-    // A Host of the same id whose Data Folder holds other Sessions.
     const other = await startHost();
     const [, latest] = await startSessionsInTurn(other, [app, site]);
     await commands.stopHost(other.url);
@@ -563,7 +555,6 @@ describe("the Window at start", () => {
     await expect.element(openProjectIn(window)).toHaveTextContent("site");
     expect(address()).toBe(addressOf(hostId, latest?.id ?? ""));
     await commands.stopHost(same.url);
-    // A Host of the same id with a Project and no Session.
     const empty = await startHost();
     await askHost(empty, (client) => client.ProjectForFolder({ folder: app }));
     await commands.stopHost(empty.url);
@@ -607,7 +598,6 @@ describe("the Window at start", () => {
     await switchTo(first.window, "app");
 
     expect(first.address()).toBe(addressOf(await hostIdOf(host), older?.id ?? ""));
-    // The page shares the browser storage of the journeys' page, where nothing was kept.
     expect(localStorage.length).toBe(0);
     const again = openWindow();
     await expect.element(openProjectIn(again.window)).toHaveTextContent("site");
@@ -663,7 +653,6 @@ describe("several Sessions at once", () => {
     const message = await commands.recordedMessage();
     await switchTo(window, "app");
     await sendIn(window, message);
-    // The other Session's Turn starts later and so ends later.
     await commands.advanceClock(host.url, 3000);
     await switchTo(window, "site");
     await sendIn(window, message);
@@ -679,7 +668,6 @@ describe("several Sessions at once", () => {
     await expect.element(markOfProject(window, "site", "frame.mark.working")).toBeVisible();
     const finished = await playUntilIn(host, () => inSite)(turnEnded);
     expect(finished.turns[0]?.end?.reason).toBe("completed");
-    // The other Session's Turn ended while it was not open.
     await expect
       .poll(() => marksOf(all))
       .toEqual({
@@ -809,13 +797,10 @@ describe("renaming a Session", () => {
     await expect.element(headIn(window)).toHaveTextContent("Tea notes");
     expect(await titleAtHost(host, sessionId())).toBe("Tea notes");
 
-    // A rename the Host takes afterwards ends what the frame said.
     await renameInMenu(window, "Tea notes");
     await titleFieldIn(window, "Tea notes").fill("Tea notes, kept");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => rowIn(all, sessionId())?.title).toBe("Tea notes, kept");
-    // The list can tell the Host's new title before the Window has its rename's answer, which
-    // is what ends the alert.
     await expect.poll(() => window.getByRole("alert").query()).toBeNull();
   });
 
@@ -884,11 +869,6 @@ interface ClipboardTakes {
   field: "writes" | "refuses" | "throws";
 }
 
-/**
- * Stands in for the page's clipboard, by the browser's API and by a text field's copy. Tells
- * what was taken and which commands the document was given, and leaves the computer's own
- * clipboard alone.
- */
 const clipboardOf = (view: Window | null, takes: ClipboardTakes) => {
   if (view === null) {
     throw new Error("The Window's page is not there.");
@@ -936,7 +916,6 @@ const copyIdInMenu = async (window: FrameLocator, title: string) => {
 const idLinkedFrom = (row: Locator) =>
   sessionIdIn(new URL(row.element().getAttribute("href") ?? "", location.href).search);
 
-// In the Shell's Window the API refuses: `refuseRequests` in programs/shell/src/safety.ts.
 const waysToCopy = [
   { by: "api", takes: { api: true, field: "refuses" } },
   { by: "field", takes: { api: false, field: "writes" } },
@@ -1085,10 +1064,6 @@ describe("copying a Session's ID", () => {
   });
 });
 
-/**
- * Moves the Host's clock in steps of 100 ms until the sidebar shows the Session's row no
- * more, as when its delete waits for its Turn to stop.
- */
 const untilRowGone = async (
   host: RunningHost,
   all: (selector: string) => ReadonlyArray<Element>,
@@ -1261,7 +1236,6 @@ describe("deleting a Session", () => {
     await expect.poll(() => rowIn(all, doomed.id)).toBeUndefined();
     picker.resolve();
 
-    // A second pick, which waits its turn behind the click, tells when the click was taken.
     const pickButton = sidebarIn(window).getByRole("button", { name: text("frame.pickFolder") });
     await expect.element(pickButton).toBeEnabled();
     const askedBefore = shell.pickerAsked;

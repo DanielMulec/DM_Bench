@@ -20,10 +20,6 @@ import { failQueued, startTurnFor } from "./starting.ts";
 import { sessionHere } from "./state.ts";
 import type { SendingState } from "./state.ts";
 
-/**
- * Whether the next Queued Message may be free to go after the change: a Turn ended, a Harness Request
- * closed or the queue changed. Whether it is, `takeNextQueued` checks.
- */
 export const mayFreeTheNext = ({ change }: SavedChange): boolean =>
   change.queue !== null ||
   change.turns.some((turn) => turn.end !== null) ||
@@ -43,7 +39,6 @@ const freeToGo = Effect.fnUntraced(function* (state: SendingState, sessionId: Se
     : yield* records.nextQueued(sessionId, { ordinaryOnesWait: recoveredQuestions.length > 0 });
 });
 
-/** Why the message, which waits no more, does not: it was sent, or it was removed. */
 export const whyNotWaiting = (
   { records }: SendingState,
   { messageId, sessionId }: QueuedMessageRequest,
@@ -54,7 +49,6 @@ export const whyNotWaiting = (
 
 export type ImagesRead = Result.Result<ReadonlyArray<ImageOfMessage>, ImagesRefused>;
 
-/** The images a Queued Message is handed over with, or why no Harness can be handed it. */
 export const imagesOrWhyNotSent = (
   { text }: QueuedMessage,
   setTo: SessionSettings,
@@ -77,7 +71,6 @@ export const imagesOrWhyNotSent = (
     : Result.fail(why);
 };
 
-/** The Queued Message as it is taken, under a new id of the Host's. */
 export const asSessionItem = (
   sessionId: SessionId,
   { id, images, sentBy, text }: QueuedMessage,
@@ -176,11 +169,6 @@ const takeOrSayFolderToCheck = Effect.fnUntraced(function* (
   }
 });
 
-/**
- * Starts a Turn with the next Queued Message unless a Turn runs or the Harness waits on a request; past a
- * hold or a question a restart left open, only with one that skips the hold. A look runs in the send lane;
- * the wait for what the Harness declares does not, so that a message sent meanwhile is taken (#103).
- */
 export const takeNextQueued = Effect.fn("Sending.takeNextQueued")(function* (
   state: SendingState,
   sessionId: SessionId,

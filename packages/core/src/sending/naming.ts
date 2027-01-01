@@ -33,10 +33,6 @@ const handToStream = (state: SendingState, stream: OpenStream, write: NameWrite,
 const stopsOrGoes = (state: SendingState, sessionId: SessionId): boolean =>
   state.hostStops || state.deletions.has(sessionId);
 
-/**
- * Keeps the name the Harness wrote ahead of DM Bench's record of its conversation, once that
- * conversation is the Session's newest. Run under the permit of `taking`.
- */
 export const keepNamedAhead = (state: SendingState, stream: StreamState, sessionId: SessionId) =>
   Effect.suspend(() => {
     const ahead = stream.namedAhead;
@@ -158,10 +154,6 @@ const oweIntoFile = (
     piece === undefined ? Effect.void : owe(sessionId, piece),
   );
 
-/**
- * Handing the Session's title to the stream it was owed to, and to no other. One that stream did not
- * write is owed to the conversation's file in its place, as is one that the Host's start cancels.
- */
 export const namingOnStream = (state: SendingState): OwedWorkKind =>
   onStream.kind({
     atHostStart: "cancelled",
@@ -180,11 +172,6 @@ export const namingOnStream = (state: SendingState): OwedWorkKind =>
     },
   });
 
-/**
- * Writing the Session's title into the file of its newest Harness Conversation, due while no stream
- * holds that. A stream that is to open waits for it: its message's hand-over is behind it, or it goes
- * past that where the stream replaces another. A title that another replaced since is not written.
- */
 export const namingIntoFile = (state: SendingState): OwedWorkKind =>
   intoFile.kind({
     atHostStart: "takenUpAgain",
@@ -210,11 +197,6 @@ export const namingIntoFile = (state: SendingState): OwedWorkKind =>
       state.records.keepTitleGivenUp(sessionId, titleRevision),
   });
 
-/**
- * Owes the Session's title to its Harness Conversation: on its open stream, else into the
- * conversation's file, once a stream that ends holds it no more. Run under the permit of `taking`,
- * inside the transaction that gives the Session the title.
- */
 export const oweName = (state: SendingState, sessionId: SessionId): Effect.Effect<void> =>
   Effect.suspend(() => {
     const adapter = Option.getOrUndefined(state.slot)?.adapter;
@@ -230,11 +212,6 @@ export const oweName = (state: SendingState, sessionId: SessionId): Effect.Effec
       : oweIntoFile(state, sessionId, state.owedWork.owe);
   });
 
-/**
- * Owes the Session's title to the conversation's file once a stream of the Session has ended, where it
- * is neither the name last written nor one given up: also where another stream is to follow, which is
- * handed no title but one given to it. While the Host stops, its next start writes it.
- */
 export const oweNameNotWritten = Effect.fnUntraced(function* (
   state: SendingState,
   sessionId: SessionId,
@@ -252,10 +229,6 @@ export const oweNameNotWritten = Effect.fnUntraced(function* (
   }
 });
 
-/**
- * Has a stream that replaced another wait, unless its Turn is stopped meanwhile, for the titles owed to
- * the conversation's file, which are written before what waits for the stream, and then runs `holds`.
- */
 export const onceTheFileIsNamed = (
   { owedWork, waitingForTheFile }: SendingState,
   { turn }: StreamState,

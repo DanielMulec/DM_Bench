@@ -10,10 +10,6 @@ const statusTexts = {
   done: "session.todo.done",
 } as const;
 
-/**
- * How a todo stands: a check once done, a dashed circle while open, and while in progress a
- * spinner when a Turn runs (`active`) or a dot when none does.
- */
 export const TodoMark = ({
   status,
   active,
@@ -37,7 +33,6 @@ export const TodoMark = ({
   </>
 );
 
-/** Every todo of a list with its mark, done and open ones muted. */
 export const TodoLines = ({
   todos,
   active,

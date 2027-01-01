@@ -33,7 +33,6 @@ const ConversationLine = Schema.fromJsonString(
   }),
 );
 
-/** A message in Claude Code's conversation file. */
 export interface ConversationMessage {
   readonly role: "user" | "assistant";
   /** The text of a prompt, or the blocks of any other message. */
@@ -73,11 +72,6 @@ export interface ContinuationSeen {
   readonly leftAtTheEnd: ReadonlyArray<ProcessIdentity>;
 }
 
-/**
- * Cuts the first Turn of a Session while its command runs, by killing the Host by its process's id or by
- * the Host's own stop, then starts another Host on the Data Folder and lets the Turn go on that it starts
- * by itself. It runs on real time and spends the user's usage.
- */
 export const liveContinuation = Effect.fn("liveContinuation")(function* (
   sdk: AgentSdk,
   how: CutHow,
@@ -146,6 +140,5 @@ export const liveContinuation = Effect.fn("liveContinuation")(function* (
   } satisfies ContinuationSeen;
 }, Effect.provide(NodeFileSystem.layer));
 
-/** Cuts a Turn in each of the two ways, one after the other. */
 export const liveContinuations = (sdk: AgentSdk) =>
   Effect.forEach(["killed", "quit"] as const, (how) => Effect.scoped(liveContinuation(sdk, how)));

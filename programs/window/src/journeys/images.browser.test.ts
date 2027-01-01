@@ -217,7 +217,6 @@ describe("images", () => {
   });
 });
 
-/** Whether the page took the paste in place of the browser. */
 const pasteInto = (view: Window | null, data: DataTransfer) => {
   const box = view?.document.querySelector<HTMLTextAreaElement>(
     `textarea[aria-label="${text("session.messageBox")}"]`,
@@ -234,10 +233,6 @@ const pasteInto = (view: Window | null, data: DataTransfer) => {
   return paste.defaultPrevented;
 };
 
-/**
- * Whether the page let the drop happen there, and whether it took the drop in place of opening
- * the files.
- */
 const dropOnto = (view: Window | null, target: Element | null | undefined, data: DataTransfer) => {
   if (view === null || target === null || target === undefined) {
     throw new Error("The page has no such place to drop onto.");
@@ -471,7 +466,6 @@ describe("attached images and the Session", () => {
   });
 });
 
-/** Has the page's database refuse every write, so that only the journal can keep a change. */
 const refuseRecords = (view: Window | null) => {
   const page: (Window & typeof globalThis) | undefined =
     view === null ? undefined : Object.assign(view);
@@ -489,11 +483,9 @@ const hidePage = (view: Window | null) => {
   }
 };
 
-/** How many files stand in the page's picker, which it empties once it has taken them. */
 const filesInPicker = (view: Window | null) =>
   view?.document.querySelector<HTMLInputElement>("input[type=file]")?.files?.length;
 
-/** Counts from now on the picked files whose first bytes the page reads, and its uploads. */
 const countReadsAndUploads = (view: Window | null) => {
   const slices = vi.spyOn(Blob.prototype, "slice");
   const requests = view === null ? undefined : vi.spyOn(view, "fetch");

@@ -40,7 +40,6 @@ export const isSystemNotification = Schema.is(SystemNotification);
 /** The name under which the Shell offers its channel on the page's global object. */
 export const shellChannelName = "dmBenchShell";
 
-/** The Shell failed to do what it was asked, or gave an answer of the wrong form. */
 export class ShellFailed extends Schema.TaggedError<
   ShellFailed,
   { readonly brand: unique symbol }
@@ -49,7 +48,6 @@ export class ShellFailed extends Schema.TaggedError<
   detail: Schema.String,
 }) {}
 
-/** The page has no channel to the Shell, as when it is opened in a browser of its own. */
 export class NoShellChannel extends Schema.TaggedError<
   NoShellChannel,
   { readonly brand: unique symbol }

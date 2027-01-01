@@ -83,11 +83,6 @@ const continuationsStartingAtOnce = Math.max(1, Math.min(6, cpus().length));
 
 const clientMadeId = Schema.decodeUnknownOption(ClientRequestId);
 
-/**
- * Sending a message: the Host saves it under the id its Client made and hands it to a new Turn or to
- * the running one, or queues it until the Harness can take it. What a Session is set to, its name
- * write and its delete change here too, so none crosses a message.
- */
 export class Sending extends Context.Service<
   Sending,
   {

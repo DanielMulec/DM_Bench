@@ -34,7 +34,6 @@ describe("the Development Copy's identity", () => {
     );
   });
 
-  // macOS brings to the front the app it knows by the bundle id of a clicked notification.
   it("differs for two checkouts, also of the same folder name", () => {
     expect(developmentAppIdentity("/a/DM_Bench").bundleId).not.toBe(
       developmentAppIdentity("/b/DM_Bench").bundleId,
@@ -58,7 +57,6 @@ const signature = (bundle: string): string => {
   return shown.stderr;
 };
 
-// `<bundle>/Contents/MacOS/<executable>`
 const bundleOf = (executable: string) => join(executable, "..", "..", "..");
 
 describe.runIf(process.platform === "darwin")("the Development Copy's app on macOS", () => {
@@ -69,8 +67,6 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
   let iconSvgPath = "";
   const checkout = "/Users/someone/Projekte/DM_Bench-wt-test";
 
-  // A stand-in for Electron.app as the electron package downloads it, with an executable
-  // someone else signed and a symbolic link inside, as its frameworks have.
   beforeEach(() => {
     folder = mkdtempSync(join(tmpdir(), "dm-bench-development-app-test-"));
     source = join(folder, "Electron.app");
@@ -174,7 +170,6 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
 
   it("leaves what a start still makes, and removes what an ended start left", () => {
     const running = join(cache, `0123456789ab.building-${process.pid}`);
-    // No process has an id that high.
     const ended = join(cache, "0123456789ab.building-99999999");
     mkdirSync(running, { recursive: true });
     mkdirSync(ended, { recursive: true });
@@ -202,7 +197,6 @@ describe.runIf(process.platform === "darwin")("the Development Copy's app on mac
             output += chunk.toString();
           });
           child.once("error", (error) => settle({ code: null, output: String(error) }));
-          // Once its output has ended too.
           child.once("close", (code) => settle({ code, output }));
         }),
     );

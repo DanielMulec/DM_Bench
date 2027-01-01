@@ -4,7 +4,6 @@ import type { Page } from "playwright";
 const faultsName = "dmBenchQaFaults";
 const heldName = "dm-bench-qa-held";
 
-/** What a journey does to the Window's connection to the Host. It lasts beyond the snippet. */
 export interface ConnectionFaults {
   /** Closes every open connection, and gives how many there were. The Window connects again. */
   readonly drop: () => Promise<number>;
@@ -146,7 +145,6 @@ const installFaults = (names: { readonly faults: string; readonly held: string }
 
 const readCount = Schema.decodeUnknownSync(Schema.Int);
 
-/** The faults on the Window's page, which is loaded again where it has none yet. */
 export const faultsOn = async (
   page: Pick<Page, "addInitScript" | "evaluate" | "reload">,
 ): Promise<ConnectionFaults> => {

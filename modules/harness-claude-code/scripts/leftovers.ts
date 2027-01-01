@@ -146,9 +146,8 @@ interface FilesOfAFolder {
 }
 
 /**
- * Of the paths that came since `before`, those of `workingFolder`, which may be gone already. Two
- * working folders can share the name under which Claude Code keeps their conversations, so only a new
- * conversation whose own file names the working folder counts, with what bears its id.
+ * Two working folders can share the name under which Claude Code keeps their conversations, so only a
+ * new conversation whose own file names the working folder counts, with what bears its id.
  */
 export const newHarnessFilesOf = (before: HarnessFiles, workingFolder: string): FilesOfAFolder => {
   const folder = checkedWorkingFolder(workingFolder);

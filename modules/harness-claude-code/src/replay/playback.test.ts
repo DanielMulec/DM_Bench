@@ -19,7 +19,6 @@ const userMessage = (content: string): SDKUserMessage => ({
   parent_tool_use_id: null,
 });
 
-/** The recording's first message, then its second once `secondSent` settles, when given. */
 async function* handedIn(secondSent?: Promise<void>): AsyncGenerator<SDKUserMessage> {
   yield userMessage(first);
   if (secondSent !== undefined) {
@@ -28,7 +27,6 @@ async function* handedIn(secondSent?: Promise<void>): AsyncGenerator<SDKUserMess
   }
 }
 
-/** `stopped-turn` with `recorded` as a call just before its interrupt. */
 const recordedBeforeTheInterrupt = (recorded: SettingCall): PlaybackOptions => ({
   edit: (lines, query) => {
     const at = lines.findIndex((line) => "call" in line && line.call === "interrupt");
@@ -41,16 +39,11 @@ const recordedBeforeTheInterrupt = (recorded: SettingCall): PlaybackOptions => (
 
 const modelRecordedBeforeTheInterrupt = recordedBeforeTheInterrupt({ setModel: "sonnet" });
 
-/** `stopped-turn` with a setting of the Model recorded first in the query that resumes its first. */
 const modelRecordedAsTheSecondTurnBegins: PlaybackOptions = {
   edit: (lines, query) =>
     query === 1 ? [{ t: 0, call: { setModel: "sonnet" } }, ...lines] : lines,
 };
 
-/**
- * Plays `stopped-turn` on one query, made the calls of `calls` as it starts; with `secondSent`, its
- * second message is handed in once that settles.
- */
 const played = (
   playback: PlaybackOptions,
   calls: (running: AgentQuery) => Effect.Effect<void, unknown>,

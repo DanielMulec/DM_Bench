@@ -45,7 +45,6 @@ describe("the wait for what the Harness declares in a Working Folder", () => {
       }
 
       assert.deepStrictEqual(stillWaiting, []);
-      // From before the wait's first step to where the Harness was asked already.
       assert.deepStrictEqual([askedAtStep.at(0), askedAtStep.at(-1)], [false, true]);
     }),
   );

@@ -28,7 +28,6 @@ const QueuedRow = Schema.Struct({
   skips_hold: Schema.Literals([0, 1]),
 });
 
-/** A Queued Message with what the Session was set to when it was sent. */
 export interface WaitingMessage extends SentWith {
   readonly message: QueuedMessage;
 }
@@ -66,10 +65,6 @@ const nextPlace = (sql: Database["Service"], sessionId: SessionId) =>
 const placeBeforeAll = (sql: Database["Service"], sessionId: SessionId) =>
   sql`(SELECT MIN(place) - 1 FROM ${everyPlace(sql, sessionId)})`;
 
-/**
- * The place a message keeps on its way to a Harness, where it stands again if it comes back from its
- * Turn: the one it waited in, or the one after every message sent to the Session before.
- */
 export const placeKept = (
   sql: Database["Service"],
   sessionId: SessionId,
@@ -88,7 +83,6 @@ const rowsOf = <A, E>(...updates: ReadonlyArray<Effect.Effect<ReadonlyArray<A>, 
 
 const holdsOrReleases = ({ _tag }: QueueChange) => _tag === "Held" || _tag === "Released";
 
-/** The Session's Queued Messages and whether they are held, in the Core's database. */
 export const queueStatements = (sql: Database["Service"]) => {
   const columns = sql.literal(
     "id, text, images, sent_by, picks, plan, waits_for_background_tasks, skips_hold",

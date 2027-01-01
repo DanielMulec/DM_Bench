@@ -9,11 +9,6 @@ import { HostId } from "./ids.ts";
 export const Capability = Schema.Literals(["messageWhileTurnRuns", "backgroundTasks", "images"]);
 export type Capability = typeof Capability.Type;
 
-/**
- * The name of the Slash Command a message starts with, without its slash: its first word is a
- * `/` followed by a name with no further slash, such as `/compact`, where a path such as
- * `/Users/someone/file` is an ordinary message; undefined for a message that starts with none.
- */
 export const slashCommandNameOf = (message: string): string | undefined =>
   /^\/([^\s/]+)(?:\s|$)/u.exec(message.trimStart())?.[1];
 

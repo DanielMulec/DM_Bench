@@ -49,7 +49,6 @@ const taskId = (id: string): string => `task ${id}`;
 const keptByTheTaskToolsOnly = (list: Todos): Todos =>
   list.filter((kept) => kept.id.startsWith("task "));
 
-/** How a todo tool's call changes the list, from its input and its structured result. */
 type Change = (list: Todos, input: unknown, output: unknown) => Option.Option<Todos>;
 
 const written: Change = (_list, _input, output) =>
@@ -93,7 +92,6 @@ const changesByTool: ReadonlyMap<string, Change> = new Map([
   ["TaskUpdate", updated],
 ]);
 
-/** Whether the tool is one of those that change Claude Code's todo list. */
 export const carriesTodoList = (tool: string): boolean => changesByTool.has(tool);
 
 const sameTodos = (a: Todos, b: Todos): boolean =>
@@ -103,10 +101,6 @@ const sameTodos = (a: Todos, b: Todos): boolean =>
       each.id === b[place]?.id && each.text === b[place].text && each.status === b[place].status,
   );
 
-/**
- * The todo list of Claude Code's main agent as its todo tools change it. It starts from the
- * list the Turn was handed, so that a change of one todo gives the whole list.
- */
 export class TodoTracking {
   #list: Todos;
   readonly #calls = new Map<

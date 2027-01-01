@@ -14,7 +14,6 @@ import type { RecordStatements } from "./statements.ts";
 
 const continuationsCutInARow = 3;
 
-/** A Turn that DM Bench's stop cut, with which the Harness is to go on. */
 interface CutTurn {
   readonly turn: TurnId;
   /** The Turn's end, in milliseconds since 1970. */
@@ -23,11 +22,6 @@ interface CutTurn {
   readonly tasksEnded: boolean;
 }
 
-/**
- * What the Host's start makes of a Session's continuation: one to owe in place of any owed before, none
- * any more, as while the setting is off or a question waits for its answer, or, where no Turn was cut that a Client is told of, what the last
- * run left on the list.
- */
 export type ToContinue =
   | { readonly _tag: "Owed"; readonly cut: CutTurn }
   | { readonly _tag: "None" }
@@ -42,10 +36,6 @@ const LeftRunning = Schema.Struct({
   tasks_open: Bit,
 });
 
-/**
- * Which Turns DM Bench's stop cut are to go on. `aroundTheClose` reads what the last run left open of a
- * Session before `close` ends it, in the transaction that sorts the Session out.
- */
 export const cutTurnStatements = (
   sql: Database["Service"],
   { openRequestOf }: Pick<RecordStatements, "openRequestOf">,

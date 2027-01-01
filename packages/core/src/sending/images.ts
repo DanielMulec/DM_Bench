@@ -5,20 +5,17 @@ import { imageLimits, imageTypeOf } from "../shapes.ts";
 import type { MessageImagesRefusal, StoredImage } from "../shapes.ts";
 import type { StoredImages } from "../stored-images.ts";
 
-/** An image a message names: as the Host stored it, and as its Harness is handed it. */
 export interface ImageOfMessage {
   readonly stored: StoredImage;
   readonly handed: MessageImage;
 }
 
-/** The images of a message as the Host stored them, which its Session Item records. */
 export const storedOf = (images: ReadonlyArray<ImageOfMessage>): ReadonlyArray<StoredImage> =>
   images.map(({ stored }) => stored);
 
 export const handedOf = (images: ReadonlyArray<ImageOfMessage>): ReadonlyArray<MessageImage> =>
   images.map(({ handed }) => handed);
 
-/** The images a message names cannot be handed to the Harness. */
 export class ImagesRefused extends Data.TaggedError("ImagesRefused")<{
   readonly reason: MessageImagesRefusal;
   readonly message: string;
@@ -35,11 +32,6 @@ const tooLargeTogether = refuseImages(
 const notFound = (id: string) =>
   refuseImages("imageNotFound", `The Host has no image with the id ${id}.`);
 
-/**
- * The images a message names, in order, read whole; refused when the Harness takes none, past 20
- * images, 80 MiB together or 10 MiB in one, or for one not stored, unreadable or no longer of its
- * stored type. It reads no Session's state, so it runs before the permit ordering the messages.
- */
 export const readImagesOfMessage = Effect.fnUntraced(function* (
   images: StoredImages["Service"],
   adapter: HarnessAdapter,

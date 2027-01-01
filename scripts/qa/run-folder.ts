@@ -20,12 +20,10 @@ const Started = Schema.Struct({
   host: Schema.optionalKey(Process),
 });
 
-/** The Development Copy a QA run started last: noted at its start, and in full once it is up. */
 export type Started = typeof Started.Type;
 
 const readRecord = Schema.decodeUnknownSync(Schema.fromJsonString(Started));
 
-/** The folder of one QA run, which holds its Data Folder, logs and screenshots. */
 export interface RunFolder {
   readonly dataFolder: string;
   readonly shots: string;
@@ -47,10 +45,6 @@ const realPathOf = (path: string): string => {
   return join(realPathOf(dirname(path)), basename(path));
 };
 
-/**
- * The QA run's folder, made where it is missing. Throws, with nothing made, where any of it would lie
- * in the Installed Copy's Data Folder, which is `~/.dmbench`.
- */
 export const openRunFolder = (named: string, home = homedir()): RunFolder => {
   const folder = resolve(named);
   const [dataFolder, shots, logs] = [

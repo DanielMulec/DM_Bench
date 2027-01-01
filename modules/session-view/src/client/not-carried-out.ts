@@ -1,4 +1,3 @@
-/** Why a Client Request came to nothing, whatever it asked, in the words it was reported in. */
 export type NotCarriedOut =
   | { readonly _tag: "AccessRefused" | "RequestIdUsed"; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };

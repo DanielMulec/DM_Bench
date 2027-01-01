@@ -23,7 +23,6 @@ import { makeSendLane } from "./send-lane.ts";
 import { makeStartPlaces } from "./start-places.ts";
 import type { SendingState } from "./state.ts";
 
-/** Work of a Session's under way that never ends, behind which the rest of its list waits. */
 const olderWork = () => {
   const begun = new Set<SessionId>();
   const kind = owedWorkKind({
@@ -39,7 +38,6 @@ const olderWork = () => {
   return { begun, kind };
 };
 
-/** What Sending holds in memory, with no stream open. */
 const sendingState = Effect.gen(function* () {
   const taking = yield* Semaphore.make(1);
   const owedMessages: SendingState["owedMessages"] = new Map();

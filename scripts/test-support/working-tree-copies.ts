@@ -48,10 +48,6 @@ const filesOfWorkingTree = (): string => {
   return copy;
 };
 
-/**
- * A throwaway copy in which a test plants what a mechanical check must fail on, before it runs the
- * real check there.
- */
 export const copyWithLinkedPackages = (): string => {
   const copy = filesOfWorkingTree();
   symlinkSync(join(repo, "node_modules"), join(copy, "node_modules"));
@@ -129,7 +125,6 @@ export const runCheck = (folder: string, script: string) => {
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
 };
 
-/** Runs one of this checkout's own executable scripts, without the Pi session that runs the tests. */
 export const runScript = (
   script: string,
   args: ReadonlyArray<string>,

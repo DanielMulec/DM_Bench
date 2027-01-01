@@ -36,9 +36,8 @@ describe("the Host's process", () => {
       if (descendantPidFile !== undefined) {
         try {
           process.kill(Number(readFileSync(descendantPidFile, "utf8")), "SIGKILL");
-        } catch {
-          // It has ended by itself.
-        }
+          // oxlint-disable-next-line eslint/no-empty -- the process has ended by itself
+        } catch {}
       }
     } finally {
       rmSync(folder, { recursive: true, force: true });

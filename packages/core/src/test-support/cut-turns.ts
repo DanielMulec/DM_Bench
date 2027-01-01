@@ -30,10 +30,8 @@ import {
   worksOn,
 } from "./warm-streams.ts";
 
-/** How many continuations are to start at once, told apart from what the Host goes by. */
 export const expectedContinuationStartLimit = Math.min(6, cpus().length);
 
-/** As `hostOfItsOwn`, at the time it is: Hosts in processes of their own ran before on the real clock. */
 export const hostNow = (
   fixture: ReturnType<typeof adapterWith>,
   dataFolder: string,
@@ -63,10 +61,6 @@ const sessionIn = (client: HostClient, folder: string) =>
     Effect.map(({ id }) => id),
   );
 
-/**
- * Leaves a Turn running in a Session whose conversation the Turn before it began, with every Harness
- * Request saved that the Turn opens.
- */
 export const leaveRunning = Effect.fnUntraced(function* (
   client: HostClient,
   dataFolder: string,
@@ -113,7 +107,6 @@ export const quitWhileATurnRuns = Effect.fnUntraced(function* (
 export const changeSetting = (client: HostClient, on: boolean) =>
   client.ChangeBenchSettings({ continueCutTurns: on });
 
-/** The Session a while after a start in which nothing goes on. */
 export const leftAlone = Effect.fnUntraced(function* (dataFolder: string, sessionId: SessionId) {
   const going = goingOn(warmAdapterFixture(), worksOn);
   const { client } = yield* hostNow(going, dataFolder);
@@ -123,7 +116,6 @@ export const leftAlone = Effect.fnUntraced(function* (dataFolder: string, sessio
   return { asked: going.asked.length, ends: endsWithContinuations(whole) };
 });
 
-/** Several Sessions, each killed while a Turn of it runs, in the order their Turns were cut. */
 export const severalKilled = Effect.fnUntraced(function* (count: number) {
   const dataFolder = yield* throwawayDataFolder;
   const { client, kill } = yield* killableHost(dataFolder, "theClock");
@@ -134,10 +126,6 @@ export const severalKilled = Effect.fnUntraced(function* (count: number) {
   return { dataFolder, sessions };
 });
 
-/**
- * Waits until the next try of the Session's continuation waits for the time saved for it, which is told
- * with whether it still does.
- */
 export const untilItsNextTryWaits = Effect.fnUntraced(function* (
   client: HostClient,
   dataFolder: string,
@@ -152,7 +140,6 @@ export const untilItsNextTryWaits = Effect.fnUntraced(function* (
   return { at, stillWaits: () => waitsUntil(at) };
 });
 
-/** Whether it still waits right before its time, and what `asked` then holds. */
 export const rightBefore = Effect.fnUntraced(function* (
   { at, stillWaits }: Effect.Success<ReturnType<typeof untilItsNextTryWaits>>,
   asked: ReadonlyArray<unknown>,
@@ -162,7 +149,6 @@ export const rightBefore = Effect.fnUntraced(function* (
   return asked.length;
 });
 
-/** Asserts that one try began whose message has no first mark, with which its Turn would be saved. */
 export const assertBegunUnhanded = (dataFolder: string, sessionId: SessionId) => {
   const [owed = assert.fail("None is owed.")] = continuationsOwed(dataFolder, sessionId);
   assert.strictEqual(owed.tries, 1);
@@ -173,7 +159,6 @@ export const assertBegunUnhanded = (dataFolder: string, sessionId: SessionId) =>
   );
 };
 
-/** A Host that waits for the later tries, the first five and as many of the later ones as told over. */
 export const waitingForALaterTry = Effect.fnUntraced(function* (
   dataFolder: string,
   sessionId: SessionId,
@@ -192,10 +177,6 @@ export const waitingForALaterTry = Effect.fnUntraced(function* (
   return { asked: going.asked, client, nextTry, stopHost };
 });
 
-/**
- * A Host whose first try to go on no Harness read, on a clock that stands: the next waits for its time,
- * and the stream it goes to has begun and waits for the message.
- */
 export const betweenTwoTries = Effect.fnUntraced(function* (
   dataFolder: string,
   sessionId: SessionId,
@@ -224,11 +205,6 @@ export const betweenTwoTries = Effect.fnUntraced(function* (
   return { asked: going.asked, client, nextTry, stopHost };
 });
 
-/**
- * The stand-in, whose first streams, as many as told, do not start until the gate is open: DM Bench's
- * messages to them wait unhanded. `came` counts the streams that came to the gate, and `left` those that
- * left it before it was open. `letOneThrough` lets the one that came first through, and nobody else.
- */
 export const waitingAtAGate = (streams = Infinity, as: Parameters<typeof goingOn>[1] = worksOn) => {
   const gate = Deferred.makeUnsafe<void>();
   const alone = Deferred.makeUnsafe<void>();
@@ -256,11 +232,6 @@ export const waitingAtAGate = (streams = Infinity, as: Parameters<typeof goingOn
   return { came: () => came, fixture, going, left: () => left, letOneThrough, open };
 };
 
-/**
- * The stand-in, whose streams say nothing of the message they were handed until the test has them `settle`
- * it, by their place among those that started: `read`, after which it works on, or `failed` for a reason
- * that every start meets again. `startedIn` names the Session of each stream, in that order.
- */
 export const settledByTheTest = (dataFolder: string) => {
   const outcomes = new Array<Deferred.Deferred<"read" | "failed">>();
   const asked = new Array<SessionItemId>();
@@ -294,7 +265,6 @@ export const settledByTheTest = (dataFolder: string) => {
   };
 };
 
-/** The continuation as it was owed for the cut Turn, before any try of it. */
 export const owedFor = (cut: Turn | undefined) =>
   continuationPieces.owes({
     cut: cut?.id ?? assert.fail("No Turn was cut."),

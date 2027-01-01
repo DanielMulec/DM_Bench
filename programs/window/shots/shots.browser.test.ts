@@ -1,4 +1,3 @@
-/** The states of `pnpm shots`, for the check of `docs/agents/interface.md`; it compares no pixels. */
 import { hostImagesOf, shellChannelName } from "@dm-bench/core/client";
 import type { ShellChannel } from "@dm-bench/core/client";
 import { imagesKeptOf } from "@dm-bench/core/test-unsent";
@@ -44,11 +43,8 @@ const recipes = "/Users/someone/code/recipe-box";
 const shell: {
   host: RunningHost | undefined;
   throwing: Array<string>;
-  /** What the page's reads of a stored image wait on, while a shot holds them. */
   imageReads: Promise<void> | undefined;
-  /** Whether what the page sends the Host is dropped on its way. */
   sendsNothing: boolean;
-  /** What the page sends the Host while a shot holds it, or undefined while none does. */
   onItsWay: Array<() => void> | undefined;
 } = {
   host: undefined,
@@ -271,7 +267,6 @@ const answerEach = async (
 const requestCard = (opened: OpenedWindow) =>
   opened.window.getByRole("region", { name: text("session.request") });
 
-/** The answers on a request's card, Stop aside, as they stand from left to right. */
 const answersOn = (opened: OpenedWindow) =>
   requestCard(opened)
     .getByRole("button")
@@ -291,10 +286,6 @@ const workedLineIn = (opened: OpenedWindow) =>
 const lines = (count: number, word: string) =>
   Array.from({ length: count }, (_, index) => `${word} ${index + 1}`).join("\n");
 
-/**
- * A Session in a new repository named dm-bench, whose one Turn changes the files as
- * `changes` says, played until the list of its changes is saved.
- */
 const turnChanging = async (
   files: Readonly<Record<string, string>>,
   changes: FileChanges,
@@ -368,11 +359,6 @@ const openTasks = (saved: SavedSession) =>
 const changesControlIn = ({ window }: OpenedWindow) =>
   window.getByRole("button", { name: text("session.changes.panel"), exact: true });
 
-/**
- * A Session in a new repository named `folderName` whose two Turns each changed files, played
- * until the second's list is saved, in a Window of that width, its Harness giving the start-up
- * answer of the recording `startUpFrom` where named.
- */
 const twoTurnsChanging = async (
   width = 1440,
   folderName = "dm-bench",
@@ -1263,7 +1249,6 @@ describe("the Window's states, in Light and Dark", () => {
     const recording = "continued-turn";
     const { host, id } = await oneSession(recording, "Wait for the harbour");
     const { picks } = await commands.recordedSettings(recording);
-    // A pick is taken once the Harness has said what it can be set to.
     await expect
       .poll(async () => {
         await commands.advanceClock(host.url, 1000);
@@ -1579,7 +1564,6 @@ describe("the Window's states, in Light and Dark", () => {
     const offered = text("session.messageBox.placeholderWithSlashCommands", {
       harness: harness?.name ?? "",
     });
-    // The Harness gives its start-up answer, with its Slash Commands, a while after it is asked.
     for (let step = 0; step < 600 && box.query()?.getAttribute("placeholder") !== offered;) {
       await commands.advanceClock(host.url, 100);
       step += 1;
@@ -1601,7 +1585,6 @@ describe("the Window's states, in Light and Dark", () => {
       .toHaveTextContent("/configkey=valueSet a setting by key");
     await shoot(opened, "74-slash-menu-narrowed");
 
-    // Only the description of /update-config holds "hooks".
     await box.fill("/hooks");
     await expect
       .poll(() => opened.doc()?.querySelector("[role=option] span")?.textContent)
@@ -2530,7 +2513,6 @@ describe("the Settings page, in Light and Dark", () => {
   });
 });
 
-/** A picture drawn in the page, as a screenshot of a page with a heading and lines of text. */
 const drawnPicture = async (width: number, height: number, accent: string): Promise<string> => {
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -2568,7 +2550,6 @@ const base64Of = async (canvas: HTMLCanvasElement): Promise<string> => {
   return btoa(Array.from(bytes, (byte) => String.fromCodePoint(byte)).join(""));
 };
 
-/** A red circle on white, as the recordings' image, drawn larger than any a recording holds. */
 const drawnCircle = async (width: number, height: number): Promise<string> => {
   const canvas = document.createElement("canvas");
   canvas.width = width;

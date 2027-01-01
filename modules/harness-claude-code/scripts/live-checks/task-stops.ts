@@ -7,11 +7,6 @@ import { isClaudeCodeItself } from "../processes.ts";
 import { structuredCallsOf, streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
-/**
- * Two commands in the background and a file written under "Ask for approval"; another file
- * written while they run, asked about and allowed. The journey then stops the first command alone
- * while no Turn runs, and the other with "Stop all".
- */
 export const taskStops = [
   "Use the Bash tool twice in one message, each call with run_in_background set to true: first to run the command sleep 300, then to run the command sleep 301. Do not wait for them. Then use the Write tool once to create the file a.txt with the text a. Then reply with the single word started.",
   "Use the Write tool once to create the file notes.txt with the text hi. Then reply with the single word ok.",

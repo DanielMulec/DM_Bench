@@ -21,10 +21,6 @@ export type ImageFailure =
   | { readonly _tag: "Refused"; readonly reason: ImageRefusal; readonly detail: string }
   | { readonly _tag: "NotReached"; readonly detail: string };
 
-/**
- * The images of a Host over HTTP on its port, each request with the Client's access in the
- * access header and never in an address.
- */
 export interface HostImages {
   readonly store: (bytes: Uint8Array) => Effect.Effect<StoredImage, ImageFailure>;
   /** The image with that id, under the type the Host serves it with. */

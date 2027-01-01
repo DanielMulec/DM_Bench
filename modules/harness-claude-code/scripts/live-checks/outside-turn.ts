@@ -35,7 +35,6 @@ const OutsideAnswer = Schema.Struct({
 const decodeOutsideAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(OutsideAnswer));
 const decodeConversationId = Schema.decodeUnknownOption(ClaudeConversationId);
 
-/** What the turn outside DM Bench answered, as `claude -p --output-format json` prints it. */
 interface OutsideTurn {
   readonly pid: number | undefined;
   /** Null where `claude` did not end by itself within `outsideTurnLimit`, or did not start. */
@@ -112,7 +111,6 @@ const turnOutsideOfDmBench = (conversationId: string, workingFolder: string) =>
     }),
   );
 
-/** Whether the first Turn's Claude Code sits idle during the turn outside, or has ended before it. */
 export type FirstProcess = "idle" | "ended";
 
 export interface OutsideTurnRun {
@@ -145,10 +143,6 @@ const endFirstProcess = Effect.fnUntraced(function* (running: ReadonlyArray<Proc
   }
 });
 
-/**
- * Runs `inDmBench` on the Harness behind `sdk` with Project Trust off, and the turn outside
- * between them with the user's `claude`; spends usage.
- */
 export const liveOutsideTurn = Effect.fnUntraced(function* (
   sdk: AgentSdk,
   firstProcess: FirstProcess,

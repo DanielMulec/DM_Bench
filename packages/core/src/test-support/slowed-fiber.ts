@@ -53,11 +53,6 @@ class SlowingScheduler extends Scheduler.MixedScheduler {
   }
 }
 
-/**
- * Lets a test slow a fiber of a Host that runs with the `scheduler` down at a statement of its, so
- * that another overtakes it before its next; `stepUntil` has it go on a step at a time. `onStatement`
- * is told each statement that can answer with rows, how many those are, and the fiber that ran it.
- */
 export const slowingAFiber = (onStatement: (sql: string, rows: number, fiber: AnyFiber) => void) =>
   Effect.acquireRelease(
     Effect.sync(() => {

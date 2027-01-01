@@ -5,7 +5,6 @@ import { commands } from "vite-plus/test/browser";
 
 import type { RunningHost } from "./hosts.ts";
 
-/** The first settings the Host tells of the Session, none where it tells nothing. */
 export const settingsTold = (host: RunningHost, sessionId: SessionId) =>
   Effect.runPromise(
     Effect.scoped(
@@ -16,10 +15,6 @@ export const settingsTold = (host: RunningHost, sessionId: SessionId) =>
     ),
   );
 
-/**
- * Moves the Host's clock until the Session's declarations hold what is awaited, a Harness Option
- * where not named, as after the Harness's start-up answer; fails after a minute of the clock.
- */
 export const untilDeclared = async (
   host: RunningHost,
   sessionId: SessionId,

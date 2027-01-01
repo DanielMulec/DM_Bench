@@ -78,10 +78,6 @@ export interface Journal {
   readonly reserve: (at: number) => number | undefined;
 }
 
-/**
- * The journal in the browser's `localStorage`, which takes in one synchronous step what may not
- * reach the database before the page is gone. `refused` is told why a use of it failed.
- */
 export const makeJournal = (run: string, refused: (error: unknown) => void): Journal => {
   const readItem = (name: string): string | null | undefined => {
     try {
@@ -189,11 +185,6 @@ export const makeJournal = (run: string, refused: (error: unknown) => void): Jou
   };
 };
 
-/**
- * The changes the entries, in the order of their times, make to the stored drafts, by their keys.
- * An entry counts when it is newer than its draft: it takes the place of the fields it names, and
- * an addition goes after them.
- */
 export const replayed = (
   stored: ReadonlyMap<string, DraftChange>,
   entries: ReadonlyArray<Entry>,

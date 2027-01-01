@@ -81,11 +81,6 @@ const sendIntoRunningTurnOrSayWhereItGoes = Effect.fnUntraced(function* (
   return theHarnessWaits ? "queuedPastTheHold" : "startsATurn";
 });
 
-/**
- * Saves the answer of a question a restart left open, in one step with the message of the user's that
- * takes it to the Harness, and releases no held queue. It answers what the open stream is to be asked
- * before, if anything. Run under the permit of `taking`.
- */
 export const answerAsMessage = Effect.fnUntraced(function* (
   state: SendingState,
   answered: AnsweredQuestion,

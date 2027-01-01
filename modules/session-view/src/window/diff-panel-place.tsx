@@ -6,11 +6,6 @@ import type { ReactNode } from "react";
 import type { PanelAt } from "../client.ts";
 import { useWideWindow } from "./wide-window.ts";
 
-/**
- * Where the diff panel stands while it is open at `at`: in a Window at least 1,100 pixels wide,
- * the right column of the main area; in a narrower one, a sheet over the main area, which keeps
- * showing the panel where it last stood, and takes no input, while it slides out.
- */
 export const DiffPanelPlace = ({
   at,
   covered,

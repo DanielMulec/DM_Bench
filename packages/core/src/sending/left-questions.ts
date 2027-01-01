@@ -5,7 +5,6 @@ import type { Question, SessionId, SessionItem } from "../shapes.ts";
 import type { SendingState } from "./state.ts";
 import { openRequestOn } from "./stream-state.ts";
 
-/** A question that a restart of the Host left open: it takes an answer, and no Turn waits on it. */
 export interface LeftQuestion {
   readonly item: ItemWrite;
   readonly request: Question;
@@ -23,10 +22,6 @@ const asLeftQuestion = ({
     ? [{ item: { closing, content, id, rawId, subagent, turnId }, request: content.request }]
     : [];
 
-/**
- * The Session's questions left open, in their order. Only under the permit of `taking` is a question
- * whose Harness gives it up at that moment never taken for one.
- */
 export const questionsLeftOpen = (
   { records, streams }: Pick<SendingState, "records" | "streams">,
   sessionId: SessionId,
@@ -38,10 +33,6 @@ export const questionsLeftOpen = (
       .flatMap(asLeftQuestion);
   });
 
-/**
- * What the Session waits for the user on: the questions a restart left open, and whether a Harness waits
- * on a request besides them. Read under the permit of `taking`, as `questionsLeftOpen` is.
- */
 export const waitsForTheUser = Effect.fnUntraced(function* (
   state: Pick<SendingState, "records" | "streams">,
   sessionId: SessionId,

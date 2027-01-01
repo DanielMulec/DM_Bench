@@ -59,11 +59,6 @@ const TaskLine = ({
   );
 };
 
-/**
- * The Session's open Background Tasks, docked above the message box and the todo list's line
- * while one is open, folded at first. A task whose stop was asked (`stopping`) reads "Stopping…"
- * until the Harness reports its end, which takes it off the list.
- */
 export const BackgroundDock = ({
   tasks,
   stopping,

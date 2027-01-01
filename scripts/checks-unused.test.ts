@@ -12,9 +12,6 @@ import {
   withLine,
 } from "./test-support/working-tree-copies.ts";
 
-// knip never reports an export whose comment carries one of these tags, whatever its
-// configuration says; an exception belongs in the configuration, with its reason. Git's
-// extended patterns have no word boundary on every platform, so the end is spelled out.
 const taggedExports = (folder: string) =>
   spawnSync(
     "git",
@@ -36,8 +33,6 @@ const taggedExports = (folder: string) =>
   );
 
 describe("the check for unused code", { timeout: 120_000 }, () => {
-  // A copy with packages of its own: in a copy that links this working tree's packages, a
-  // package's name leads to this working tree's files.
   const repository = repositoryForTests();
 
   it("is part of pnpm check and not of the static checks the pre-commit hook runs", () => {

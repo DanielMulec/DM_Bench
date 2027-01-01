@@ -78,7 +78,6 @@ const Entry = ({
   }
 };
 
-/** Makes the session view on the Window's runtime, once, when the Window starts. */
 export const makeSessionView = ({ runtime }: WindowServices) => {
   const atomsOf = makeSessionAtoms(runtime);
   const benchSettings = runtime.atom(

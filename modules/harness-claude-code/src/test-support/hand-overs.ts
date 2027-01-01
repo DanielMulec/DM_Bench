@@ -9,7 +9,6 @@ import { isMessage } from "../replay/format.ts";
 import type { Played } from "../replay/recorded.ts";
 import { commandsNamed, firstResultOf } from "./next-message.ts";
 
-/** What Claude Code notes of a message it was handed, by the message's id. */
 export type NoteState = "queued" | "started" | "completed" | "cancelled" | "discarded" | "refused";
 
 const isAbout = (line: Played, id: string) =>
@@ -48,7 +47,6 @@ export const noteOf = (id: string, state: NoteState): SDKMessage => {
 
 export const wordsOfAFailedResult = "The credit is used up.";
 
-/** A result of Claude Code's, failed or not, that names as taken the messages `ties`, or none. */
 export const resultThat = (
   ends: "completed" | "failed",
   ties: ReadonlyArray<string> = [],
@@ -69,11 +67,6 @@ export const resultThat = (
   return tied;
 };
 
-/**
- * The lines of a query in which Claude Code takes the message handed in `at` that place and never
- * confirms it: of what it said about it, `notes` alone are left, right after it was handed in or
- * after the first result where one comes later.
- */
 export const neverConfirming = (
   lines: ReadonlyArray<Played>,
   at: number,
@@ -96,7 +89,6 @@ export const neverConfirming = (
   return [...kept, ...notes.map((state) => ({ t, out: noteOf(id, state) }))];
 };
 
-/** How a stand-in's first query ends before Claude Code read anything of its prompt. */
 interface EndsUnread {
   /** Once it is done, the query ends. */
   readonly ends: Deferred.Deferred<void>;
@@ -108,7 +100,6 @@ interface EndsUnread {
   readonly says?: ReadonlyArray<SDKMessage>;
 }
 
-/** Claude Code whose first queries end without having read a message; the later are `sdk`'s own. */
 export const endingUnread = (
   sdk: AgentSdk,
   { ends, queries = 1, says = [], words }: EndsUnread,
@@ -156,11 +147,6 @@ const idOrBlank = Option.getOrElse(() => "");
 const readingToTheEnd = (readNext: ReturnType<typeof readingInto>) =>
   Stream.fromEffectRepeat(readNext).pipe(Stream.takeWhile(Option.isSome), Stream.drain);
 
-/**
- * Claude Code that reads the first message of its prompt and no more, until `goesOn` or an interrupt:
- * it then delivers what `says` gives for that message, `saidAll` done as the last of it is taken, and
- * reads on, delivering nothing more, or fails with `breaksWith`. `read` holds the texts it read.
- */
 export const readingOneMessage = (
   sdk: AgentSdk,
   says: (id: string) => ReadonlyArray<SDKMessage>,
@@ -207,7 +193,6 @@ export const readingOneMessage = (
   };
 };
 
-/** `read` gathers the contents of the messages read, over the prompts of every query. */
 export const completingEach = (sdk: AgentSdk) => {
   const read = new Array<unknown>();
   const completing: AgentSdk = {
@@ -224,11 +209,6 @@ export const completingEach = (sdk: AgentSdk) => {
   return { sdk: completing, read };
 };
 
-/**
- * Claude Code that completes the first message of its prompt, gives a failed result tied to nothing
- * and lists the command `listed` at `fails`, reads the next message at `readsOn` and then breaks in
- * `words`, or ends without them, with no word of that message. `read` holds the texts it read.
- */
 export const endingOnTheNextMessage = (sdk: AgentSdk, listed: string, words?: string) => {
   const [fails, readsOn] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
   const read = new Array<unknown>();
@@ -263,11 +243,6 @@ export const endingOnTheNextMessage = (sdk: AgentSdk, listed: string, words?: st
   };
 };
 
-/**
- * Claude Code that completes the first message of its prompt and begins a Turn of its own with `init`;
- * at `fails` that Turn fails and it begins another, `begunAgain` done once the Harness Adapter asks for
- * more after that one's `init`, and it reads on, delivering nothing more. `read` holds the texts it read.
- */
 export const beginningTwoTurnsOfItsOwn = (sdk: AgentSdk, init: SDKMessage) => {
   const [fails, begunAgain] = [Deferred.makeUnsafe<void>(), Deferred.makeUnsafe<void>()];
   const read = new Array<unknown>();
@@ -300,7 +275,6 @@ export const beginningTwoTurnsOfItsOwn = (sdk: AgentSdk, init: SDKMessage) => {
   };
 };
 
-/** An Agent SDK whose first `times` queries are not started, as `failure` says; the later are `sdk`'s. */
 export const notStarting = (
   sdk: AgentSdk,
   failure: AgentSdkFailed | ClaudeMissing,

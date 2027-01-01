@@ -5,7 +5,6 @@ import { isDeepStrictEqual } from "node:util";
 import { isMessage } from "./format.ts";
 import type { Call } from "./format.ts";
 
-/** The message with each recorded text replaced by the one played now. */
 export const withReplaced = (
   message: SDKMessage,
   nowByRecorded: ReadonlyMap<string, string>,
@@ -18,7 +17,6 @@ export const withReplaced = (
   return isMessage(parsed) ? parsed : message;
 };
 
-/** The words of a denial, as a playback replaces the recorded ones with the test's. */
 export const answerText = (answer: PermissionResult | null): string | undefined =>
   answer?.behavior === "deny" ? answer.message : undefined;
 
@@ -28,7 +26,6 @@ const questionAnswersJson = (answer: PermissionResult | null): string =>
 const updatedPermissionsOf = (answer: PermissionResult | null) =>
   (answer?.behavior === "allow" ? answer.updatedPermissions : null) ?? null;
 
-/** Why an answer is not the one the recording was given, or undefined when it is. */
 export const whyUnlikeRecorded = (
   tool: string,
   recorded: PermissionResult | null,

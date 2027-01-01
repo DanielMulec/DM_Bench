@@ -10,10 +10,6 @@ import type { Scope } from "effect";
 import type { AgentSdk } from "./agent-sdk.ts";
 import type { StartedQuery } from "./turn-query.ts";
 
-/**
- * Writes the name into a conversation of Claude Code's that no query of the adapter runs: the
- * Agent SDK appends it to the conversation's file.
- */
 export const nameConversation =
   (sdk: AgentSdk) =>
   (naming: ConversationNaming): Effect.Effect<void, ConversationNotNamed> =>
@@ -32,7 +28,6 @@ export const nameConversation =
 
 type NameAsked = Extract<StreamInput, { readonly _tag: "NameConversation" }>;
 
-/** What the Harness Adapter notes of the names it hands Claude Code. */
 interface HostNames {
   readonly handing: (name: string) => void;
   readonly refused: (name: string) => void;
@@ -106,11 +101,6 @@ const nameOnQuery = (
     );
   });
 
-/**
- * Hands the names handed to the stream to Claude Code's query one at a time, in their order, once
- * it has started its session, as renames by the user, each before its `until` or not at all; tells
- * `host` of each name as it is handed over and as Claude Code refuses it, and `report` each answer.
- */
 export const namesOnQuery = (
   started: Deferred.Deferred<StartedQuery>,
   report: (reports: ReadonlyArray<HarnessReport>) => void,

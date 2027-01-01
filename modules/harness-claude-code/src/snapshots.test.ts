@@ -1,7 +1,3 @@
-/**
- * Time passes on the test clock only, apart from the connection's pings and time limits and
- * the `git` the Host runs.
- */
 import { connectToHost } from "@dm-bench/core/client";
 import type { HostClient } from "@dm-bench/core/client";
 import { coreMigrations, databaseFileName, owedWorkKind, startHost } from "@dm-bench/core/host";
@@ -75,7 +71,6 @@ const repository = (files: Readonly<Record<string, string | Uint8Array>>, commit
     return folder;
   });
 
-/** What a user sees of the repository with Git, apart from DM Bench's own refs. */
 const repositoryState = (folder: string) => ({
   index: readFileSync(join(folder, ".git", "index")).toString("base64"),
   status: gitIn(folder, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=all"),
@@ -91,7 +86,6 @@ const benchRefs = (folder: string) =>
     .split("\n")
     .filter((line) => line.length > 0);
 
-/** Whether a `git` the Host started, itself or a stand-in's script, still runs. */
 const hostRunsGit = (): boolean =>
   execFileSync("/bin/ps", ["-A", "-o", "ppid=,args="], {
     encoding: "utf8",
@@ -103,11 +97,6 @@ const hostRunsGit = (): boolean =>
       return Number(parent) === process.pid && /(?:^|[\s/])git(?:\s|$)/u.test(command);
     });
 
-/**
- * With the clock standing, so that the Host has what the real `git` wrote before the test moves
- * the clock past a first Snapshot's limit: a ref is there a moment before the `git` that wrote it
- * has exited, and only its exit gives the Host the Snapshot.
- */
 const untilRefsAre = Effect.fnUntraced(function* (
   client: HostClient,
   folder: string,
@@ -154,8 +143,6 @@ const hostOn = (dataFolder: string, sdk: AgentSdk, owedWork: ReadonlyArray<OwedW
     modules: [{ ...withoutTrust(claudeCodeAdapter({ sdk })), owedWork }],
   });
 
-// The connection's pings and its time limits run on real time, as they do in the Window, so
-// that moving the test clock on does not time the connection out.
 const connect = (host: RunningHost) => TestClock.withLive(connectToHost({ url: host.url, access }));
 
 const numberOf = (update: SessionUpdate): number =>
@@ -271,7 +258,6 @@ describe("the Snapshots of a Turn and the list of its changes", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // Changed and not committed before the Turn.
         writeFileSync(join(folder, "b.txt"), "bee\nbuzz\n");
 
         const { turn } = yield* turnIn(folder, () => {
@@ -580,7 +566,6 @@ describe("the Snapshots of a Turn and the list of its changes", () => {
   it.effect("a Data Folder saved by spec 3 opens, with its Turns without Snapshots", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
-      // Spec 3's DM Bench knew the first fourteen migrations.
       yield* Effect.scoped(
         startHost({
           dataFolder,
@@ -727,7 +712,6 @@ describe("the lines of a Turn's changes", () => {
 
       const { client, sessionId, turn } = yield* turnIn(folder, () => {
         for (const file of files) {
-          // A backslash and a quote take two bytes each in the answer's encoding, é two in UTF-8.
           writeFileSync(
             join(folder, file),
             numbered(1900, (at) => `${file} ${at} `.padEnd(50, String.raw`\"é`)),
@@ -787,7 +771,6 @@ describe("the lines of a Turn's changes", () => {
 
         const { client, sessionId, turn } = yield* turnIn(folder, () => {
           writeFileSync(join(folder, "latin.txt"), Uint8Array.from([0x63, 0x61, 0x66, 0xe9, 0x0a]));
-          // 600 lines of 160 emoji and an end of line: 96,600 characters, 192,600 UTF-16 units.
           writeFileSync(
             join(folder, "emoji.txt"),
             numbered(600, () => "😀".repeat(160)),
@@ -816,8 +799,6 @@ describe("the lines of a Turn's changes", () => {
       const { sessionId, turn } = yield* Effect.scoped(
         turnIn(folder, () => writeFileSync(join(folder, "n.txt"), "new\n"), { dataFolder }),
       );
-      // A `git` that hands every run to the real one, but holds a patch's read open and
-      // tells its process id through a named pipe, which the test reads without a clock.
       const wrapper = yield* throwawayFolder("dm-bench-snapshot-holding-git-");
       const told = join(wrapper, "told");
       execFileSync("mkfifo", [told], { timeout: fixtureCommandMillis });
@@ -841,7 +822,6 @@ describe("the lines of a Turn's changes", () => {
         () =>
           Effect.scoped(
             Effect.gen(function* () {
-              // The Host stops while its Client still waits for the answer.
               const hostScope = yield* Scope.fork(yield* Effect.scope);
               const host = yield* hostOn(dataFolder, replayRecording(plainTextAnswer)).pipe(
                 Scope.provide(hostScope),
@@ -907,7 +887,6 @@ const refsStayed = () =>
   logged.filter((line) => line.startsWith("The refs of a deleted Session's Snapshots stay."))
     .length;
 
-/** `script` has `$realGit` and `$folder`, the folder its `git` is in. */
 const withGit = <A, E, R>(script: string, use: (folder: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const wrapper = yield* throwawayFolder("dm-bench-snapshot-git-");
@@ -930,10 +909,6 @@ const withGit = <A, E, R>(script: string, use: (folder: string) => Effect.Effect
     );
   });
 
-/**
- * The named pipes through which a `git` of `withGit` tells that it holds, and is let go on:
- * `told` and `go` in its folder. Both are opened without blocking the test's own thread.
- */
 const gateIn = (wrapper: string) =>
   Effect.sync(() => {
     for (const pipe of ["told", "go"]) {
@@ -970,7 +945,6 @@ const cutTurn = Effect.gen(function* () {
   yield* client.SendMessage({ sessionId, itemId: SessionItemId.make(randomUUID()), text: message });
   yield* held.changing(() => writeFileSync(join(folder, "b.txt"), "bee\ncut\n"));
   yield* playUntil(follower, streaming);
-  // The Host's stop hands Claude Code the interrupt, whose answer passes on the clock.
   const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
   while (stopping.pollUnsafe() === undefined) {
     yield* TestClock.adjust("100 millis");
@@ -978,10 +952,8 @@ const cutTurn = Effect.gen(function* () {
   return { dataFolder, folder, sessionId };
 });
 
-// A `git` that never returns, as on a repository too large for its machine.
 const hangingGit = `exec sleep 600`;
 
-/** Puts a piece on the Session's list, as the Host does with a change it follows from. */
 const oweIn = (
   dataFolder: string,
   sessionId: SessionId,
@@ -996,7 +968,6 @@ const oweIn = (
   db.close();
 };
 
-/** When the piece that the list holds, whose try `tried` failed, is tried again; else nothing. */
 const nextTryIn = (dataFolder: string, tried: number): number | undefined => {
   const db = new DatabaseSync(join(dataFolder, databaseFileName), { timeout: 5000 });
   const at = db
@@ -1011,7 +982,6 @@ const callsNotedIn = (wrapper: string): number => {
   return existsSync(noted) ? readFileSync(noted, "utf8").length : 0;
 };
 
-/** Notes when each query started and when Claude Code read each message, on Effect's clock. */
 const noteQueryStarts = (sdk: AgentSdk) => {
   const startedAt: Array<number> = [];
   const readAt: Array<number> = [];
@@ -1112,7 +1082,6 @@ describe("the Snapshots of a Turn at the edges", () => {
             const later = yield* endedTurnIn(client, folder);
             const pausedAgain = yield* endedTurnIn(client, folder);
             yield* TestClock.adjust("5 minutes");
-            // Two Turns at once once the pause is over: one of them tries.
             const together = yield* Effect.all(
               [endedTurnIn(client, folder), endedTurnIn(client, folder)],
               { concurrency: "unbounded" },
@@ -1173,7 +1142,6 @@ describe("the Snapshots of a Turn at the edges", () => {
             yield* playUntil(follower, ended);
             const given = lastTurn(follower.updates);
             yield* gate.goOn;
-            // The next capture in the folder waits for the late one to end.
             const following = yield* snapshottedTurnIn(client, folder);
             const whole = Option.getOrThrow(
               yield* client.OpenSession({ sessionId }).pipe(Stream.runHead),
@@ -1244,7 +1212,6 @@ describe("the Snapshots of a Turn at the edges", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // The second `update-ref` is the first Turn's second Snapshot's.
         const holdingGit = [
           `case " $* " in *" update-ref "*)`,
           `  if [ -e "$folder/first" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
@@ -1309,7 +1276,6 @@ describe("the Snapshots of a Turn at the edges", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // The second `commit-tree` is the second Snapshot's; each `update-ref` is noted.
         const holdingGit = [
           `case " $* " in *" update-ref "*) echo "$*" >> "$folder/updated";; esac`,
           `case " $* " in *" commit-tree "*)`,
@@ -1388,7 +1354,6 @@ describe("the Snapshots of a Turn at the edges", () => {
       Effect.gen(function* () {
         const folder = yield* repository(committed);
         const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
-        // The second `add` is the second Snapshot's.
         const holdingGit = [
           `case " $* " in *" add "*)`,
           `  if [ -e "$folder/first" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
@@ -1606,7 +1571,6 @@ describe("the Snapshots of a Turn at the edges", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // The second `update-ref` is the first Turn's second Snapshot's; each is noted.
         const holdingGit = [
           `case " $* " in *" update-ref "*)`,
           `  echo "$*" >> "$folder/updated"`,
@@ -1637,7 +1601,6 @@ describe("the Snapshots of a Turn at the edges", () => {
               text: second,
             });
             yield* gate.goOn;
-            // Both Snapshots of the first Turn and the first of the next, with the clock standing.
             yield* untilRefsAre(client, folder, 3);
             yield* playUntil(
               follower,
@@ -1669,7 +1632,6 @@ describe("the Snapshots of a Turn at the edges", () => {
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // The second `update-ref` is the first Turn's second Snapshot's; each is noted.
         const holdingGit = [
           `case " $* " in *" update-ref "*)`,
           `  echo "$*" >> "$folder/updated"`,
@@ -1701,7 +1663,6 @@ describe("the Snapshots of a Turn at the edges", () => {
             });
             yield* Deferred.succeed(stops, undefined);
             yield* gate.goOn;
-            // Both Snapshots of the first Turn and the first of the next, with the clock standing.
             yield* untilRefsAre(client, folder, 3);
             yield* playUntil(follower, (updates) => turnsIn(updates).size === 2 && ended(updates));
             return {
@@ -1742,7 +1703,6 @@ describe("the Snapshots of a Turn at the edges", () => {
           writeFileSync(join(top, "lib", "lib.ts"), "lib\nchanged\n");
           writeFileSync(join(top, "lib", "added.ts"), "beside\n");
           writeFileSync(join(top, "beside.txt"), "top\nchanged\n");
-          // Staged by the user beside the Working Folder while the Turn runs.
           gitIn(top, "add", "lib/added.ts");
         });
         const answer = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
@@ -2015,7 +1975,6 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
         yield* untilRefsAre(client, folder, 2);
         yield* sendWaitingForSnapshot(client, sessionId, folder, meanwhile);
         yield* playUntil(follower, () => turns().length >= 3);
-        // The first two Turns' Snapshots and the first of the one Claude Code started.
         yield* untilRefsAre(client, folder, 5);
         writeFileSync(join(folder, "n.txt"), "written by the Turn Claude Code started\n");
         yield* playUntil(follower, () => (turns()[2]?.end ?? null) !== null);
@@ -2069,7 +2028,6 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
     () =>
       Effect.gen(function* () {
         const folder = yield* repository(committed);
-        // The second `commit-tree` is the second Snapshot's.
         const holdingGit = [
           `case " $* " in *" update-ref "*) echo "$*" >> "$folder/refs-written";; esac`,
           `case " $* " in *" commit-tree "*)`,
@@ -2124,7 +2082,6 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
     () =>
       Effect.gen(function* () {
         const { dataFolder, folder, sessionId } = yield* cutTurn;
-        // The first `update-ref` is the second Snapshot's.
         const holdingGit = [
           `case " $* " in *" update-ref "*)`,
           `  if [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi;;`,
@@ -2290,9 +2247,6 @@ describe("the `git` a capture runs", () => {
         const { sessionId, turn } = yield* Effect.scoped(
           turnIn(folder, () => writeFileSync(join(folder, "n.txt"), "new\n"), { dataFolder }),
         );
-        // As a patch is read, this `git` starts a process in a session of its own, which the end
-        // of its process group does not reach and which holds its output open, tells that
-        // process's id, and waits.
         const escapingGit = [
           `case " $* " in *" -p "*)`,
           `  perl -e 'use POSIX; setsid(); open(my $f, ">", $ARGV[0]); print $f "$$\\n"; close($f); exec "sleep", "600"' "$folder/told" &`,
@@ -2314,13 +2268,11 @@ describe("the `git` a capture runs", () => {
             const pid = Number(
               (yield* Effect.promise(() => readFile(join(wrapper, "told"), "utf8"))).trim(),
             );
-            // The clock stands, so the Host's stop ends only once the `git` has.
             yield* Scope.close(run, Exit.void);
             return pid;
           }),
         );
 
-        // The test ends the process it made leave the process group.
         assert.isAbove(escaped, 0);
         process.kill(escaped, "SIGKILL");
       }),
@@ -2341,7 +2293,6 @@ describe("the Session's Turns that changed files", () => {
         );
         const sessionId = yield* startSession(client, plainTextAnswer, folder);
         const follower = yield* follow(client, sessionId);
-        // The recorded message's whole words within its first 48 characters, and an ellipsis.
         const begins = "Answer in Markdown and use no tools: a heading…";
         yield* nextTurnChanging(client, follower, sessionId, folder, () =>
           writeFileSync(join(folder, "n.txt"), "new\nlines\n"),
@@ -2354,8 +2305,6 @@ describe("the Session's Turns that changed files", () => {
           writeFileSync(join(folder, "a.txt"), "one\n2\nthree\n");
           rmSync(join(folder, "c.txt"));
         });
-        // The saves of the third Turn's start and end leave the list as it was, so the next
-        // list is the one its own list of changes gives.
         const after = yield* Queue.take(received);
         const more = yield* Queue.clear(received);
 

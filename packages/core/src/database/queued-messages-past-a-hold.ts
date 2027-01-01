@@ -3,10 +3,6 @@ import { SqlClient } from "effect/sql";
 
 import type { Migration } from "./database.ts";
 
-/**
- * `skips_hold`: 1 for a Queued Message that goes out although its Session's queue is held or a question
- * a restart left open waits for its answer.
- */
 export const queuedMessagesPastAHold: Migration = {
   id: 27,
   name: "queued-messages-past-a-hold",

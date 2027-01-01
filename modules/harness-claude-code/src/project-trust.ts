@@ -7,7 +7,6 @@ import { join, resolve, sep } from "node:path";
 import { recordKeys, targetOf } from "./claude-json.ts";
 import { gitRootOf, isInside, realPathOf } from "./git-root.ts";
 
-/** Where the Harness Adapter finds the folder Claude Code keeps its file in. */
 export interface ClaudeCodeFolders {
   readonly home: () => string;
   /** The folder `CLAUDE_CONFIG_DIR` names, which takes the place of the home folder. */
@@ -19,7 +18,6 @@ export const hostFolders: ClaudeCodeFolders = {
   configDir: () => process.env["CLAUDE_CONFIG_DIR"],
 };
 
-/** The folder `configDir` names, resolved against the Working Folder; undefined where it names none. */
 export const configFolderOf = (
   configDir: string | undefined,
   workingFolder: string,
@@ -57,10 +55,6 @@ const keysFor = (workingFolder: string, home: string) =>
     return [...new Set([...own, ...(tooBroad(rootForms, homes) ? [] : rootForms)])];
   });
 
-/**
- * Records a Working Folder as trusted in Claude Code's `.claude.json`: the folder as named, with
- * its links resolved, and its Git root, none of them `/`, the home folder or a folder above it.
- */
 export const trustRecorder = (folders: ClaudeCodeFolders) => {
   const inOrder = new Map<string, Semaphore.Semaphore>();
   const writesTo = (target: string) => {

@@ -36,22 +36,15 @@ export class ImageNotStored extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-/** Stored files that were to be removed and are still there. */
 export class FilesNotRemoved extends Data.TaggedError("FilesNotRemoved")<{
   readonly ids: ReadonlyArray<ImageId>;
 }> {}
 
-/** An image's bytes, under the type the Host told from them. */
 export interface ImageBytes {
   readonly type: ImageType;
   readonly bytes: Uint8Array;
 }
 
-/**
- * The images the Host stored, each a file in its folder of files under an id it made, listed in
- * the Core's database. A file is written before its listing and removed before it; a folder fault
- * fails the request that met it, never the Host. One removal runs at a time, none during a store.
- */
 export class StoredImages extends Context.Service<
   StoredImages,
   {

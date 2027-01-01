@@ -29,7 +29,6 @@ export interface AllowForSessionRun {
   readonly afterTheFirst: ReadonlyArray<ProcessIdentity>;
 }
 
-/** Runs `allowForSession` on the Harness behind `sdk`, with Project Trust off; spends usage. */
 export const liveAllowForSession = Effect.fnUntraced(function* (sdk: AgentSdk) {
   const entries: Array<Entry> = [];
   const afterTheFirst: Array<ProcessIdentity> = [];
@@ -45,7 +44,6 @@ export const liveAllowForSession = Effect.fnUntraced(function* (sdk: AgentSdk) {
   return { result, entries, afterTheFirst } satisfies AllowForSessionRun;
 });
 
-/** The asks the run's queries made, with the answer Claude Code was given for each. */
 export const asksOf = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry) => ("ask" in entry ? [entry] : []));
 

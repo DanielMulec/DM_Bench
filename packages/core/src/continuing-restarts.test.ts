@@ -52,7 +52,6 @@ import {
   worksOn,
 } from "./test-support/warm-streams.ts";
 
-/** Has no wait for a next try be saved from now on, so that a kill of the Host comes before that. */
 const saveNoWait = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
     db.exec(`UPDATE owed_work SET available_at = NULL;
@@ -61,14 +60,12 @@ const saveNoWait = (dataFolder: string) =>
                  BEGIN SELECT RAISE(ABORT, 'The test saves no wait.'); END`),
   );
 
-/** Has each try fail from now on before it has a Turn. */
 const beginNoTurn = (dataFolder: string) =>
   inDatabase(dataFolder, (db) =>
     db.exec(`CREATE TRIGGER no_turn_begins BEFORE INSERT ON owed_work WHEN NEW.kind = 'handOver'
                BEGIN SELECT RAISE(ABORT, 'The test begins no Turn.'); END`),
   );
 
-/** Leaves the Session's piece as a crash does in the try after 60 s, before that has a Turn. */
 const cutInTheTryAfter60s = (dataFolder: string, sessionId: SessionId) => {
   inDatabase(dataFolder, (db) =>
     db

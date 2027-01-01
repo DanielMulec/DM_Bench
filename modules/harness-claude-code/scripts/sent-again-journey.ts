@@ -49,7 +49,6 @@ const losingConnectionsAfterTheMessage = Effect.acquireRelease(
     }),
 ).pipe(Effect.map(({ frames }) => frames));
 
-/** The user's entries in Claude Code's conversations in the folder. */
 export const userEntriesOf = (folder: string) =>
   userEntriesIn(
     (existsSync(folder) ? readdirSync(folder) : [])
@@ -92,10 +91,6 @@ const tellLeftovers = Effect.fnUntraced(function* (
   return failed[0] ?? Exit.succeed(left);
 });
 
-/**
- * Sends one message as the Window does, its connection lost twice, with Project Trust off. Tells
- * what it left on the machine once its Host has stopped, also when it fails or is interrupted.
- */
 export const liveSentAgain = Effect.fn("liveSentAgain")(function* (sdk: AgentSdk) {
   const fs = yield* FileSystem.FileSystem;
   const dataFolder = yield* fs.makeTempDirectoryScoped({ prefix: "dm-bench-live-data-" });

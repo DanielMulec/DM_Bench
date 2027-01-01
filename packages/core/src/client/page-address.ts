@@ -30,10 +30,6 @@ const addressWithSession = (search: string, open: Option.Option<SessionRef>): st
 /** The query of an address that names the Session, such as `?host=…&session=…`. */
 export const addressOf = (ref: SessionRef): string => addressWithSession("", Option.some(ref));
 
-/**
- * The page's address, which names the open Session together with the Host it belongs to, so
- * that a reload shows it again.
- */
 export class PageAddress extends Context.Service<
   PageAddress,
   {

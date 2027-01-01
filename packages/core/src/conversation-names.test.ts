@@ -32,10 +32,6 @@ const answered = (message: TurnStart["message"]): ReadonlyArray<HarnessReport> =
   { _tag: "TurnEnded", reason: "completed", message: null, stopReason: null, usage: null },
 ];
 
-/**
- * A Harness Adapter that names on its stream and answers a name only as the test says, through
- * `answers`; it notes each name handed to it and each one written into a conversation's file.
- */
 const namingHarness = Effect.gen(function* () {
   const answers = yield* Queue.unbounded<HarnessReport>();
   const handed: Array<{ readonly attempt: number; readonly name: string }> = [];
@@ -88,7 +84,6 @@ const hostWith = (module: Effect.Success<typeof namingHarness>["module"]) =>
     return { host, dataFolder };
   }).pipe(Effect.provide(NodeFileSystem.layer));
 
-/** The names last written that the Host keeps for its Harness Conversations, read from its file. */
 const namesWrittenIn = (dataFolder: string): ReadonlyArray<string | null> => {
   const db = new DatabaseSync(join(dataFolder, databaseFileName), { readOnly: true });
   try {
@@ -147,8 +142,6 @@ describe("a name handed to an open stream", () => {
           ["A", "A"],
         );
         assert.notStrictEqual(first?.attempt, second?.attempt);
-        // The second hand-over was answered as written, so nothing is written once the idle time
-        // has ended the stream.
         assert.deepStrictEqual(harness.written, []);
       }),
   );

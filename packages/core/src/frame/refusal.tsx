@@ -32,7 +32,6 @@ export const problemText = (problem: Problem): string => {
   }
 };
 
-/** Why the last thing the user asked for did not happen, until the user dismisses it. */
 export const Refusal = ({ state }: { readonly state: WindowState }) => {
   const [dismissed, setDismissed] = useState<Problem | undefined>(undefined);
   if (state._tag !== "Connected" || Option.isNone(state.refusal)) {

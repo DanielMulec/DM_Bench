@@ -8,7 +8,6 @@ const marked = (
   mark: { readonly backInQueue: true } | { readonly notSent: true },
 ) => new UserMessage({ images, queuedAs, sentBy, text, ...mark });
 
-/** The Session Items of one Turn as they stand, and what of them the next save takes. */
 export class RecordedItems {
   readonly #items = new Map<SessionItemId, ItemWrite>();
   readonly #changed = new Set<SessionItemId>();

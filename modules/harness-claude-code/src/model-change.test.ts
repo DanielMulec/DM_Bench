@@ -32,7 +32,6 @@ const secondTurn = "second-turn";
 const backgroundCommand = "background-command-finished";
 const [startsTheCommand = "", meanwhile = ""] = recordedMessages(backgroundCommand);
 const [first = "", second = ""] = recordedMessages(secondTurn);
-// Haiku 4.5 is declared with no thinking levels in `picked-model.jsonl`'s start-up answer.
 const modelWithoutLevels = "claude-haiku-4-5-20251001";
 
 const toSonnet = { setModel: "sonnet" } as const;
@@ -41,19 +40,13 @@ const toLow = { applyFlagSettings: { effortLevel: "low" } } as const;
 
 type Start = Parameters<NonNullable<PlaybackOptions["startedWith"]>>[0];
 
-/** Each query of the recording started as the test's Session starts it: query 0 with `first`. */
 const queriesStartedWith =
   (...starts: ReadonlyArray<Partial<Record<"model" | "effort", string>>>) =>
   (start: Start, query: number): Start => ({ ...start, ...starts[query] });
 
-/** The Model and effort each query was started with. */
 const startedPicks = (played: ReturnType<typeof noting>) =>
   played.started.map(({ effort, model }) => ({ model, effort }));
 
-/**
- * The second Turn ran on a second query, which resumed the conversation, with the first query and
- * the second started on `starts`, and nothing set on a running query.
- */
 const assertResumedOnANewQuery = (
   played: ReturnType<typeof noting>,
   whole: Effect.Success<ReturnType<typeof playUntil>>,
@@ -69,7 +62,6 @@ const assertResumedOnANewQuery = (
   assert.strictEqual(answersOf(whole).at(-1), "teapot");
 };
 
-/** A Session on `secondTurn` set to `picks` before its first message, which has ended. */
 const afterTheFirstTurn = (played: ReturnType<typeof noting>, picks: OptionPicks = {}) =>
   Effect.gen(function* () {
     const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, played.sdk));

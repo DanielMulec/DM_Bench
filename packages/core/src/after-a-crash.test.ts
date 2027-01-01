@@ -69,10 +69,6 @@ const shownMessages = (whole: WholeSession) =>
 
 const textsIn = (whole: WholeSession) => shownMessages(whole).map(({ text }) => text);
 
-/**
- * A Session whose first Turn has ended and whose next waits, killed with its Host: its message, the one
- * sent into it and those queued were handed to nothing.
- */
 const killedBeforeTheFirstMark = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const { client, kill } = yield* killableHost(dataFolder, "theNextMessage");
@@ -101,7 +97,6 @@ const killedBeforeTheFirstMark = Effect.fnUntraced(function* () {
   return { dataFolder, sessionId, starting, sentInto };
 });
 
-/** What the Host's next start changes of the queue and the owed work, over all Sessions. */
 const recoveredOf = (dataFolder: string) =>
   inDatabase(dataFolder, (db) => {
     const column = (query: string) =>
@@ -270,7 +265,6 @@ describe("a message with no first mark as the Host was killed", () => {
       assert.strictEqual(knownOf(dataFolder, itemId), "never handed over");
       yield* kill;
       assert.strictEqual(knownOf(dataFolder, itemId), "never handed over");
-      // The killed Host ran on the real clock, the next one runs on the test's.
       inDatabase(dataFolder, (db) => db.exec("UPDATE stored_files SET stored_at = 0"));
       const isStored = (id: string) => existsSync(join(dataFolder, filesFolderName, id));
 
@@ -307,7 +301,6 @@ const openTurnIn = (dataFolder: string) =>
     String(db.prepare("SELECT id FROM turns WHERE end_reason IS NULL").get()?.["id"]),
   );
 
-/** The Turns that the Host owes a second Snapshot, once it closed what its last run left. */
 const owedASecond = (dataFolder: string) =>
   Effect.gen(function* () {
     const [records, owedWork] = yield* Effect.all([SessionRecords, OwedWork]);
@@ -327,10 +320,6 @@ const owedASecond = (dataFolder: string) =>
     Effect.scoped,
   );
 
-/**
- * A Session killed with its Host while its Turn runs, whose message the Harness confirmed: of two sent
- * into it, the Harness Adapter was given the first and has not read it, and the second waits behind.
- */
 const killedInATurn = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const { client, kill } = yield* killableHost(dataFolder);
@@ -412,18 +401,11 @@ describe("the messages of a Turn that ran as the Host was killed", () => {
   );
 });
 
-/** Whether the user's stop of the Session's one Turn is saved, and how that Turn ended. */
 const savedStopAndEnd = (dataFolder: string) =>
   inDatabase(dataFolder, (db) => ({
     ...db.prepare("SELECT stopping, end_reason FROM turns").get(),
   }));
 
-/**
- * A Session killed with its Host between the save of the user's stop of its Turn and that Turn's end:
- * the message that was to start the Turn and one sent into it wait behind a Git that hangs at the
- * Turn's first Snapshot, on a clock that stands. One message was queued before the one sent into the
- * Turn, and one after it.
- */
 const killedAsATurnWasStopped = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const repository = yield* repositoryWithAGitThatHangs("commit-tree");
@@ -461,9 +443,6 @@ const killedAsATurnWasStopped = Effect.fnUntraced(function* () {
   return { dataFolder, sessionId, starting, sentInto };
 });
 
-/**
- * As `killedAsATurnWasStopped`, where "Send now" sent the second of three Queued Messages into the Turn.
- */
 const killedAsATurnWithOneSentNowWasStopped = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const repository = yield* repositoryWithAGitThatHangs("commit-tree");
@@ -489,11 +468,6 @@ const killedAsATurnWithOneSentNowWasStopped = Effect.fnUntraced(function* () {
   return { dataFolder, sessionId, sentInto };
 });
 
-/**
- * A Session killed with its Host between the save of the user's stop of its Turn and that Turn's end:
- * of two messages sent into the Turn, the Harness Adapter took the first and says nothing of it, nor
- * takes the second or the stop, on a clock that stands. One message was queued between the two.
- */
 const killedInAStoppedTurn = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const { client, kill } = yield* killableHost(dataFolder, "theClock");
@@ -611,7 +585,6 @@ describe("the messages of a Turn the user had stopped as the Host was killed", (
   );
 });
 
-/** Leaves the message as one whose first mark was taken back, and that alone was saved of it. */
 const takeTheFirstMarkBack = (dataFolder: string, id: SessionItemId) => {
   const { changes } = inDatabase(dataFolder, (db) =>
     db.prepare("UPDATE message_hand_overs SET handing_at = NULL WHERE item_id = ?").run(id),
@@ -620,10 +593,6 @@ const takeTheFirstMarkBack = (dataFolder: string, id: SessionItemId) => {
   assert.strictEqual(knownOf(dataFolder, id), "never handed over");
 };
 
-/**
- * A Session killed with its Host once its Turn had failed: a message sent into that Turn was given to
- * the Harness Adapter, which said nothing of it, and another, queued before it, waits.
- */
 const killedAfterAFailedTurn = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const { client, kill } = yield* killableHost(dataFolder);
@@ -642,10 +611,6 @@ const killedAfterAFailedTurn = Effect.fnUntraced(function* () {
   return { dataFolder, sessionId, followUp };
 });
 
-/**
- * A Session killed with its Host once the user had stopped its Turn: a message sent into that Turn was
- * given to the Harness Adapter, which said nothing of it, and one queued before it and one after wait.
- */
 const killedAfterAStoppedTurn = Effect.fnUntraced(function* () {
   const dataFolder = yield* throwawayDataFolder;
   const { client, kill } = yield* killableHost(dataFolder);
@@ -943,7 +908,6 @@ describe("a title owed to the stream that a killed Host had open", () => {
   );
 });
 
-/** A port of the loopback address that was free a moment ago. */
 const freePort = Effect.callback<number>((resume) => {
   const server = createServer();
   server.listen(0, "127.0.0.1", () => {

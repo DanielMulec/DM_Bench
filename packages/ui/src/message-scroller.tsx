@@ -15,11 +15,7 @@ type ScrollerProps = ComponentProps<"section"> & {
   readonly followKey?: unknown;
 };
 
-/**
- * A list that follows its end, also as its content grows, while the user is at the end. Well
- * away from the end, a button with `jumpLabel` leads back and hands the focus to the list.
- * Changing `followKey` makes it follow its end again.
- */
+/** Follows its end as the content grows, but only while the user is at the end. */
 export const MessageScroller = ({
   className,
   contentClassName,

@@ -26,8 +26,6 @@ const command = (name: string, origin: SlashCommand["origin"], otherNames: Array
     origin,
   });
 
-// The Harness's own commands, among them the one that `/new` and `/reset` run, as Claude Code
-// lists them.
 const harnessCommands = [
   command("clear", "harness", ["reset", "new"]),
   command("compact", "harness"),

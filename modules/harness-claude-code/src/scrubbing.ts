@@ -60,7 +60,6 @@ const isStreamedToolInputPiece = (message: SDKMessage): boolean =>
 // account's MCP tools, skills, agents and memory files (`slash-context.jsonl`, #72).
 const contextHeadings = new Set(["## Context Usage", "### Estimated usage by category"]);
 
-/** What `/context` printed, without the sections that list what the account has. */
 export const printedContextKept = (printed: string): string =>
   printed
     .split(/\n(?=#{2,3} )/u)
@@ -76,10 +75,6 @@ const contextUsageFieldsKept = new Set([
   "categories",
 ]);
 
-/**
- * The words that stand in a recording for the summary Claude Code writes as it compacts its
- * conversation, which retells what its system context holds of the account.
- */
 export const summaryLeftOut =
   "The summary Claude Code wrote as it compacted, left out by the recorder.";
 
@@ -167,11 +162,6 @@ const withOnlyOwnCommands = (
         ),
       };
 
-/**
- * A line of a recording as it is written, of a message delivered to a query and of one delivered
- * to a title call alike: without what tells about this Mac's installation or account and not about
- * the scratch folder, as `recordings/README.md` lists it.
- */
 export const tidied = (
   entry: Entry,
   foldersOwnCommands: ReadonlySet<string> = new Set(),
@@ -190,15 +180,9 @@ export const tidied = (
 
 const someonesHome = "/Users/someone";
 
-/** The name of the folder in which Claude Code keeps the conversations of a working folder. */
 export const projectFolderName = (workingFolder: string): string =>
   workingFolder.replaceAll(/[^a-zA-Z0-9]/gu, "-");
 
-/**
- * The paths that tell about this Mac, and what a recording says in their place. Claude Code names
- * its folder of a project after the scratch folder, and the folder above it when a tool reaches out
- * of it; its folder for temporary files holds the account's number.
- */
 export const replacements = (
   workingFolder: ReadonlyArray<string>,
 ): ReadonlyArray<readonly [string, string]> => [
@@ -224,10 +208,6 @@ const leakingPaths = [
   /\/tmp\/claude-\d+/gu,
 ];
 
-/**
- * The paths in the text of a recording that tell about the Mac it was made on, or about an
- * account wherever it was made.
- */
 export const leakedPaths = (text: string): ReadonlyArray<string> => [
   ...(homedir() !== someonesHome && homedir().length > 1 && text.includes(homedir())
     ? [homedir()]

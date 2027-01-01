@@ -136,10 +136,6 @@ const conversationOptions = (start: TurnStart) =>
         ...(start.resume.resumeAt === null ? null : { resumeSessionAt: start.resume.resumeAt }),
       };
 
-/**
- * Claude Code's query once it has started its session, with Claude Code's id of that session, or
- * null where its start named none that is read.
- */
 export interface StartedQuery extends AgentQuery {
   readonly conversationId: string | null;
 }
@@ -150,7 +146,6 @@ const decodeStartedSession = Schema.decodeUnknownOption(
   }),
 );
 
-/** What a stream of Claude Code's is run with beside its start. */
 export interface TurnControls {
   readonly canUseTool: CanUseTool;
   /**
@@ -290,11 +285,6 @@ const claudeCodeQuery = (
   );
 };
 
-/**
- * Claude Code's stream as the Agent SDK runs it, translated into reports of the Harness Contract.
- * Where Claude Code refuses the place its start names, the first Turn goes on in a new Harness
- * Conversation; a new conversation gets the Session's title. An interrupt waits on none before.
- */
 export const claudeCodeTurn = (
   sdk: AgentSdk,
   start: TurnStart,

@@ -5,7 +5,6 @@ import { memberName } from "../static-text.ts";
 
 const pageReads = new Set(["query", "element", "elements", "all"]);
 
-/** A call around a page read, and the argument of it that the read stands in. */
 interface Around {
   readonly call: ESTree.CallExpression;
   readonly argument: ESTree.Node;
@@ -38,10 +37,6 @@ const callsAround = (node: ESTree.Node): ReadonlyArray<Around> => {
   return calls;
 };
 
-/**
- * A plain `expect(…)` around `.query()`, `.element()`, `.elements()` or `.all()` reads the page
- * once, before the Window may have drawn the state.
- */
 export const noUnpolledPageRead = defineRule({
   meta: {
     type: "problem",

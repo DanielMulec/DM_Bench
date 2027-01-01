@@ -18,7 +18,6 @@ import { Snapshots } from "../snapshots.ts";
 import { StoredImages } from "../stored-images.ts";
 import { newRequestId } from "./client-requests.ts";
 
-/** What a test puts around the Host's services, as to hold a step of one, and what its Modules add. */
 export interface Around {
   readonly receipts?: (receipts: Receipts["Service"]) => Receipts["Service"];
   readonly records?: (records: SessionRecords["Service"]) => SessionRecords["Service"];
@@ -30,7 +29,6 @@ export interface Around {
 
 const asItIs = <A>(service: A): A => service;
 
-/** What Sending stands on, as the Host builds it. */
 export const servicesUnderSending = (
   adapter: HarnessAdapter,
   dataFolder: string,
@@ -72,7 +70,6 @@ export const servicesUnderSending = (
     Layer.provide(NodeFileSystem.layer),
   );
 
-/** Sending and what it stands on, as the Host builds them, with no connection before them. */
 export const servicesOn = (...under: Parameters<typeof servicesUnderSending>) =>
   Sending.layer.pipe(Layer.provideMerge(servicesUnderSending(...under)));
 

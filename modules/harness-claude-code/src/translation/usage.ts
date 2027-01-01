@@ -3,10 +3,6 @@ import { TurnUsage } from "@dm-bench/core/shapes";
 
 export type ResultMessage = Extract<SDKMessage, { type: "result" }>;
 
-/**
- * The name Claude Code gives as the Model of what a command prints, which no Model wrote
- * (`slash-context.jsonl`): it is never one of a Turn's Models.
- */
 export const standInModel = "<synthetic>";
 
 interface ModelTokens {
@@ -53,11 +49,7 @@ const sumOf = (tokens: ModelTokens): number =>
   tokens.cacheReadInputTokens +
   tokens.cacheCreationInputTokens;
 
-/**
- * The usage totals of a result (ADR 0026). `modelUsage` counts from the conversation's start, so
- * when `carriesEarlierWork` (a resumed conversation, or a result after the first) only the figures
- * since the last result are its own; without them the Models are `answeredBy`, the rest unknown.
- */
+// `modelUsage` counts from the conversation's start (ADR 0026).
 export const usageOf = (
   message: ResultMessage,
   carriesEarlierWork: boolean,

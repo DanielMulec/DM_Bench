@@ -15,7 +15,6 @@ import {
 import { installedApp } from "./installed-app.ts";
 import { removeReplacedCopies } from "./replaced-copies.ts";
 
-/** Fails without touching anything unless the copy's place is free or holds an Installed Copy. */
 export const assertPlaceableIn = (installDir: string): void => {
   const target = join(installDir, installedApp.folder);
   if (isThere(target) && !isInstalledCopyBundle(target)) {
@@ -25,7 +24,6 @@ export const assertPlaceableIn = (installDir: string): void => {
   }
 };
 
-/** What placing did, or why it failed and what of its own it left in the install folder. */
 export type Placing =
   | { readonly _tag: "Placed" | "Swapped"; readonly app: string }
   | { readonly _tag: "Staged"; readonly ready: string }
@@ -169,11 +167,6 @@ const sayCommitted = (
   }
 };
 
-/**
- * Places the packaged app: into a free place, by a swap with a copy that does not run, or beside
- * a running copy to wait for its quit. When it fails, the install folder is as it was, apart from
- * what it names as left.
- */
 export const placeCopy = async (options: {
   readonly packaged: string;
   readonly installDir: string;

@@ -20,7 +20,6 @@ const markOf = (file: ChangedFile): string | null => {
   }
 };
 
-/** A file's path with its folder dimmed. */
 export const FileName = ({ path }: { readonly path: string }) => {
   const { folder, name } = pathParts(path);
   return (
@@ -31,7 +30,6 @@ export const FileName = ({ path }: { readonly path: string }) => {
   );
 };
 
-/** What a file's counts show: its lines added and removed, or that it is binary. */
 export const FileCounts = ({ file }: { readonly file: ChangedFile }) =>
   file.lines === null ? (
     <span className="ml-auto shrink-0 text-xs text-muted-foreground">
@@ -60,11 +58,6 @@ const FileRow = ({ file, onOpen }: { readonly file: ChangedFile; readonly onOpen
   );
 };
 
-/**
- * The card of the files a Turn changed, under its answer: their counts with "Show changes", the
- * first four files and the rest behind "Show N more", and last how many the Turn's list does not
- * hold. Each file opens the diff panel at that file, and "Show changes" at every file.
- */
 export const ChangesCard = ({
   changes,
   onOpen,

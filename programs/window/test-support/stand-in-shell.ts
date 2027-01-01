@@ -13,7 +13,6 @@ import { holdingStreams, namesByRpcId } from "./page-socket.ts";
 import { shell } from "./shell-state.ts";
 import type { RequestSent } from "./shell-state.ts";
 
-/** Says whether the Window is visible and in front, as the Shell tells the page. */
 export const setInFront = (inFront: boolean) => {
   shell.inFront = inFront;
   for (const listener of shell.following) {
@@ -21,7 +20,6 @@ export const setInFront = (inFront: boolean) => {
   }
 };
 
-/** As the Shell hands a click on: the Window comes to the front before the page hears of it. */
 export const clickNotification = (notification: SystemNotification) => {
   setInFront(true);
   for (const listener of shell.clicking) {
@@ -149,7 +147,6 @@ afterEach(async (test) => {
 
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
-/** Each request carries a UUID that no other one carries; one sent again unchanged is the same one. */
 export const expectIdsOfTheirOwn = (sent: ReadonlyArray<RequestSent>) => {
   const distinct = new Map(sent.map((request) => [`${request.name} ${request.asked}`, request.id]));
   expect(sent.filter(({ id }) => !uuid.test(id))).toEqual([]);

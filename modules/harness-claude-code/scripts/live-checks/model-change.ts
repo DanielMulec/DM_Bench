@@ -17,7 +17,6 @@ const twoTurns = ["Reply with the single word ok.", "Reply with the single word 
 
 const otherModel = "sonnet";
 
-/** The picks of the first and of the second Turn, for each live check of #90. */
 export const modelChange = {
   model: [{ [modelOption]: cheapestModel }, { [modelOption]: otherModel }],
   thinkingLevel: [
@@ -31,7 +30,6 @@ export const modelChangeHeading = {
   thinkingLevel: `A Turn on ${cheapestModel} at low, then the Session set to high, then a Turn:`,
 } as const satisfies Record<keyof typeof modelChange, string>;
 
-/** How Claude Code answered a call that set a Model or an effort level on its running query. */
 interface Answered {
   readonly call: SettingCall;
   /** Claude Code's words on a refusal, or null where it took it. */
@@ -71,7 +69,6 @@ const answering = (
   };
 };
 
-/** What a live check of #90 saw: the journey, its queries and calls, and the Turns' processes. */
 export interface ModelChangeRun {
   readonly result: JourneyResult;
   readonly entries: ReadonlyArray<Entry>;
@@ -80,10 +77,6 @@ export interface ModelChangeRun {
   readonly afterTheFirst: ReadonlyArray<ProcessIdentity>;
 }
 
-/**
- * Runs two Turns on the Harness behind `sdk`, the Session set to the first picks and then to the
- * second between them, with Project Trust off; spends usage.
- */
 export const liveModelChange = Effect.fnUntraced(function* (
   sdk: AgentSdk,
   [before, after]: readonly [OptionPicks, OptionPicks],
@@ -113,7 +106,6 @@ export const liveModelChange = Effect.fnUntraced(function* (
 const secondHandedIn = (entries: ReadonlyArray<Entry>): number | undefined =>
   entries.flatMap((entry, at) => ("in" in entry ? [at] : []))[1];
 
-/** The Models Claude Code named on its answers after the second message was handed in. */
 export const modelsOfTheSecondAnswer = (entries: ReadonlyArray<Entry>) =>
   entries
     .slice(secondHandedIn(entries) ?? entries.length)
@@ -156,7 +148,6 @@ const commonChecks = (run: ModelChangeRun, first: OptionPicks): ReadonlyArray<Ch
   ];
 };
 
-/** The checks of the live check of a changed Model. */
 export const modelChecks = (run: ModelChangeRun): ReadonlyArray<Check> => {
   const turns = [...heldOf(run.result.updates).turns.values()];
   const models = modelsOfTheSecondAnswer(run.entries);
@@ -178,7 +169,6 @@ export const modelChecks = (run: ModelChangeRun): ReadonlyArray<Check> => {
   ];
 };
 
-/** The checks of the live check of a changed thinking level. */
 export const thinkingLevelChecks = (run: ModelChangeRun): ReadonlyArray<Check> => [
   ...commonChecks(run, modelChange.thinkingLevel[0]),
   [

@@ -26,10 +26,6 @@ import {
 import { until } from "../test-support/waits.ts";
 import { continuationPieces, oweContinuationOf } from "./continuation-pieces.ts";
 
-/**
- * Notes which Sessions' continuations are parked in the line for a place, and which are ended before they
- * are through. Those `heldBefore` never come to the line: they are noted as `heldBack` once they wait there.
- */
 const watchedLine = (heldBefore: ReadonlySet<SessionId>) => {
   const parked = new Set<SessionId>();
   const heldBack = new Set<SessionId>();
@@ -46,7 +42,6 @@ const watchedLine = (heldBefore: ReadonlySet<SessionId>) => {
       const inLine = heldBefore.has(sessionId)
         ? Effect.never
         : (kind.onceThereIsRoom?.(sessionId, saved, inItsPlace) ?? inItsPlace);
-      // The race runs `inLine` until that waits, and only then what notes for what it waits.
       const noted = Effect.suspend(() => {
         if (heldBefore.has(sessionId)) {
           heldBack.add(sessionId);
@@ -68,7 +63,6 @@ const watchedLine = (heldBefore: ReadonlySet<SessionId>) => {
   return { ended, heldBack, list, parked };
 };
 
-/** Sending as the Host's start has it, on a Data Folder that a killed Host left. */
 const sendingAfterAKill = Effect.fnUntraced(function* (
   { module }: ReturnType<typeof goingOn>,
   dataFolder: string,
@@ -99,10 +93,6 @@ const sendingAfterAKill = Effect.fnUntraced(function* (
 const triesOf = (dataFolder: string, sessionId: SessionId) =>
   continuationsOwed(dataFolder, sessionId)[0]?.tries;
 
-/**
- * Sending after a start of the Host that found more cut Sessions than it starts at once: as many wait
- * at the gate, `waiting` is the next in the line and `last` the one behind it.
- */
 const withALine = Effect.fnUntraced(function* (which: "parked" | "notYetInLine") {
   const { dataFolder, sessions } = yield* severalKilled(expectedContinuationStartLimit + 2);
   const [waiting = assert.fail("None waits."), last = assert.fail("None is last.")] =
@@ -199,7 +189,6 @@ describe("a continuation withdrawn before its start has a place", () => {
   );
 });
 
-/** DM Bench's own settings, whose next reading by Sending waits, once it has read them, for the gate. */
 const heldAtItsNextReading = () => {
   const gate = Deferred.makeUnsafe<void>();
   const read = { changesBegun: 0, holds: false, waits: false };
@@ -261,7 +250,6 @@ describe("a report that the Harness never read a continuation", () => {
           sending.changeBenchSettings({ continueCutTurns: true }),
           { startImmediately: true },
         );
-        // The fork ran until it had to wait: for the report, or for the database once the change is begun.
         const whileItIsTaken = { ...saved(), changesBegun: read.changesBegun };
         yield* goesOn;
         yield* Fiber.join(switching);

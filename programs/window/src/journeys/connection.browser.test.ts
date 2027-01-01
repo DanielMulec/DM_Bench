@@ -74,21 +74,18 @@ import {
   titleFieldIn,
 } from "../../test-support/window-page.ts";
 
-/** Passes that wait while a request that went out is still to go out again, and a minute more. */
 const passTheWaitUnconnected = async (whileItLasts?: () => void) => {
   await passTheWait(whileItLasts);
   await expect.poll(() => shell.longTimers.size).toBe(0);
   await passTime(60_000);
 };
 
-/** Has the next message handed to a connection already closing, with no other one to be had. */
 const closeBeforeTheMessage = () => {
   shell.unreachable = true;
   shell.closeHeard = { after: "SendMessage" };
   shell.socket?.close();
 };
 
-/** Has the Host refuse the page's next message: its id is one the Host has a Receipt of. */
 const sendUnderAUsedId = async (
   {
     host,
@@ -536,7 +533,6 @@ describe("a message on its way to the queue", () => {
       { childList: true, subtree: true, attributes: true },
     );
     letThrough();
-    // The Host's word of this one comes behind that of the message sent before, on one stream.
     await queueByHost(host, sessionId(), ["Behind it."]);
     await expectOneOrdinaryRow(opened, [{ state: "waiting", line: "Behind it." }]);
     const ofIt = rows.map((shown) => shown.filter(({ line }) => line === "Next."));

@@ -39,7 +39,6 @@ type ConversationRecord = typeof ConversationRecord.Type;
 
 const decodeRecord = Schema.decodeSync(Schema.fromJsonString(ConversationRecord));
 
-/** Sends two messages in one Session, and reads what Claude Code's conversation holds afterwards. */
 export const liveTwoMessages = (sdk: AgentSdk) =>
   Effect.scoped(
     Effect.gen(function* () {

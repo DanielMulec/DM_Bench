@@ -21,10 +21,6 @@ import { sessionHere } from "./state.ts";
 import { isUnhandedContinuation } from "./stream-state.ts";
 import type { SendingState } from "./state.ts";
 
-/**
- * Whether a Turn of the Session is open that a message of the user's meets: a continuation whose
- * message was handed to no Harness gives way to it.
- */
 export const turnIsOpen = (state: SendingState, sessionId: SessionId): Effect.Effect<boolean> =>
   Effect.suspend(() => {
     const stream = state.streams.get(sessionId);
@@ -57,7 +53,6 @@ const checkMessage = Effect.fnUntraced(function* (state: SendingState, message: 
   };
 });
 
-/** Whether a running Turn cannot take the message, whichever it is: it starts one of its own. */
 export const startsItsOwnTurn = ({ adapter }: SlotFilling, text: string): boolean =>
   startsWithSlashCommand(text) || !adapter.capabilities.includes("messageWhileTurnRuns");
 
@@ -70,7 +65,6 @@ const waitsForTheTurnsEnd = (
   { queue = false, sessionId, text }: SentMessage,
 ): boolean => queue || startsItsOwnTurn(harness, text) || isBeingStopped(state, sessionId);
 
-/** The answer of a question that goes as a Queued Message, saved with that message. */
 interface QueuedAnswer {
   /** The question, closed with its answer. */
   readonly question: ItemWrite;
@@ -78,7 +72,6 @@ interface QueuedAnswer {
   readonly skipsHold: boolean;
 }
 
-/** Queues the message behind those that wait and, unless it is an answer, releases a held queue. */
 export const queueMessage = Effect.fnUntraced(function* (
   state: SendingState,
   { itemId, sentBy, sessionId, text }: Message,
@@ -103,11 +96,6 @@ export const queueMessage = Effect.fnUntraced(function* (
     .pipe(Effect.catchTag("ItemIdTaken", refuseTaken));
 });
 
-/**
- * Saves a message into the running Turn, with its hand-over owed: one just sent, or one that `waited`
- * in the queue, which it leaves with what it was sent with kept. The question it `answers` is saved
- * with it, closed with its answer. Run under the permit of `taking`.
- */
 export const sendIntoRunningTurn = Effect.fnUntraced(function* (
   state: SendingState,
   message: Message,
@@ -157,11 +145,6 @@ export const sendIntoRunningTurn = Effect.fnUntraced(function* (
   return taking;
 });
 
-/**
- * Takes a sent message: into the running Turn, as a Queued Message, or as the start of a Turn, ahead
- * of what waits in a held queue, which the start releases, and never of what waits in another. It answers what the open stream is to be
- * asked before, if anything. Run under the permit of `taking`.
- */
 export const takeSent = Effect.fnUntraced(function* (
   state: SendingState,
   message: SentMessage,

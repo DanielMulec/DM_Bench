@@ -8,7 +8,6 @@ import type { Check } from "./check.ts";
 
 const named = "Lighthouse notes";
 
-/** A first message, Claude Code's `/rename` with a name, and `/rename` without one. */
 export const renames = ["Reply with the single word ok.", `/rename ${named}`, "/rename"];
 
 export const renameOptions: JourneyOptions = { permissionMode: "fullAccess" };
@@ -42,11 +41,6 @@ const listedName = (result: JourneyResult) => {
       );
 };
 
-/**
- * Claude Code's `/rename` with a name and without one: each renames the Session as the user's,
- * in the list, and Claude Code lists its conversation under the last name, which DM Bench wrote
- * nowhere.
- */
 export const renameChecks = Effect.fnUntraced(function* (result: JourneyResult) {
   const told = titlesTold(result);
   const last = told.at(-1) ?? null;

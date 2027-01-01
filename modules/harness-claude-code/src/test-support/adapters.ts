@@ -22,7 +22,6 @@ export const withoutTitles = (module: HostModule): HostModule =>
 export const withoutTrust = (module: HostModule): HostModule =>
   withAdapter(module, ({ recordTrust: _recorded, ...adapter }) => adapter);
 
-/** The Claude Code Harness Adapter on `sdk`, recording no trust, as `change` makes it. */
 export const adapterWithoutTrust = (
   sdk: AgentSdk,
   change: (module: HostModule) => HostModule = (module) => module,

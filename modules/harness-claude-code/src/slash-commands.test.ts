@@ -1,7 +1,3 @@
-/**
- * A recording of the real Claude Code in a scratch folder with a command of its own, played
- * where the Agent SDK would deliver its messages.
- */
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { HostClient } from "@dm-bench/core/client";
 import { SessionItemId, SlashCommand, slashCommandLimits } from "@dm-bench/core/shapes";
@@ -34,8 +30,6 @@ const connectedOn = (sdk: AgentSdk) =>
     Effect.flatMap(hostOn(dataFolder, sdk), connect),
   );
 
-// Claude Code's start-up answers in the recording: the one it gave without a message, then
-// its query's own.
 const [askedAnswer, turnsAnswer] = readRecording(recording).flatMap((entry) =>
   "startUp" in entry ? [entry.startUp] : [],
 );
@@ -50,7 +44,6 @@ const long = (letter: string, length: number) => letter.repeat(length);
 const cutAt = (words: string, characters: number) =>
   Array.from(words).slice(0, characters).join("");
 
-// Some of Claude Code's own descriptions and hints are longer than they are let in.
 const declaredOf = (command: ClaudeCodeCommand) =>
   new SlashCommand({
     name: command.name,
@@ -268,7 +261,6 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
     "a Turn's start in the folder replaces them with the commands of its own start-up answer, there only, and the folder's own command sent is answered as Claude Code ran it",
     () =>
       Effect.gen(function* () {
-        // Asked without a message, Claude Code is told to answer with its own commands alone.
         const builtins = commandsOf(askedAnswer).filter(({ builtin }) => builtin === true);
         const playback = askedPerFolder({
           answerIn: () => ({ ...present(askedAnswer), commands: builtins }),
@@ -314,7 +306,6 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
         argumentHint: "<name>",
       };
       const changed = [...commandsOf(turnsAnswer), added];
-      // The commands as the Agent SDK's type of the message gives them.
       const listed = changed.map(({ aliases, argumentHint = "", description = "", ...rest }) => ({
         ...rest,
         description,
@@ -322,8 +313,6 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
         ...(aliases === undefined ? null : { aliases: [...aliases] }),
       }));
       const playback = askedPerFolder({
-        // Claude Code reports the change as a file of a command is added while its query runs,
-        // here just before its result.
         edit: (lines) => [
           ...lines.slice(0, -1),
           {
@@ -362,7 +351,6 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
           argumentHint: "<name>",
         };
         const playback = askedPerFolder({
-          // The Turn's process gives no start-up answer that is read, and reports a change.
           edit: (lines) => [
             ...lines.slice(0, -1).filter((line) => !("startUp" in line)),
             {
@@ -387,7 +375,6 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
         const late = replayRecording(recording);
         const client = yield* connectedOn({
           ...playback.sdk,
-          // Asked without a message, Claude Code answers only after the Turn.
           startUp: (workingFolder) =>
             Effect.andThen(Effect.sleep("20 seconds"), late.startUp(workingFolder)),
         });
@@ -447,8 +434,6 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
     "a Turn on a Claude Code process that runs already, the user's and one Claude Code starts by itself, declares again what that process declared, in place of what another Session's Turn in the folder declared meanwhile",
     () =>
       Effect.gen(function* () {
-        // Two Sessions of one folder, each with a command in the background that keeps its
-        // process; each process lists a command of its own as it starts.
         const background = "background-command-finished";
         const [startsTheCommand = "", meanwhile = ""] = recordedMessages(background);
         const played = replayRecording(background);
@@ -477,7 +462,6 @@ describe("the Slash Commands of a Working Folder with the Claude Code Harness Ad
         yield* settings.until((told) => namesOf(told).includes("first-process"));
         yield* send(client, second, meanwhile);
         yield* playUntilTheTurnEnded(client, second, 2);
-        // The commands end, and Claude Code starts a Turn by itself for each notice.
         yield* playUntilTheTurnEnded(client, first, 3);
         yield* playUntilTheTurnEnded(client, second, 3);
 

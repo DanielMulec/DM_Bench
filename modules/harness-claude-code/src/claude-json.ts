@@ -26,7 +26,6 @@ const wordsOf = (error: unknown): string =>
 const isObject = (value: Schema.Json | undefined): value is Config =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** The file Claude Code's file is, with every link resolved, which a write renames over. */
 export const targetOf = (file: string): Effect.Effect<string, TrustNotRecorded> =>
   Effect.tryPromise({
     try: async () => {
@@ -165,11 +164,6 @@ const sameTarget = (file: string, target: string) =>
     () => notRecorded(`${file} came to lead to another file than ${target}.`),
   );
 
-/**
- * Sets `hasTrustDialogAccepted` under `projects` for each key in Claude Code's file at `target`,
- * keeping everything else; it takes Claude Code's lock only when a key is not recorded yet, and
- * writes onto the file as read under it. `inOrder` is the one for `target`.
- */
 export const recordKeys = (
   file: string,
   target: string,

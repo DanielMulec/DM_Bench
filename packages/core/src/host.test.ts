@@ -86,12 +86,9 @@ const projectSavedBy = (dataFolder: string, migrations: number, folder: string) 
     return { id };
   });
 
-// The connection's pings and its time limits run on real time, as they do in the Window, so
-// that moving the test clock on does not time the connection out.
 const asClient = <A, E>(host: RunningHost, use: (client: HostClient) => Effect.Effect<A, E>) =>
   Effect.scoped(Effect.flatMap(TestClock.withLive(connectToHost({ url: host.url, access })), use));
 
-/** The layers of a Client of the Host's connection that sends `requestAccess` with each request. */
 const clientLayers = (
   host: RunningHost,
   requestAccess: string,
@@ -138,7 +135,6 @@ const queueRequestIn = <const Name extends string>(name: Name) =>
     success: Schema.String,
   });
 
-/** The requests on a Queued Message as a Client may send them that checks none of their ids. */
 const UncheckedQueueRpcs = RpcGroup.make(
   queueRequestIn("SendQueuedNow"),
   queueRequestIn("EditQueuedMessage"),
@@ -191,11 +187,8 @@ const silentConnection = Effect.fnUntraced(function* (port: number) {
   };
 });
 
-/**
- * Once it is answered, the Host has taken every connection the system queued for it before this
- * one: `accept` takes the first connection of the queue of pending ones
- * (https://man7.org/linux/man-pages/man2/accept.2.html).
- */
+// `accept` takes the first connection of the queue of pending ones:
+// https://man7.org/linux/man-pages/man2/accept.2.html
 const preflightStatus = (port: number) =>
   Effect.callback<number>((resume) => {
     const sent = request(
@@ -512,7 +505,6 @@ describe("the Host", () => {
         yield* asClient(newer, (client) =>
           client.ProjectForFolder({ folder: "/Users/someone/code/app" }),
         );
-        // What a newer Host leaves behind when it is cut off: its file and its write-ahead log.
         for (const file of [databaseFileName, `${databaseFileName}-wal`]) {
           copyFileSync(join(running, file), join(cutOff, file));
         }
@@ -600,7 +592,6 @@ describe("the Host", () => {
           started.map((session) => DateTime.toEpochMillis(session.lastActivity)),
           [0, 1, 2, 3_600_000],
         );
-        // The list holds each Project's Sessions with the newest activity first.
         assert.deepStrictEqual(
           listed.flatMap((entry) => entry.sessions),
           started.toReversed(),
@@ -615,7 +606,6 @@ describe("the Host", () => {
         const dataFolder = yield* throwawayDataFolder;
         const app = yield* projectSavedBy(dataFolder, 1, "/Users/someone/code/app");
         const site = yield* projectSavedBy(dataFolder, 1, "/Users/someone/code/site");
-        // The Sessions as a DM Bench of migration 1 saved them: app's first, site's, app's second.
         const started = [
           ["a1000000-0000-4000-8000-000000000000", app.id],
           ["b1000000-0000-4000-8000-000000000000", site.id],
@@ -736,7 +726,6 @@ describe("the Host", () => {
         const [, sessionId] = yield* Effect.scoped(
           Effect.flatMap(hostOn(dataFolder), projectAndTwoSessions),
         );
-        // A Session Item as a newer DM Bench saves a kind of its own.
         const db = new DatabaseSync(join(dataFolder, databaseFileName));
         db.prepare(
           `INSERT INTO session_items (session_id, id, raw_id, kind, turn_id, closing, position, content)
@@ -771,7 +760,6 @@ describe("the Host", () => {
         const [, sessionId] = yield* Effect.scoped(
           Effect.flatMap(hostOn(dataFolder), projectAndTwoSessions),
         );
-        // A permission as DM Bench saved it at connection version 18.
         const saved = {
           _tag: "HarnessRequest",
           request: {
@@ -1122,8 +1110,6 @@ describe("the list of Projects and Sessions", () => {
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
         const app = yield* projectSavedBy(dataFolder, 8, "/Users/someone/code/app");
-        // Sessions as a DM Bench of migration 8 saved them: with two messages, with none, with
-        // one short message, and with a first message of whitespace alone.
         const saved = [
           {
             id: "a1000000-0000-4000-8000-000000000000",
@@ -1251,7 +1237,6 @@ describe("renaming a Session", () => {
           [renamed.session.id]: "The lighthouse lens",
           [renamed.other.id]: null,
         });
-        // A rename is no activity: the Session keeps its place.
         assert.deepStrictEqual(
           listed[0]?.sessions.map((entry) => entry.id),
           [renamed.other.id, renamed.session.id],
@@ -1407,7 +1392,6 @@ describe("when the user last saw a Session", () => {
         yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
         yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
         const twice = lastSeenIn(yield* wholeList(client));
-        // A telling made earlier by the Host's clock that arrives after the later one.
         yield* TestClock.setTime(60_000);
         yield* client.TellSessionSeen({ sessionId: started.id, endedTurn: null });
         const earlierAfterLater = lastSeenIn(yield* wholeList(client));
@@ -1486,11 +1470,7 @@ describe("when the user last saw a Session", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
-        // Spec 2's DM Bench knew the first eight migrations.
         const app = yield* projectSavedBy(dataFolder, 8, "/Users/someone/code/app");
-        // Sessions as spec 2 saved them, each with a Turn that ended in its own way, one
-        // without a Turn, and one whose Turn ended after the Host's clock at the migration, as
-        // after the clock was set back.
         const saved = [
           { id: "a1000000-0000-4000-8000-000000000000", end: "completed", at: 5000 },
           { id: "a2000000-0000-4000-8000-000000000000", end: "failed", at: 6000 },
@@ -1573,7 +1553,6 @@ const followBenchSettings = Effect.fnUntraced(function* (client: HostClient) {
   return follower;
 });
 
-/** Reads the follower into `told` until it was told `settings`, as when a new subscribe gets them. */
 const toldUntil = Effect.fnUntraced(function* (
   follower: { readonly next: Effect.Effect<BenchSettings> },
   settings: BenchSettings,
@@ -1608,7 +1587,6 @@ describe("DM Bench's own settings", () => {
   it.effect("has notifications on at first, on a Data Folder saved by spec 2", () =>
     Effect.gen(function* () {
       const dataFolder = yield* throwawayDataFolder;
-      // Spec 2's DM Bench knew the first eight migrations.
       yield* sessionSavedBy(dataFolder, 8);
 
       const told = yield* asClient(yield* hostOn(dataFolder), benchSettingsOf);
@@ -1647,7 +1625,6 @@ describe("DM Bench's own settings", () => {
             }),
           );
 
-        // Each Host is stopped before the next one starts on the same Data Folder.
         const afterRestart = Effect.scoped(
           Effect.flatMap(hostOn(dataFolder), (host) => asClient(host, benchSettingsOf)),
         );
@@ -1689,7 +1666,6 @@ describe("DM Bench's own settings", () => {
         const already = yield* Effect.exit(client.ChangeBenchSettings({ notifications: true }));
         const again = yield* Effect.exit(client.ChangeBenchSettings({ notifications: true }));
         const naming = yield* Effect.exit(client.ChangeBenchSettings({}));
-        // A change after them, which the follower is told first if they told nothing.
         yield* client.ChangeBenchSettings({ notifications: false });
         yield* client.ChangeBenchSettings({ notifications: false });
         yield* client.ChangeBenchSettings({ notifications: true });
@@ -1774,8 +1750,6 @@ describe("DM Bench's own settings", () => {
           { concurrency: "unbounded" },
         );
         const now = yield* benchSettingsOf(yield* connected(host));
-        // A change is told only when it changed the settings, so what is told alternates from
-        // off, and ends with what a new subscribe gets. Each follower is read up to that end.
         const told = yield* Effect.forEach(followers, (follower) =>
           Effect.gen(function* () {
             const seen: Array<boolean> = [];
@@ -1796,7 +1770,6 @@ describe("DM Bench's own settings", () => {
   );
 });
 
-/** A Client whose change of DM Bench's settings sends any number as the idle time. */
 const clientSendingAnyIdleTime = (host: RunningHost) =>
   Effect.flatMap(clientLayers(host, Redacted.value(access)), (services) =>
     RpcClient.make(
@@ -1813,7 +1786,6 @@ describe("the idle time in DM Bench's own settings", () => {
       Effect.gen(function* () {
         const fresh = yield* hostOn(yield* throwawayDataFolder);
         const dataFolder = yield* throwawayDataFolder;
-        // The DM Bench before the setting knew the first eighteen migrations.
         yield* sessionSavedBy(dataFolder, 18);
         const saved = yield* hostOn(dataFolder);
 
@@ -1875,7 +1847,6 @@ describe("the idle time in DM Bench's own settings", () => {
       const refused = yield* Effect.forEach([45, 0, -30, 1441, 30.5], (idleTime) =>
         Effect.exit(loose.ChangeBenchSettings({ idleTime })),
       );
-      // A change after them, which the follower is told first if one of them changed anything.
       const taken = yield* Effect.exit(loose.ChangeBenchSettings({ idleTime: 60 }));
 
       assert.isTrue(refused.every(Exit.isFailure));
@@ -2097,7 +2068,6 @@ describe("the switches for Project Trust", () => {
             projectTrust: false,
           }),
         );
-        // A change after them, which the follower is told first if they told nothing.
         yield* client.ChangeProjectTrust({ projectId: app.id, projectTrust: false });
 
         assert.isTrue(Exit.isSuccess(already));

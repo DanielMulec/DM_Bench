@@ -1,7 +1,3 @@
-/**
- * What the Window keeps of unsent text, in the IndexedDB and `localStorage` of real Chromium, on a
- * clock the test moves. Each run is one load of the page.
- */
 import { it } from "@effect/vitest";
 import { DateTime, Effect, Exit, Fiber, Layer, Predicate, Schema, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -97,7 +93,6 @@ const additionsInJournal = () =>
 
 const readList = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(Schema.Unknown)));
 
-/** What counts against the limit of that kind: how many entries, and their characters as stored. */
 const countedInJournal = (kind: "Whole" | "Addition") => {
   const counted = readList(journalText()).filter(
     (entry) =>
@@ -107,7 +102,6 @@ const countedInJournal = (kind: "Whole" | "Addition") => {
   return { entries: counted.length, characters: JSON.stringify(counted).length };
 };
 
-/** Loads the page's store anew, which starts to read what was kept; `leave` ends that run. */
 const startPage = Effect.gen(function* () {
   const scope = yield* Scope.make();
   const context = yield* Layer.buildWithScope(UnsentDrafts.browser, scope);
@@ -133,13 +127,11 @@ const hidePage = Effect.sync(() => globalThis.dispatchEvent(new PageTransitionEv
 
 const passWriteDelay = TestClock.adjust("250 millis");
 
-/** Has the page's database refuse to open, as a browser whose storage is turned off. */
 const databaseIsOff = () =>
   vi.spyOn(indexedDB, "open").mockImplementation(() => {
     throw new DOMException("The storage is turned off.", "SecurityError");
   });
 
-/** Has the page's open database refuse, as each write asks for it, every put or every delete. */
 const refuseEach = (request: "put" | "delete") =>
   vi.spyOn(IDBObjectStore.prototype, request).mockImplementation(() => {
     throw new DOMException("The disk is full.", "QuotaExceededError");
@@ -156,7 +148,6 @@ const refuseJournal = () => {
   }
 };
 
-/** Has the page's journal refuse every use, as a browser whose `localStorage` is turned off. */
 const turnJournalOff = () =>
   (["getItem", "setItem"] as const).map((use) =>
     vi.spyOn(Storage.prototype, use).mockImplementation(() => {
@@ -164,7 +155,6 @@ const turnJournalOff = () =>
     }),
   );
 
-/** Has the browser storage refuse to read that item, and nothing else. */
 const refuseToRead = (item: string) => {
   const getItem = Storage.prototype.getItem;
   return vi.spyOn(Storage.prototype, "getItem").mockImplementation(function (this: Storage, name) {
@@ -175,7 +165,6 @@ const refuseToRead = (item: string) => {
   });
 };
 
-/** Has the browser storage refuse to note how late the latest change was, and nothing else. */
 const refuseLatest = () => {
   const setItem = Storage.prototype.setItem;
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
@@ -624,7 +613,6 @@ describe("what the Window keeps of unsent text", () => {
     }),
   );
 
-  /** Types into the box on a page that is gone before it has read what was kept. */
   const typeOnAPageThatReadsNothing = (text: string) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -685,7 +673,6 @@ describe("what the Window keeps of unsent text", () => {
       }),
   );
 
-  /** Types into the box, and waits until its write asked in vain for the latest time. */
   const typeWhileLatestIsRefused = Effect.fnUntraced(function* (
     drafts: UnsentDrafts["Service"],
     text: string,

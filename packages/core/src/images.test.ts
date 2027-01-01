@@ -24,7 +24,6 @@ const access = Redacted.make("the-windows-access-for-this-test");
 
 const mebibyte = 1024 * 1024;
 
-// The first bytes of each format DM Bench takes, then bytes of no meaning, as a test's image.
 const png = (size = 64) => {
   const bytes = new Uint8Array(size);
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -47,9 +46,6 @@ const answeredAndEnded: ReadonlyArray<HarnessReport> = [
   { _tag: "TurnEnded", reason: "completed", message: null, stopReason: null, usage: null },
 ];
 
-/**
- * Where it takes a message while a Turn runs, a Turn of images alone works until it takes one.
- */
 const notingHarness = (capabilities: HarnessAdapter["capabilities"] = ["images"]) => {
   const started: Array<TurnStart["message"]> = [];
   const sentInto: Array<TurnStart["message"]> = [];
@@ -122,7 +118,6 @@ interface Answer {
   readonly body: Buffer;
 }
 
-/** A bare HTTP request to the Host's port, its path sent as written, as no browser would. */
 const bare = (
   host: RunningHost,
   method: string,
@@ -750,7 +745,6 @@ describe("the images of a message, checked again on their bytes as it is sent", 
 
 const listedIds = (dataFolder: string) => listedIn(dataFolder).map((row) => String(row["id"]));
 
-// The image's listing goes after its file.
 const untilRemoved = (host: RunningHost, dataFolder: string, id: ImageId) => {
   const look = Effect.map(Effect.option(Effect.flip(imagesOf(host).read(id))), (failed) => ({
     refusal: Option.isSome(failed) && failed.value._tag === "Refused" ? failed.value.reason : null,

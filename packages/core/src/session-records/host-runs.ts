@@ -2,7 +2,6 @@ import { Effect } from "effect";
 
 import type { Database } from "../database/database.ts";
 
-/** The note a Host leaves as it stops cleanly, which tells its next start whether a crash came before. */
 export const hostRunStatements = (sql: Database["Service"]) => {
   const note = (stoppedCleanly: 0 | 1) =>
     sql`UPDATE host_runs SET stopped_cleanly = ${stoppedCleanly} WHERE id = 1`.pipe(Effect.asVoid);

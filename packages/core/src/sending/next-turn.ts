@@ -7,7 +7,6 @@ import type { SendingState } from "./state.ts";
 
 const takingAnswerLimit = Duration.seconds(5);
 
-/** What the open stream answered for the settings a message asked it with, after its last Turn. */
 export interface Asked {
   readonly stream: OpenStream;
   /** The stream's last Turn as it was asked: one that ran meanwhile makes the answer old. */
@@ -20,14 +19,8 @@ export interface Asked {
   readonly takes: boolean;
 }
 
-/** The open stream with what it is to be asked. */
 export type ToAsk = Omit<Asked, "takes">;
 
-/**
- * Where a message's Turn goes: the open stream is still to be asked whether it takes it, it takes
- * it, or a new stream does, after the open one ends. It goes nowhere where that end would end
- * `tasks`, the open Background Tasks.
- */
 export type NextTurn =
   | { readonly _tag: "ask"; readonly toAsk: ToAsk }
   | { readonly _tag: "take"; readonly stream: OpenStream }
@@ -37,7 +30,6 @@ export type NextTurn =
       readonly tasks: readonly [SessionItemId, ...ReadonlyArray<SessionItemId>];
     };
 
-/** Whether two Sessions' picks of the Harness Options are the same, in whatever order. */
 export const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
@@ -46,11 +38,6 @@ export const samePicks = (a: OptionPicks, b: OptionPicks): boolean => {
 const sameSettings = (a: SessionSettings, b: SessionSettings): boolean =>
   a.permissionMode === b.permissionMode && a.plan === b.plan && samePicks(a.picks, b.picks);
 
-/**
- * Where the Session's next Turn, set to `setTo`, goes, by `asked` while it is the open stream's answer
- * for these settings, its last Turn, its open Background Tasks and its hold. Read under the permit
- * of `taking`.
- */
 export const nextTurnOf = (
   state: SendingState,
   sessionId: SessionId,
@@ -85,11 +72,6 @@ export const nextTurnOf = (
 const notAnswered = (why: string, detail?: string) =>
   Effect.as(Effect.logWarning(why, ...(detail === undefined ? [] : [detail])), false);
 
-/**
- * Asks the stream whether it takes the next Turn set as `toAsk` says, outside the permit of `taking`,
- * in a fiber of what Sending runs: no answer within the limit, a failed one, or the stream's end
- * meanwhile counts as no, and the ask is then interrupted without waiting for it.
- */
 export const askTheStream = Effect.fnUntraced(function* (
   state: SendingState,
   toAsk: ToAsk,

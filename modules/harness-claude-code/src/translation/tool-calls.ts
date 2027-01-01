@@ -5,14 +5,12 @@ import type { SessionItemId } from "@dm-bench/core/shapes";
 import { toolItemId } from "./items.ts";
 import { canStartATask, copyTaskAskedPrefix } from "./task-tools.ts";
 
-/** A tool call as reported last. */
 export interface ReportedToolCall {
   readonly id: SessionItemId;
   readonly call: ToolCall;
   readonly subagent: SubagentOfItem | null;
 }
 
-/** What is kept of a tool call for as long as its stream lasts. */
 interface KnownToolCall extends Omit<ReportedToolCall, "call"> {
   /**
    * What a task's start needs of the call, which Claude Code may report after the call's result;
@@ -21,11 +19,6 @@ interface KnownToolCall extends Omit<ReportedToolCall, "call"> {
   readonly taskStarter: Pick<ToolCall, "tool" | "asked"> | null;
 }
 
-/**
- * Claude Code's tool calls along one stream, by Claude Code's own id of each. A stream lasts as
- * long as its process, so what a call was asked in full is let go with its result, which is never
- * kept.
- */
 export class ToolCalls {
   readonly #known = new Map<string, KnownToolCall>();
   readonly #withoutResult = new Map<string, ToolCall>();

@@ -57,7 +57,6 @@ const showStartFailure = (visible: boolean, failure: StartFailure): void => {
   }
 };
 
-/** It ends with 1 also when the Host it stopped did not end with 0. */
 export const runShell = (paths: ShellParts, version: string): void => {
   app.setAboutPanelOptions({ applicationVersion: version, version: commitOfStamp(version) ?? "" });
   const decided = decideStart({

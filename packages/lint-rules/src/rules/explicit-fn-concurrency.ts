@@ -17,11 +17,6 @@ const namesConcurrent = (options: ESTree.Node | undefined): boolean =>
       property.key.name === "concurrent",
   );
 
-/**
- * A function atom (`Atom.fn(…)`, `<runtime>.fn(…)`, `<runtime>.fn<Arg>()(…)`) names `concurrent`.
- * By default a new call interrupts the one still running, which silently cuts off a request to
- * the Host on its way; `true` carries every call to its end, `false` lets the newest call win.
- */
 export const explicitFnConcurrency = defineRule({
   meta: {
     type: "problem",

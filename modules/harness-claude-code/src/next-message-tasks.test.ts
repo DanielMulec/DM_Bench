@@ -38,7 +38,6 @@ const [startsTheCommand = "", meanwhile = ""] = recordedMessages(backgroundComma
 const secondTurn = "second-turn";
 const [, rememberedWord = ""] = recordedMessages(secondTurn);
 
-/** The first Turn of the recording, then its command's end, with no Turn after it. */
 const endingWithNoTurnAfter: PlaybackOptions = {
   edit: (lines) => {
     const second = lines.flatMap((line, at) => ("in" in line ? [at] : []))[1] ?? lines.length;
@@ -54,10 +53,6 @@ const atTime = (line: Played, t: number): Played => ("t" in line ? { ...line, t 
 
 const toldMarker = "after-the-task-was-told";
 
-/**
- * The recording with the `subtypes` of Claude Code's first messages about its task told two seconds
- * after its first Turn, as they came, then a message the test waits for.
- */
 const toldAfterTheTurn = (subtypes: ReadonlyArray<string>): PlaybackOptions => ({
   edit: (lines) => {
     const moved = subtypes.map((subtype) =>
@@ -79,7 +74,6 @@ const toldAfterTheTurn = (subtypes: ReadonlyArray<string>): PlaybackOptions => (
   },
 });
 
-/** `endingWithNoTurnAfter`, with its last live list of tasks told five seconds after the task's end. */
 const liveListLate: PlaybackOptions = {
   edit: (lines, query) => {
     const ending = endingWithNoTurnAfter.edit?.(lines, query) ?? lines;
@@ -90,8 +84,6 @@ const liveListLate: PlaybackOptions = {
   },
 };
 
-// Recorded resumed queries never follow a task's end, so a new query plays the resumed one of
-// `second-turn`, handed what that recording resumed, in its mode and on Default.
 const resumedOnSecondTurn = (sdk: AgentSdk) => {
   const resumed = replayRecording(secondTurn);
   const recordedResume = recordedOf(readRecording(secondTurn)).queries[1]?.start;

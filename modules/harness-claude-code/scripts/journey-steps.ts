@@ -30,10 +30,6 @@ import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
 import type { ProcessIdentity } from "./processes.ts";
 import { stopEachTaskInTurn, stopTheFirstTaskThenTheOthersWithStopAll } from "./stopping-tasks.ts";
 
-/**
- * The first Turn named no Harness Conversation, or none by a UUID, so there is no file of it
- * to move away.
- */
 export class NoConversationNamed extends Data.TaggedError("NoConversationNamed")<{
   /** The scratch folder the first Turn ran in. */
   readonly workingFolder: string;
@@ -72,7 +68,6 @@ const answerFor = (
   }
 };
 
-/** Opens the Session's settings and waits for Claude Code's start-up answer, a limited time. */
 export const awaitStartUp = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const told = yield* Queue.unbounded<SettingsOfSession>();
   yield* client.OpenSessionSettings({ sessionId }).pipe(
@@ -93,14 +88,12 @@ export const awaitStartUp = Effect.fnUntraced(function* (client: HostClient, ses
   };
 });
 
-/** The titles the rows of a Session give, each once, in their order. */
 export const titlesOf = (rows: ReadonlyArray<SessionRow>): ReadonlyArray<string> => [
   ...new Set(rows.flatMap(({ title }) => (title === null ? [] : [title]))),
 ];
 
 const titleWithin = Duration.seconds(60);
 
-/** Follows the list's rows of the Session, and a wait for its second title. */
 export const followRows = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const rows: Array<SessionRow> = [];
   yield* client.OpenList().pipe(
@@ -132,7 +125,6 @@ export const followRows = Effect.fnUntraced(function* (client: HostClient, sessi
   return { rows, awaitTitle };
 });
 
-/** Deletes the Session, with what the live check sees of the delete. */
 export const deleteNow = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const runningAtDelete = claudeProcesses();
   yield* client.DeleteSession({ sessionId });
@@ -246,7 +238,6 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
 const millisSinceIfNoneLeft = (since: number, left: ReadonlyArray<ProcessIdentity>) =>
   Effect.map(Clock.currentTimeMillis, (now) => (left.length === 0 ? now - since : null));
 
-/** Sends each message in the Session once the Turn before has ended. */
 export const sendEach = Effect.fnUntraced(function* (
   client: HostClient,
   sessionId: SessionId,

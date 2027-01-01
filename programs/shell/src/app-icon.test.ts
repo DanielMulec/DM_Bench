@@ -17,7 +17,6 @@ const groundOf = (svg: string): string | undefined =>
 
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-/** A PNG's width and height, from its first chunk, which the PNG specification makes IHDR. */
 const sizeOf = (png: string): readonly [width: number, height: number] => {
   const bytes = readFileSync(png);
   expect(bytes.subarray(0, 8)).toEqual(pngSignature);

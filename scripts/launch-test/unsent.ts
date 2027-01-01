@@ -95,10 +95,6 @@ const writeKept = async (window: Page, kept: KeptDraft): Promise<void> => {
   });
 };
 
-/**
- * Leaves the text in the Session's message box with an image stored on the Host, both in the
- * Window's database. The app under test has no Harness, so its message box takes no image itself.
- */
 export const leaveUnsent = async (
   window: Page,
   sessionId: string,
@@ -122,10 +118,6 @@ export const leaveUnsent = async (
   });
 };
 
-/**
- * Leaves the text in the empty message box shown, in the Window's database and not in the journal,
- * and gives the Session it is kept for.
- */
 export const leaveInDatabaseAlone = async (
   window: Page,
   words: string,
@@ -151,7 +143,6 @@ export const leaveInDatabaseAlone = async (
   return keptFor;
 };
 
-/** Types text that the page's database refuses, so that only the journal can keep it. */
 export const typeForTheJournal = async (window: Page, words: string): Promise<void> => {
   await limited(
     window.evaluate(() => {
@@ -167,7 +158,6 @@ export const typeForTheJournal = async (window: Page, words: string): Promise<vo
 export const showsText = async (window: Page, words: string): Promise<boolean> =>
   (await messageBox(window).count()) === 1 && (await messageBox(window).inputValue()) === words;
 
-/** Whether the message box holds the text, and the image as the Host has it. */
 export const showsUnsent = async (window: Page, words: string): Promise<boolean> => {
   const picture = window.locator(`img[alt="${imageName}"]`);
   return (

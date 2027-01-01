@@ -8,11 +8,6 @@ const entryOf = (hostId: HostId): string => `dm-bench/open-session/${hostId}`;
 
 const readSessionId = Schema.decodeUnknownOption(SessionId);
 
-/**
- * What the Window keeps in its browser storage: which Session is open, filed under the Host it
- * belongs to (ADR 0018), so that a fresh start shows it again. It keeps the Session's id only;
- * the Session itself is always loaded from the Host.
- */
 export class BrowserStorage extends Context.Service<
   BrowserStorage,
   {

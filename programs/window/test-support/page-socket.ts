@@ -1,6 +1,5 @@
 import { shell } from "./shell-state.ts";
 
-/** Hands the page what the Host sent it while held, in its order, and holds no more. */
 export const letThrough = () => {
   shell.held = undefined;
   for (const { handOn } of shell.heldMessages.splice(0)) {
@@ -8,7 +7,6 @@ export const letThrough = () => {
   }
 };
 
-/** As `letThrough`, but the answers to requests still wait. */
 export const letStreamsThrough = () => {
   shell.held = "Exit";
   const waiting = Map.groupBy(shell.heldMessages, ({ tag }) => tag === "Chunk");
@@ -18,7 +16,6 @@ export const letStreamsThrough = () => {
   }
 };
 
-/** Hands the page the answers to its requests of that name, and holds all else as before. */
 export const letAnswersThrough = (name: string) => {
   const isOne = (held: (typeof shell.heldMessages)[number]) =>
     held.tag === "Exit" && held.name === name;
@@ -29,7 +26,6 @@ export const letAnswersThrough = (name: string) => {
   }
 };
 
-/** Lets the messages the page sent go to the Host, and holds none any more. */
 export const letMessagesGo = () => {
   const waiting = shell.messagesOnTheirWay ?? [];
   shell.messagesOnTheirWay = undefined;
@@ -48,7 +44,6 @@ const tagOf = (message: unknown): string | undefined =>
     ? message._tag
     : undefined;
 
-/** The names of the page's requests by the ids Effect RPC gave them, on its newest connection. */
 export const namesByRpcId = new Map<unknown, string>();
 
 const requestNameOf = (message: unknown): string | undefined =>
@@ -217,10 +212,6 @@ const replyUnreadably = (socket: WebSocket, sent: string) => {
   socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(reply) }));
 };
 
-/**
- * The page's WebSocket, on which what is `shell.held` waits, so that an answer can arrive before
- * an update the Host sent first, or after one it sent later.
- */
 export const holdingStreams = (Native: typeof WebSocket): typeof WebSocket =>
   class extends Native {
     constructor(...[url, protocols]: ConstructorParameters<typeof WebSocket>) {

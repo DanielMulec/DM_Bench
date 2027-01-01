@@ -8,7 +8,6 @@ export const takenWhereMissing = ["LANG", "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK"]
 
 const wanted: ReadonlyArray<string> = ["PATH", ...takenWhereMissing];
 
-/** The shell's `PATH` and whichever of `takenWhereMissing` it has set. */
 export type Answer = ReadonlyMap<string, string>;
 
 export type Outcome =
@@ -144,11 +143,6 @@ const answerOfRun = ({ child, lines }: Started): Effect.Effect<Outcome> =>
     child.once("close", () => answer(failed("it printed no whole answer between the markers")));
   });
 
-/**
- * Runs the shell as a login and interactive shell in a process group of its own, with no input,
- * and answers within `limit`, or none. The group is killed as the run ends, however it ended; its
- * end is awaited there when the run was interrupted, else beside, in `scope`.
- */
 export const runLoginShell = (
   program: string,
   limit: Duration.Duration,

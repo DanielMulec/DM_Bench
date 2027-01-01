@@ -7,10 +7,6 @@ import { TurnId } from "../shapes.ts";
 import type { SessionId } from "../shapes.ts";
 import { text } from "../texts.ts";
 
-/**
- * The waits before the tries of a continuation after the first five, in milliseconds, in their order: each
- * from the saved failure of the try before or, where a crash left none, from the Host's start after it.
- */
 export const laterWaits = [60_000, 180_000] as const;
 
 const Continuation = Schema.Struct({
@@ -31,22 +27,16 @@ export type Continuation = typeof Continuation.Type;
 
 export const continuationPieces = owedPieces("continueTurn", Continuation);
 
-/** Removing the first Snapshot of a Turn that was never saved, by the Turn's id. */
 export const unsavedSnapshotPieces = owedPieces(
   "removeUnsavedSnapshot",
   Schema.Struct({ turn: TurnId }),
 );
 
-/** What DM Bench hands the Harness to go on with the cut Turn, the same at every try. */
 export const messageOf = ({ tasksEnded }: Pick<Continuation, "tasksEnded">): string =>
   tasksEnded
     ? `${text("harness.goOn")}\n\n${text("harness.goOn.tasksEnded")}`
     : text("harness.goOn");
 
-/**
- * Takes the Session's continuation off the list, inside a transaction, and owes the removal of what its
- * last try can have left in Git, unless that is of the `saved` Turn.
- */
 export const dropContinuation = Effect.fnUntraced(function* (
   owedWork: OwedWork["Service"],
   sessionId: SessionId,
@@ -60,7 +50,6 @@ export const dropContinuation = Effect.fnUntraced(function* (
   }
 });
 
-/** Owes a Session what the Host's start found is to go on there, in place of what was owed before. */
 export const oweContinuationOf =
   (owedWork: OwedWork["Service"]): OwedAtTheStart["continuation"] =>
   (sessionId, toContinue) => {

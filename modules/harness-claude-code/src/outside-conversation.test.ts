@@ -53,11 +53,6 @@ const backgroundCommand = firstTurnOf("background-command-finished");
 
 type Played = ReturnType<typeof noting>;
 
-/**
- * A Session on `turn`'s recording whose first Turn has ended, with Claude Code's own folder a
- * throwaway one; then the conversation's file: the process's first message and last answer,
- * unless `withOwn` is false, then `after`.
- */
 const afterTheFirstTurn = Effect.fnUntraced(function* (
   turn: FirstTurn,
   played: Played,
@@ -96,7 +91,6 @@ const afterTheFirstTurn = Effect.fnUntraced(function* (
 const sendAndEnd = (client: HostClient, sessionId: SessionId, text: string, turns: number) =>
   Effect.andThen(send(client, sessionId, text), playUntil(client, sessionId, turnsEnded(turns)));
 
-/** `played`, doing `whenEnded` as the messages of its first query end, before a next query starts. */
 const doingAsTheFirstQueryEnds = (played: Played, whenEnded: () => void): Played => {
   let queries = 0;
   return {

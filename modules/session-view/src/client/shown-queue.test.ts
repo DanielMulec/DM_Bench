@@ -84,7 +84,6 @@ const openRequest = itemOf(
 
 const ids = new Map<string, string>();
 
-/** The UUID of the message with that text, one and the same each time. */
 const uuidOf = (message: string): string => {
   const id = ids.get(message) ?? crypto.randomUUID();
   ids.set(message, id);

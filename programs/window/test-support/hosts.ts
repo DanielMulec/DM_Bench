@@ -271,7 +271,6 @@ const saveItemOfUnknownKind = (page: TestPage, dataFolder: string, sessionId: st
   }
 };
 
-/** What stands in the database once it was rewritten as a crash at a message's hand-over leaves it. */
 export interface LeftAtTheHandOver {
   readonly openTurns: ReadonlyArray<string>;
   readonly messageClosing: string | null;

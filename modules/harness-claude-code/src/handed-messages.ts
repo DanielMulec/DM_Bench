@@ -4,17 +4,12 @@ import type { SessionItemId } from "@dm-bench/core/shapes";
 import type { SettingsOfNextTurn } from "./running-process.ts";
 import type { Translation } from "./translation.ts";
 
-/** What follows once Claude Code answered what was set before a next Turn's message. */
 export type AfterTheSettings =
   | { readonly _tag: "handIn" }
   | { readonly _tag: "withheld" }
   | { readonly _tag: "givenUp"; readonly words: string | null }
   | { readonly _tag: "queryOver" };
 
-/**
- * What follows for the message of a next Turn once Claude Code answered its settings, as the Turn
- * `runs` and the query is `over` or not then.
- */
 export const afterTheSettings = (
   answer: SettingsOfNextTurn,
   runs: boolean,
@@ -36,16 +31,11 @@ export const afterTheSettings = (
   }
 };
 
-/** What is known of the prompt Claude Code reads, by a message's place in it. */
 interface Prompt {
   readonly wasRead: (place: number) => boolean;
   readonly takeBackUnread: (place: number) => void;
 }
 
-/**
- * The user's messages the Harness Adapter was given on a stream, until its query ends: one that
- * Claude Code did not read from the prompt by then reached no process (ADR 0025).
- */
 export class HandedMessages {
   readonly #prompt: Prompt;
   readonly #places = new Map<SessionItemId, number | null>();
@@ -153,11 +143,6 @@ export class HandedMessages {
   }
 }
 
-/**
- * The reports, where they hold the end of a Turn with a `MessageNeverRead` before it for each message
- * Claude Code has not read by then. An end that comes before Claude Code read the message its Turn
- * starts with, with no stop of the user's, can be an earlier turn's, so it takes nothing back.
- */
 export const unreadBeforeTheEnd = (
   reports: ReadonlyArray<HarnessReport>,
   messages: HandedMessages,

@@ -16,7 +16,6 @@ const captureRunsAtMost = Duration.minutes(1);
 
 type CaptureFailure = Effect.Error<ReturnType<typeof commitOf>>;
 
-/** Why a capture failed that can go through when it is tried again. */
 export type SnapshotNotTaken = Exclude<CaptureFailure, { readonly _tag: "NotARepository" }>;
 
 const logFailure = (failure: CaptureFailure) =>
@@ -40,10 +39,6 @@ const outcomeOf = (failure: CaptureFailure) =>
 
 const ranAMinute = new GitFailed({ args: [], missing: false, code: null, stderr: "Ran a minute." });
 
-/**
- * When a capture's ref may be written, asked under its folder's permit: `begin` once its commit
- * is made, and `keep` once its ref is written; a ref `keep` refuses is removed again.
- */
 interface Publishing {
   readonly begin: Effect.Effect<boolean>;
   readonly keep: (taken: SnapshotTaken) => Effect.Effect<boolean>;
@@ -77,10 +72,6 @@ const secondStanding = Effect.fnUntraced(function* (ofTurn: PlaceOfTurn) {
   return Option.map(standing, (commit) => new SnapshotTaken({ commit }));
 });
 
-/**
- * The captures of Working Folders and the removal of a deleted Session's refs, one at a time in
- * each folder, by its physical path; the captures a Turn gave up on run on in `background`.
- */
 export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
   const inOrder = new Map<string, Semaphore.Semaphore>();
   const pauses = makeFirstSnapshotPauses();

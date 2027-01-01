@@ -46,10 +46,6 @@ const FileBody = ({
   }
 };
 
-/**
- * One file's part of the diff panel: a head with its folder dimmed, its name and its counts,
- * which folds the part and stays in sight while the part scrolls, over the file's lines.
- */
 export const DiffPanelFile = ({
   file,
   lines,

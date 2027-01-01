@@ -140,11 +140,7 @@ const HunkLines = memo(function HunkLines({
   });
 });
 
-/**
- * The lines of a change to the file at `path`, the code coloured by the file's language. A change
- * well over `lines` long shows that many, under a button that opens the rest; `cut` marks lines
- * left off after the last run.
- */
+/** A change only a little over its line limit is shown whole, without the button that opens the rest. */
 export const Diff = memo(function Diff({
   hunks,
   path,

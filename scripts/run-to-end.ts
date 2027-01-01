@@ -10,7 +10,6 @@ import type { SeenProcess } from "./launch-test/processes.ts";
 const graceMillis = 10_000;
 const cannotStart = 127;
 
-/** The exit code of a command that was ended at its limit, as `timeout` of GNU coreutils gives it. */
 export const ranTooLong = 124;
 
 export const exitCodeOf = (signal: NodeJS.Signals): number => 128 + osConstants.signals[signal];
@@ -19,7 +18,7 @@ export const endingSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 const longestTimerMillis = 2 ** 31 - 1;
 
-/** Whether a timer can wait that long: https://nodejs.org/api/timers.html#settimeoutcallback-delay-args */
+// Node sets a longer delay to 1 ms: https://nodejs.org/api/timers.html#settimeoutcallback-delay-args
 export const isTimerLength = (millis: number): boolean =>
   millis > 0 && millis <= longestTimerMillis;
 
@@ -29,11 +28,6 @@ const treeBelow = async (pid: number | undefined): Promise<Map<string, SeenProce
   return tree;
 };
 
-/**
- * Runs a command in this process's group and gives its exit code as a shell counts it. It is handed
- * each ending signal, and a SIGTERM at `limitMillis`; ten seconds later at most, all of it is killed.
- * Throws, with nothing started, where no timer can wait for `limitMillis`.
- */
 export const runToEnd = async (
   command: ReadonlyArray<string>,
   {

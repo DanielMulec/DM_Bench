@@ -1,7 +1,6 @@
 import { Data, Duration, Effect, Option } from "effect";
 import { spawn } from "node:child_process";
 
-/** `git` did not run, ended in failure, or printed what DM Bench cannot read. */
 export class GitFailed extends Data.TaggedError("GitFailed")<{
   readonly args: ReadonlyArray<string>;
   /** Whether no `git` was found on the search path. */
@@ -11,14 +10,9 @@ export class GitFailed extends Data.TaggedError("GitFailed")<{
   readonly stderr: string;
 }> {}
 
-/** That `git` ran and printed what DM Bench cannot read. */
 export const unreadable = (args: ReadonlyArray<string>, printed: string) =>
   new GitFailed({ args, missing: false, code: 0, stderr: `Unreadable output: ${printed}` });
 
-/**
- * The records of what `git` printed, each ended by `end`, as a run with `-z` ends each with NUL;
- * an output that does not end with `end` is refused whole.
- */
 export const recordsOf = (
   args: ReadonlyArray<string>,
   printed: string,
@@ -87,7 +81,6 @@ const errorOutputKept = 64 * 1024;
 const runsAtMost = "1 minute";
 const endsAtMostAfterItsKill = Duration.seconds(5);
 
-/** What one `git` run is handed beside its arguments. */
 export interface GitRun {
   /** The index file it uses in place of the repository's own. */
   readonly index?: string;
@@ -97,7 +90,6 @@ export interface GitRun {
   readonly config?: ReadonlyArray<readonly [string, string]>;
 }
 
-/** What a run printed, and whether that is all of it or it was ended once it printed enough. */
 export interface Printed {
   readonly out: Buffer;
   readonly whole: boolean;
@@ -216,11 +208,6 @@ const runGit = (
     }),
   );
 
-/**
- * Runs `git` in the folder and answers what it printed, the first 64 KB of its errors kept. It is
- * ended with its process group after a minute, past 64 MB printed or when the caller is
- * interrupted, and the run ends once it has, or 5 seconds after it was ended at the latest.
- */
 export const git = (
   folder: string,
   args: ReadonlyArray<string>,
@@ -228,10 +215,6 @@ export const git = (
 ): Effect.Effect<string, GitFailed> =>
   Effect.map(runGit(folder, args, options, Infinity), ({ out }) => out.toString("utf8"));
 
-/**
- * Runs `git` as `git` does, and reads no more than the first `bytes` of what it prints: once
- * it printed them, it is ended, and the answer says that it was cut.
- */
 export const gitReadingAtMost = (
   folder: string,
   args: ReadonlyArray<string>,

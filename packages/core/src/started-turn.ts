@@ -22,7 +22,6 @@ import type {
   TurnUsage,
 } from "./shapes.ts";
 
-/** How DM Bench closes a Background Task left open: interrupted by the user's stop, else cancelled. */
 export type TaskClosing = Extract<ItemClosing, "interrupted" | "cancelled">;
 
 export interface TurnToRecord {
@@ -60,7 +59,6 @@ export type MessageTaking =
   | { readonly _tag: "requestOpen"; readonly request: SessionItemId }
   | { readonly _tag: "permissionModeChanged" };
 
-/** The user's answer to a Harness Request, as `StartedTurn.saveAnswer` saves it. */
 interface AnswerToSave {
   /** The Harness Request, closed with the answer. */
   readonly answered: ItemWrite;
@@ -70,7 +68,6 @@ interface AnswerToSave {
   readonly losesItsMode: boolean;
 }
 
-/** A Turn that DM Bench started, from the moment its message is saved. */
 export interface StartedTurn {
   readonly id: TurnId;
   /**

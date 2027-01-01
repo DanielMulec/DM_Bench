@@ -122,7 +122,6 @@ export const linkToHost = Effect.fnUntraced(function* (address: HostAddress) {
   return { client, connectionOpen };
 });
 
-/** A Client's connection to a Host, and whether it is open now. */
 export type HostLink = Effect.Success<ReturnType<typeof linkToHost>>;
 
 export const connectToHost = (address: HostAddress) =>
@@ -144,11 +143,6 @@ export const isConnectionLost = (error: unknown): boolean =>
   typeof error.reason._tag === "string" &&
   error.reason._tag.startsWith("Socket");
 
-/**
- * The schedule on which a subscription is made again after the connection was lost, as
- * soon as it is back: the Host could not be reached, or the connection was lost. Any other
- * failure ends it, also a defect of the protocol, such as an answer that cannot be read.
- */
 export const whileConnectionLost = Schedule.spaced(resubscribeInterval).pipe(
   Schedule.while(({ input }: { readonly input: unknown }) => isConnectionLost(input)),
 );

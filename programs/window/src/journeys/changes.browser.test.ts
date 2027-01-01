@@ -71,7 +71,6 @@ describe("the card of the files a Turn changed", () => {
     expect(all(`section[aria-label="${head}"] > div`)[0]?.textContent).toBe(
       `${head}+6−4${text("session.changes.show")}`,
     );
-    // The card follows the answer and the Turn's end in the conversation.
     expect(all("[data-turn]").at(-1)?.lastElementChild?.getAttribute("aria-label")).toBe(head);
 
     await card
@@ -150,7 +149,6 @@ describe("the card of the files a Turn changed", () => {
   it("shows no card under a Turn that changed nothing", async () => {
     const { reload, window } = await turnChangingFiles({ "a.txt": "a\n" }, {});
 
-    // After a reload the page holds the Session as saved, with the Turn's empty list.
     await reload();
 
     await expect.element(answerIn(window)).toBeVisible();
@@ -199,7 +197,6 @@ describe("the diff panel", () => {
       .toEqual(["1 one", "2−two", "2+2", "3 three"]);
     await expect.poll(() => panelLinesOf(all, "old.txt")).toEqual(["1−gone"]);
     await expect.poll(() => panelLinesOf(all, "new.md")).toEqual(["1+# New"]);
-    // The panel's head stands level with the Session's.
     await expect.poll(() => edges(all("aside h2")[0]?.parentElement)).toEqual([0, 48]);
     expect(edges(all("header")[0])).toEqual([0, 48]);
 
@@ -245,7 +242,6 @@ describe("the diff panel", () => {
     await expect.poll(() => panelLinesOf(all, "a.txt")).toEqual(["1 a", "2+b"]);
     expect(panelLinesOf(all, "long.txt")).toEqual([]);
 
-    // Opened again from the same file, the panel draws its parts anew.
     await changesCardIn(window, "3 files changed")
       .getByRole("button", { name: /^long\.txt/u })
       .click();
@@ -320,17 +316,13 @@ const turnPickIn = (window: FrameLocator) =>
 const sheetIn = (window: FrameLocator) =>
   window.getByRole("dialog", { name: text("session.changes.panel") });
 
-// The recorded messages of second-turn as the pick shows how they begin: their whole words
-// within their first 48 characters, and an ellipsis.
 const turnLabels = [
   "Turn 1: Remember the code word teapot. Reply with the…",
   "Turn 2: What was the code word I asked you to remember?…",
 ] as const;
 
-// The recording of two Turns, each answering its own message.
 const secondTurn = "second-turn";
 
-/** `scrollWidth` and `clientWidth` round to whole pixels (CSSOM View, §7). */
 const textAndFitOf = (element: Element | undefined) => {
   if (element === undefined) {
     return "";
@@ -345,8 +337,6 @@ const whole = (text: string) => `${text} whole`;
 
 const cut = (text: string) => `${text} cut`;
 
-// Chromium lays out in multiples of 1/64 px (Blink's LayoutUnit), and a sum of three such lengths
-// may round apart.
 const subpixel = 0.05;
 
 const near = (length: number, to: number) => Math.abs(length - to) <= subpixel;
@@ -430,7 +420,6 @@ const headGap = expect.closeTo(12, 1);
 
 type HeadDrawn = Exclude<ReturnType<typeof headAsDrawnIn>, undefined>;
 
-/** The head under the tiny, the short and the long title, in that order. */
 type HeadUnderTitles = readonly [HeadDrawn, HeadDrawn, HeadDrawn];
 
 const bothWhole = (title: string, folder: string): HeadDrawn => ({
@@ -652,7 +641,6 @@ describe("the Changes control and the pick of Turns", () => {
         ),
       )
       .toEqual(["b.txt true", "c.txt true"]);
-    // Once it has slid in, it covers the main area from the Window's right edge, top to bottom.
     await expect
       .poll(() => {
         const sheet = all("[role=dialog]")[0]?.getBoundingClientRect();

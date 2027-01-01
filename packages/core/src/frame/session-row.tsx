@@ -183,10 +183,6 @@ export interface SessionRowProps {
   readonly onDelete: () => void;
 }
 
-/**
- * A Session's row in the sidebar, as Variant A of the session view's prototype draws it (#10).
- * The row holds no state of the Window: it says what the user asked through its callbacks.
- */
 export const SessionRow = ({
   session,
   harness,

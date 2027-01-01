@@ -6,10 +6,6 @@ import { isClaudeCodeItself } from "../processes.ts";
 import { streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
-/**
- * A command in the background that runs past its Turn, and a message sent while it runs; the
- * journey waits for the Turn Claude Code starts when the command ends.
- */
 export const backgroundCommand = [
   "Use the Bash tool once, with run_in_background set to true, to run the command sleep 8. Do not wait for it. Then reply with the single word started.",
   "Reply with the single word meanwhile.",

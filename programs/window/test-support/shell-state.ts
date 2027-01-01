@@ -10,10 +10,6 @@ export interface RequestSent {
   readonly asked: string;
 }
 
-/**
- * What stands in for the Shell, and what a journey holds back or breaks of what the page and the
- * Host send each other.
- */
 export const shell: {
   host: RunningHost | undefined;
   picks: Array<string>;

@@ -71,19 +71,16 @@ const sessionOn = Effect.fnUntraced(function* (
   return { client, sessionId: yield* startSession(client, recording) };
 });
 
-/** Claude Code's word that the conversation it was to resume is gone (`conversation-gone.jsonl`). */
 const goneConversation = readRecording("conversation-gone").flatMap((entry) =>
   "out" in entry && "startup_failure_reason" in entry.out ? [entry.out] : [],
 );
 
-/** The first `init` of a recording, with which Claude Code begins a turn. */
 const initOf = (recording: string) =>
   readRecording(recording)
     .flatMap((entry) => ("out" in entry ? [entry.out] : []))
     .find((message) => message.type === "system" && message.subtype === "init") ??
   assert.fail("The recording holds no start.");
 
-/** Claude Code that delivers a result once it is interrupted, beside what `sdk` delivers. */
 const endingItsTurnOnceInterrupted = (sdk: AgentSdk): AgentSdk => ({
   ...sdk,
   query: (params) =>
@@ -100,7 +97,6 @@ const endingItsTurnOnceInterrupted = (sdk: AgentSdk): AgentSdk => ({
     }),
 });
 
-/** Claude Code whose first query is that of `first`, and each later one that of `later`. */
 const eachQueryBy = (first: AgentSdk, later: AgentSdk): AgentSdk => {
   let queries = 0;
   return {
@@ -113,7 +109,6 @@ const eachQueryBy = (first: AgentSdk, later: AgentSdk): AgentSdk => {
   };
 };
 
-/** Claude Code that delivers each message of `sdk` only once `until` gives way to it. */
 const holdingAnswers = (sdk: AgentSdk, until: () => Effect.Effect<void>): AgentSdk => ({
   ...sdk,
   query: (params) =>
@@ -162,7 +157,6 @@ const notingTheEnds = () => {
   return { change, ends, reportedAll: () => Deferred.isDoneUnsafe(over) };
 };
 
-/** The Harness Adapter that goes on reporting, however long the Host takes for a report. */
 const reportingAhead = (module: HostModule): HostModule =>
   withAdapter(module, (adapter) => ({
     ...adapter,
@@ -174,11 +168,6 @@ const reportingAhead = (module: HostModule): HostModule =>
 
 type TurnEnded = Extract<HarnessReport, { readonly _tag: "TurnEnded" }>;
 
-/**
- * The Harness Adapter with each end of a Turn that it `holds` held on its way to the Host: `endHeld`
- * tells whether one is there, `sentInto` is done once a message sent into a Turn came to the adapter,
- * and it goes on at `goOn`.
- */
 const holdingTheEnd = (holds: (end: TurnEnded) => boolean = () => true) => {
   const [endHeld, sentInto, goOn] = [
     Deferred.makeUnsafe<void>(),
@@ -211,7 +200,6 @@ const holdingTheEnd = (holds: (end: TurnEnded) => boolean = () => true) => {
   };
 };
 
-/** A Session on `sdk` in a Host whose answers can be held. */
 const servedSessionOn = Effect.fnUntraced(function* (
   sdk: AgentSdk,
   change: (module: HostModule) => HostModule,
@@ -246,10 +234,6 @@ const servedSessionOn = Effect.fnUntraced(function* (
   return { messageOf, served, sessionId, until };
 });
 
-/**
- * A Turn whose message went to `sdk`, with a further one saved into it whose answer is held on its way
- * out, and with the Turn's end held on its way to the Host, as `held` tells.
- */
 const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
   sdk: AgentSdk,
   untilItEnds: Effect.Effect<unknown>,
@@ -267,7 +251,6 @@ const answerHeldIntoTheFailedTurn = Effect.fnUntraced(function* (
   return { ...session, answer, further, held };
 });
 
-/** Sends the recording's two messages, the second once the first one's answer streams. */
 const bothSent = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
   const [first = "", second = ""] = recordedMessages(atFinish);
   yield* send(client, sessionId, first);
@@ -599,7 +582,6 @@ describe("a Turn's first message on a new stream", () => {
 
       assert.strictEqual(endOf(whole)?.reason, "failed");
       assert.strictEqual(endOf(whole)?.stopReason?._tag, "HarnessMissing");
-      // One Turn's start looks for Claude Code a second time, once the environment was read again.
       assert.strictEqual(missing.asked.queries, 2);
       assert.deepStrictEqual(played.handedIn, []);
     }),
@@ -889,7 +871,6 @@ describe("a message sent into a running Turn", () => {
           const whole = yield* playUntil(client, sessionId, () => played.handedIn.length === 3);
 
           assert.strictEqual(played.queries().started, 1);
-          // The recording holds no answer to it there, so how the next Turn ends says nothing.
           assert.strictEqual(whole.turns.length, 2);
           assert.strictEqual(whole.turns[0]?.end?.reason, "completed");
           assert.strictEqual(closingOf(whole, further), "interrupted");

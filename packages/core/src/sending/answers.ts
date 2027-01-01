@@ -248,11 +248,6 @@ const saveAnswer = Effect.fnUntraced(function* (
   return undefined;
 });
 
-/**
- * Saves an answer as `Sending.answer` promises, words that say nothing taken as no words, and owes it to
- * the Harness with the Permission Mode the Session is set to at that moment. An answer equal to the one
- * the request was given is taken as given, and not handed again.
- */
 export const takeAnswer = Effect.fn("Sending.takeAnswer")(function* (
   state: SendingState,
   given: AnswerToTake,
@@ -274,11 +269,6 @@ export const takeAnswer = Effect.fn("Sending.takeAnswer")(function* (
   yield* inStepsUnderItsId(state.receipts, request, inSteps);
 });
 
-/**
- * Handing the Harness an answer, once: straight to the Harness Adapter of the stream on which it was
- * given, and to no later one, also ahead of a stop asked since, which goes behind it on the same way. A
- * stream that takes it no more leaves it unconfirmed.
- */
 export const handingAnswers = (state: SendingState): OwedWorkKind =>
   answers.kind({
     atHostStart: "cancelled",

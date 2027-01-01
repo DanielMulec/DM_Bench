@@ -10,17 +10,12 @@ const decodeNote = Schema.decodeUnknownOption(
   }),
 );
 
-/** The report that Claude Code took the message it names by `id`, its own id for it too. */
 export const takenAs = (id: string): HarnessReport => ({
   _tag: "MessageTaken",
   id: SessionItemId.make(id),
   rawId: id,
 });
 
-/**
- * The user's messages that Claude Code has not taken, under their ids: those of the running Turn,
- * and those of the Turns before it, of which Claude Code can still tell what became of them.
- */
 export class UntakenMessages {
   #first: string | null;
   readonly #holding = new Set<string>();

@@ -92,11 +92,6 @@ const PanelBody = ({ at, lines }: { readonly at: PanelAt; readonly lines: Change
   );
 };
 
-/**
- * The diff panel: its head, which reads "Changes", picks another of the Session's Turns that
- * changed files and closes it, over one part per file the Turn changed. It sits behind a fault
- * boundary of its own (ADR 0031), whose "Close" closes it.
- */
 export const DiffPanel = ({
   at,
   lines,

@@ -1,7 +1,3 @@
-/**
- * A Session's message box and the edit of its Queued Message, open while the Window's IndexedDB, in
- * real Chromium, takes longer than 10 s to read what was kept. Each page has a clock the test moves.
- */
 import { WindowClient } from "@dm-bench/core/client";
 import type { UnsentDraft } from "@dm-bench/core/client";
 import {
@@ -135,7 +131,6 @@ const openPage = async (waiting: ReadonlyArray<QueuedMessageId> = []) => {
 
 const draftsInStorage = async () => (await draftsKept()).map(({ draft }) => draft);
 
-/** Loads the page on a storage that is not read within 10 s, and gives what lets it be read. */
 const openPageThatReadsForLong = async (waiting?: ReadonlyArray<QueuedMessageId>) => {
   const release = await holdDatabase();
   teardown.push(release);

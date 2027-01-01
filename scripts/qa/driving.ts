@@ -4,7 +4,6 @@ import type { ConnectionFaults } from "./connection-faults.ts";
 import type { Asking } from "./host-client.ts";
 import type { photographer } from "./window.ts";
 
-/** What a snippet of `scripts/qa/drive.ts` drives the Window with. */
 export interface Driving extends ReturnType<typeof photographer> {
   readonly page: Page;
   readonly browser: Browser;

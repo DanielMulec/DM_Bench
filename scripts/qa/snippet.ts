@@ -1,7 +1,6 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** The default export of a snippet's file. */
 export const readSnippet = async <A>(
   file: string,
   isSnippet: (value: unknown) => value is A,

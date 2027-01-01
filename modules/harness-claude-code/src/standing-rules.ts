@@ -50,7 +50,6 @@ const PermissionUpdates = Schema.mutable(Schema.Array(PermissionUpdate));
 // an update with such a field is refused whole (#97).
 const strictly = { onExcessProperty: "error" } as const;
 
-/** The value read as Claude Code's permission updates; none where one is not, to its last field. */
 export const decodePermissionUpdates = Schema.decodeUnknownOption(PermissionUpdates, strictly);
 
 const decodeSuppressed = Schema.decodeUnknownOption(Schema.UndefinedOr(Schema.Boolean));
@@ -59,10 +58,6 @@ const decodeProposed = Schema.decodeUnknownOption(Schema.UndefinedOr(PermissionU
 // Claude Code sets `suppressAlwaysAllowRule` where a rule would grant more than the ask, or a
 // plugin started the call (#97, Agent SDK 0.3.357, `sdk.d.ts:5995`); T3 Code then offers no session
 // answer.
-/**
- * The rules Claude Code proposed with an ask, none where it proposed none; null where it allows
- * no standing rule for the ask, or sent what is not read as one.
- */
 export const standingRulesOf = (
   suggestions: unknown,
   suppressAlwaysAllowRule: unknown,

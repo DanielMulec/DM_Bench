@@ -11,7 +11,6 @@ import type { OwedMessage } from "./owed-message.ts";
 // Until Pairing (ADR 0014), the Window's access is the only access.
 export const windowAccess = "window";
 
-/** A message of the user's, with the ids of its images as its Client named them. */
 export interface Message {
   readonly sessionId: SessionId;
   readonly itemId: SessionItemId;
@@ -28,13 +27,11 @@ export interface Message {
   readonly answered: Deferred.Deferred<void>;
 }
 
-/** A message as its Client sends it. */
 export interface SentMessage extends Message {
   /** Whether the user chose to queue it where a Turn runs. */
   readonly queue?: boolean | undefined;
 }
 
-/** A message as it is saved into its Turn, with its images as the Host stored them. */
 export const savedInTurn = (
   { itemId, queuedAs, sentBy, text }: Pick<Message, "itemId" | "queuedAs" | "sentBy" | "text">,
   images: ReadonlyArray<StoredImage>,
@@ -49,7 +46,6 @@ export const savedInTurn = (
   content: new UserMessage({ text, sentBy, images, queuedAs, notSent }),
 });
 
-/** A message with its images as read, as it is saved into the Turn and as it is handed over. */
 export const savedAndOwed = (
   message: Message,
   images: ReadonlyArray<ImageOfMessage>,

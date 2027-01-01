@@ -32,12 +32,9 @@ import type { Line } from "./test-support/conversation-lines.ts";
 
 const [smallRead, , wideRead] = tailReads;
 
-// What the first query of `second-turn.jsonl` delivered: its start, the user's message as Claude
-// Code sent it back, and its answer.
 const { conversationId, delivered, lastAnswer, ownMessage } = firstTurnOf("second-turn");
 
 const workingFolder = "/Users/someone/code/app";
-// In seconds since 1970, as `utimesSync` takes a time: 1 January 2026 and 1 January 2028.
 const aYearAgo = 1_767_225_600;
 const aYearAhead = 1_830_297_600;
 
@@ -59,7 +56,6 @@ const refusedToolUse = userLine(randomUUID(), [
   },
 ]);
 
-/** Hands `conversation` a message Claude Code delivered, as the query does. */
 const deliver = (conversation: ReportedConversation, message: SDKMessage) => {
   conversation.seen(message);
   if (message.type === "system" && message.subtype === "init") {
@@ -67,7 +63,6 @@ const deliver = (conversation: ReportedConversation, message: SDKMessage) => {
   }
 };
 
-/** What a process that delivered `messages` reported, with Claude Code's own folders `folders`. */
 const reporting = (
   folders: ClaudeCodeFolders,
   messages: ReadonlyArray<SDKMessage> = delivered,
@@ -80,7 +75,6 @@ const reporting = (
   return conversation;
 };
 
-/** An answer of the main agent's that the process delivered, under the id `uuid`. */
 const answerDelivered = (uuid: UUID): SDKMessage => {
   const answer = delivered.find((message) => message.type === "assistant");
   return answer === undefined

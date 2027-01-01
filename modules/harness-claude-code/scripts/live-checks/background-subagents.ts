@@ -6,11 +6,6 @@ import { isClaudeCodeItself } from "../processes.ts";
 import { streamChecks } from "./check.ts";
 import type { Check } from "./check.ts";
 
-/**
- * A subagent in the background that outlives its Turn and asks to write a file once that Turn
- * has ended, under "Ask for approval"; the journey allows the request and waits for the Turn
- * Claude Code starts when the subagent reports back.
- */
 export const backgroundSubagent = [
   "Use the Agent tool once, with run_in_background set to true, to start a subagent with this task: first use the Bash tool once to run the command sleep 6, then use the Write tool once to create the file a.txt with the text a, then reply with the single word written. Do not wait for the subagent. Then reply with the single word started.",
 ];
@@ -21,7 +16,6 @@ export const backgroundSubagentOptions: JourneyOptions = {
   awaitBackground: true,
 };
 
-/** A workflow run of one small agent, through the Agent SDK's Workflow tool. */
 export const workflowRun = [
   "Use the Workflow tool once, with exactly this script and no other input: export const meta = { name: 'tiny', description: 'One small agent' }\nconst answer = await agent('Reply with the single word ok.', { model: 'haiku' })\nreturn answer\nDo not wait for the workflow. Then reply with the single word started. When you are told that the workflow ended, reply with the single word noted.",
 ];

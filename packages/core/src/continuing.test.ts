@@ -764,7 +764,6 @@ describe("the continuations of several Sessions", () => {
     () =>
       Effect.gen(function* () {
         const { dataFolder, sessions } = yield* severalKilled(8);
-        // Cut in another order than they were started and are listed in.
         const cutInOrder = [...sessions.slice(3), ...sessions.slice(0, 3)];
         inDatabase(dataFolder, (db) => {
           for (const [at, id] of cutInOrder.entries()) {

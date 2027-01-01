@@ -3,11 +3,6 @@ import { Deferred, Effect, Stream } from "effect";
 
 import type { AgentSdk } from "../agent-sdk.ts";
 
-/**
- * The first query's Claude Code stops by itself once `stops` is done, after its first message: as
- * a process that ends right as the next message is handed in, before reading it or, with `reads`,
- * after. Every later query is the playback's own.
- */
 export const stoppingAtTheNextMessage = (
   sdk: AgentSdk,
   stops: Deferred.Deferred<void>,

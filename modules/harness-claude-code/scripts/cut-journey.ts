@@ -71,11 +71,6 @@ const cutDue =
     );
   };
 
-/**
- * Runs the journey of a Turn cut by the Host's stop or by killing the Host's process, and of
- * the Turn after it, against the real Claude Code, for the live check. It runs on real time
- * and spends the user's usage.
- */
 export const liveCutJourney = Effect.fn("liveCutJourney")(function* (
   sdk: AgentSdk,
   options: CutJourneyOptions,
@@ -218,11 +213,6 @@ const nextTurnChecks = (result: CutJourneyResult): ReadonlyArray<Check> => {
   ];
 };
 
-/**
- * What the live check asks of a cut journey: the Turn was cut where meant, ended as cut where its
- * last activity was saved, with no Claude Code process left; the next Turn completes on the same
- * Harness Conversation, remembers the first message, and does not redo the cut work.
- */
 export const cutChecks = (result: CutJourneyResult): ReadonlyArray<Check> => [
   ...cutTurnChecks(result),
   ...nextTurnChecks(result),

@@ -3,11 +3,6 @@ import type { ChangedTurns } from "@dm-bench/core/shapes";
 import { Button } from "@dm-bench/ui/button";
 import { FileDiffIcon } from "@dm-bench/ui/icons";
 
-/**
- * The "Changes" control at the right end of the Session's head, pressed while the diff panel is
- * open. It is disabled while no Turn changed files, and in a folder that is no Git repository,
- * where it says why on hover and on focus and looks the same under the pointer.
- */
 export const ChangesControl = ({
   listed,
   pressed,

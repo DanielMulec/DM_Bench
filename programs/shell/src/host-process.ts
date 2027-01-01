@@ -25,7 +25,6 @@ export interface HostStart {
   readonly log: (chunk: Uint8Array) => void;
 }
 
-/** The Host ended before it gave out its address, with the last lines it printed. */
 export class HostEndedEarly extends Error {
   readonly code: number | null;
   readonly lastWords: string;
@@ -57,11 +56,6 @@ const hostStopGraceMilliseconds = 30_000;
 
 const wholeAddressLine = /listening on (ws:\/\/\S+)\r?\n/u;
 
-/**
- * Starts the Host as a process of its own on the Node that Electron contains (ADR 0007), with
- * the Window's access in its environment. The end of its standard input asks the Host to stop;
- * the system ends that input too when the Shell's process is gone, however it ended.
- */
 export const startHostProcess = (start: HostStart): HostProcess => {
   const child = spawn(
     process.execPath,

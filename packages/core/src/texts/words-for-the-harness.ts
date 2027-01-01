@@ -1,4 +1,3 @@
-/** The texts that DM Bench itself hands a Harness, in a message of its own or in one of the user's. */
 export const wordsForTheHarness = {
   "session.lateAnswer":
     "DM Bench was restarted before I could answer. Here is what I say to it now.",

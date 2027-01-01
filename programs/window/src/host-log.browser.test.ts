@@ -27,7 +27,6 @@ const hostThatLogs = async (recording: string) => {
   await expect.poll(() => commands.hostLog()).toContain(lineOf(recording));
 };
 
-// Each test but the first looks at what Vitest's hooks left of the one before it.
 describe("what a test's Hosts logged", () => {
   it.fails("is kept over the end of its Hosts within the test", async () => {
     await hostThatLogs(stoppedTurn);

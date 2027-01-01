@@ -13,7 +13,6 @@ import {
 import { itemData } from "./item-data.ts";
 import { TodoLines } from "./todo-lines.tsx";
 
-/** An update of the todo list in a Turn's work, which opens to the list as it stood then. */
 export const TodoListRow = ({
   item,
   list,

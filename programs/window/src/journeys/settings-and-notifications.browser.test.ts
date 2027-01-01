@@ -97,7 +97,6 @@ describe("the marks finished and unread and failed", () => {
     await switchTo(window, "site");
     await expect.poll(() => marksOf(all)).toEqual({});
     await expect.poll(() => seenAfterEnd(host, inSite)).toBe(true);
-    // Not in front after the reload, so that only the Host's date keeps the mark away.
     setInFront(false);
     await reload();
     await expect.poll(() => sidebarOf(all).flatMap((project) => project.sessions)).toHaveLength(2);
@@ -170,7 +169,6 @@ describe("the marks finished and unread and failed", () => {
     await playUntilIn(host, () => inSite)(answerArriving);
 
     await commands.stopHost(host.url);
-    // The Host starts again a minute later.
     const back = await startHost({
       dataFolder: host.dataFolder,
       port: host.port,
@@ -235,7 +233,6 @@ describe("the marks finished and unread and failed", () => {
   });
 });
 
-// The notifications the page asked for, without their tags, which only the page reads.
 const notificationsAsked = () => shell.notifications.map(({ body, title }) => ({ title, body }));
 
 const notificationOf = async (
@@ -245,10 +242,6 @@ const notificationOf = async (
   project: string,
 ) => ({ title: await titleAtHost(host, sessionId), body: text(what, { project }) });
 
-/**
- * A Turn the Window sees while no Session of it is open, and whose notification comes after
- * every one asked for before.
- */
 const turnElsewhere = async (
   host: RunningHost,
   folder: string,
@@ -349,7 +342,6 @@ describe("system notifications", () => {
     const waiting = await notificationOf(host, sessionId(), "notification.waitingForUser", "app");
     await expect.poll(notificationsAsked).toEqual([waiting]);
 
-    // The row changes while the same request is the oldest one open.
     await renamedByHost(host, all, sessionId(), "Two files");
     await buttonIn(window, "session.request.allow").click();
     await expect.poll(notificationsAsked).toEqual([waiting, { ...waiting, title: "Two files" }]);
@@ -425,9 +417,6 @@ describe("system notifications", () => {
         [inApp]: shownMark("finishedUnread"),
       });
     setInFront(true);
-    // The page has taken that the Window is in front once it tells the Host that it saw the
-    // open Session; then the Shell answers, and the page takes the waiting notification while
-    // a round trip to the Host goes on.
     await expect.poll(() => seenAfterEnd(host, inApp)).toBe(true);
     shell.showing = Promise.resolve();
     held.resolve();
@@ -470,7 +459,6 @@ describe("system notifications", () => {
     const cut = await turnElsewhere(host, site, answerArriving);
 
     await commands.stopHost(host.url);
-    // Meanwhile, on a port the Window does not know, another Client sees a Turn to its end.
     const meanwhile = await commands.startHost({ dataFolder: host.dataFolder, clockAt: 60_000 });
     const endedMeanwhile = await turnElsewhere(meanwhile, app);
     await commands.stopHost(meanwhile.url);
@@ -550,7 +538,6 @@ describe("the switch for notifications", () => {
     await openSettingsIn(window);
     await expectSwitchShows(window, false);
     expect(await notificationsAtHost(back)).toBe(false);
-    // The Window follows the Host it reconnected to.
     await commands.stopHost(back.url);
     const again = await startHost({
       dataFolder: host.dataFolder,
@@ -591,7 +578,6 @@ describe("the switch for notifications", () => {
     await buttonIn(window, "session.request.allow").click();
     await playUntilIn(host, () => inApp)(turnEnded);
 
-    // Had the page asked for one while the switch was off, it would stand first.
     await expect
       .poll(notificationsAsked)
       .toEqual([
@@ -614,7 +600,6 @@ describe("the switch for notifications", () => {
     const first = await notificationOf(host, inSite, "notification.finished", "site");
     await expect.poll(notificationsAsked).toEqual([first]);
     await playUntilIn(host, () => inApp)(turnEnded);
-    // The list's later change shows only after the page asked for the one of the Turn's end.
     await renamedByHost(host, all, inApp, "After the end");
     await switchNotificationsIn(window, false);
     await switchNotificationsIn(window, true);
@@ -622,7 +607,6 @@ describe("the switch for notifications", () => {
     held.resolve();
     const ended = await turnElsewhere(host, app);
 
-    // Had the page shown the one that waited, it would stand before the last.
     await expect
       .poll(notificationsAsked)
       .toEqual([first, await notificationOf(host, ended, "notification.finished", "app")]);
@@ -658,7 +642,6 @@ describe("the switch for notifications", () => {
     setInFront(false);
 
     await commands.stopHost(host.url);
-    // Meanwhile, on a port the Window does not know, another Client switches them off.
     const meanwhile = await commands.startHost({ dataFolder: host.dataFolder, clockAt: 60_000 });
     await switchedByHost(meanwhile, false);
     await commands.stopHost(meanwhile.url);

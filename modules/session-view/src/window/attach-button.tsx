@@ -4,10 +4,6 @@ import { Button } from "@dm-bench/ui/button";
 import { PlusIcon } from "@dm-bench/ui/icons";
 import { useRef } from "react";
 
-/**
- * `+` at the left of the message box's controls, as Variant A draws it: it opens the system's
- * file picker for images, several at once, and hands over the files picked.
- */
 export const AttachButton = ({
   onPick,
 }: {

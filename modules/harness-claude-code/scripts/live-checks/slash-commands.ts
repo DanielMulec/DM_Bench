@@ -4,7 +4,6 @@ import type { JourneyOptions, JourneyResult } from "../journey-types.ts";
 import { completedTurn, processChecks, streamChecks, textOf } from "./check.ts";
 import type { Check } from "./check.ts";
 
-/** The scratch folder's own command, sent with a name as its argument. */
 export const ownCommandSent = [`/${foldersOwnCommand.name} Ada`];
 
 export const ownCommandOptions: JourneyOptions = { ownCommand: true };
@@ -12,10 +11,6 @@ export const ownCommandOptions: JourneyOptions = { ownCommand: true };
 // Commands of Claude Code's own that every Claude Code takes under the Agent SDK (#68).
 const claudeCodesOwn = ["compact", "context"];
 
-/**
- * The Slash Commands Claude Code declared without a message in a scratch folder with a command
- * of its own, and that command sent.
- */
 export const slashCommandChecks = (result: JourneyResult): ReadonlyArray<Check> => {
   const declared = result.declaredAtStart?.declared.slashCommands ?? [];
   const own = declared.find(({ name }) => name === foldersOwnCommand.name);

@@ -1,7 +1,3 @@
-/**
- * The Claude Code Harness Adapter's own tests play Background Tasks with a recording of the real
- * Claude Code; this stand-in covers what that recording holds no lines for.
- */
 import { NodeFileSystem } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Deferred, Effect, Fiber, FileSystem, Queue, Redacted, Stream } from "effect";
@@ -41,8 +37,6 @@ import { newSession, rowOf, send } from "./test-support/sessions.ts";
 
 const access = Redacted.make("the-windows-access-for-this-test");
 const startsACommand = "Start a command in the background.";
-// The message of a next Turn that the stand-in takes only after a Turn of its own, which it had
-// begun as the message was handed over.
 const overtaken = "Take this after your own Turn.";
 const startsTwoCommands = "Start two commands in the background.";
 const runsUntilStopped = "Keep going until I stop you.";
@@ -81,7 +75,6 @@ const taskReported = (
 
 type Control = "commandEnds" | "streamEnds" | "heldWithNoTask";
 
-/** The Slash Command the stand-in reports after it reports its stream held with no task. */
 const heldMarker = "after-the-hold";
 
 interface Step {
@@ -94,7 +87,6 @@ const answered = (message: TurnStart["message"]): Step => ({
   ends: false,
 });
 
-/** The Model and thinking level the stand-in declares, beside Default. */
 const declared: HarnessAnswer = {
   slashCommands: [],
   declare: () => ({
@@ -270,8 +262,6 @@ const taskingHarness = Effect.fnUntraced(function* (
         Stream.ensuring(Effect.sync(() => noted.push("ended"))),
       );
     });
-  // Like Claude Code's process, its stream takes a next Turn with the Permission Mode and picks it
-  // opened with, whatever Plan is.
   const runTurn = (start: TurnStart, inputs: Stream.Stream<StreamInput>) => ({
     reports: reportsOf(start, inputs),
     takesTurn: (next: TurnSettings) =>
@@ -292,7 +282,6 @@ const taskingHarness = Effect.fnUntraced(function* (
     control,
     task: () => task,
     second: () => second,
-    /** Has a stop of the Turn answered with the task's end and a Turn of the stand-in's own after it. */
     reportsLateWorkAfterTheStop: () => {
       lateAfterTheStop = true;
     },
@@ -910,7 +899,6 @@ describe("Background Tasks behind the Host's connection", () => {
     () =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayFolder;
-        // The DM Bench of the Snapshots knew the first fifteen migrations.
         yield* Effect.scoped(
           startHost({
             dataFolder,

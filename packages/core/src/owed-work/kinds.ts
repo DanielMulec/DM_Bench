@@ -107,7 +107,6 @@ type OwedWorkRule<Piece> = Omit<
   ) => Effect.Effect<OwedPiece | void>;
 };
 
-/** The pieces of one kind as the list keeps them, apart from how they are carried out. */
 export const owedPieces = <Piece, Encoded>(name: string, piece: Schema.Codec<Piece, Encoded>) => {
   const saved = Schema.fromJsonString(Schema.toCodecJson(piece));
   const encode = Schema.encodeSync(saved);

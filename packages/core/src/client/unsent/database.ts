@@ -56,7 +56,6 @@ const storesOf = (transaction: IDBTransaction): Stores => ({
   removals: transaction.objectStore(removalStore),
 });
 
-/** The Window's own database of drafts, in the browser's IndexedDB; opened at its first use. */
 export const makeDatabase = (): Database => {
   let opened: IDBDatabase | undefined;
   const open = async (): Promise<IDBDatabase> => {

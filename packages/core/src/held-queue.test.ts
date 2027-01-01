@@ -59,7 +59,6 @@ import type { WarmAdapterFixture } from "./test-support/warm-streams.ts";
 
 const queuedAs = (id: SessionItemId) => QueuedMessageId.make(id);
 
-/** Two Queued Messages, held once the Turn before them failed; the Harness then runs one of its own. */
 const heldWhileATurnRuns = Effect.fnUntraced(function* () {
   const session = yield* working();
   const { client, fixture, sessionId } = session;
@@ -549,13 +548,11 @@ const failedFor = (stopReason: StopReason | null): HarnessReport => ({
   usage: null,
 });
 
-/** Whether each message in the conversation is told as not sent. */
 const toldNotSent = (whole: WholeSession) =>
   whole.items.flatMap((item) =>
     item.content._tag === "UserMessage" ? [[item.content.text, isNotSent(item)]] : [],
   );
 
-/** A Queued Message that a Turn was just started with, on the stream that stays, and one behind it. */
 const queuedStarted = Effect.fnUntraced(function* (text: string) {
   const session = yield* working();
   const { client, fixture, sessionId } = session;

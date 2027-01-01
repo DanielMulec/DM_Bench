@@ -84,7 +84,6 @@ const messageItem = (id: string, queuedAs: QueuedMessageId | null = null) =>
     content: new UserMessage({ text: "Hello", sentBy: "window", queuedAs }),
   });
 
-/** A Window whose kept draft is told once the test says so, and what the Session's box asks of it. */
 const windowReading = () => {
   const kept = Deferred.makeUnsafe<UnsentDraft>();
   const cleared: Array<string> = [];
@@ -144,7 +143,6 @@ const windowReading = () => {
   };
 };
 
-/** The atoms of the Session on a clock the test moves, in a Window that has read the kept draft. */
 const onAClock = () => {
   const window = windowReading();
   Deferred.doneUnsafe(window.kept, Effect.succeed(nothingUnsent));
@@ -163,7 +161,6 @@ const onAClock = () => {
     atoms,
     registry,
     connection,
-    /** Has a request's connection close right after it went out. */
     loses: Effect.andThen(
       Effect.sync(() => connection(false)),
       Effect.fail(lost),
@@ -173,7 +170,6 @@ const onAClock = () => {
   };
 };
 
-/** Sends "Hello" and has its connection close each time but the last it goes out, for over 30 s. */
 const sentThreeTimes = async (atLast: ReturnType<typeof onAClock>["answer"]["next"]) => {
   const window = onAClock();
   const { answer, atoms, connection, loses, pass, registry, sent } = window;
@@ -266,7 +262,6 @@ describe("sending a Session's message", () => {
       registry.set(atoms.draft, "Hello");
       const isLost = Deferred.makeUnsafe<void>();
       answer.next = Effect.andThen(Deferred.await(isLost), loses);
-      // Nothing is sent before the kept draft is read.
       await expect
         .poll(() => {
           registry.set(atoms.send, { chosen: "send", goesTo: "conversation" });
@@ -276,7 +271,6 @@ describe("sending a Session's message", () => {
       expect(waitingForTheConnection()).toBe(0);
       Deferred.doneUnsafe(isLost, Effect.void);
       await expect.poll(waitingForTheConnection).toBe(1);
-      // One that never went out would be handed back after 30 s.
       await pass(30);
       expect(registry.get(atoms.pending)).toHaveLength(1);
       expect(registry.get(atoms.send).waiting).toBe(true);
@@ -338,7 +332,6 @@ describe("Send now that the Host refuses", () => {
   });
 });
 
-/** Presses Resume, and has it go out and wait for the connection. */
 const resumedAndLost = async () => {
   const window = onAClock();
   const { answer, atoms, loses, registry, resumed } = window;
@@ -436,7 +429,6 @@ const running = new Turn({
   usage: null,
 });
 
-/** A Session whose Turn runs, in a Window that can press Stop. */
 const whileItRuns = async () => {
   const { answer, kept, layer, updates } = windowReading();
   const atoms = makeSessionAtoms(Atom.runtime(layer))(session);
@@ -449,7 +441,6 @@ const whileItRuns = async () => {
   registry.mount(atoms.record);
   Queue.offerUnsafe(updates, sessionHolding({ turns: [running] }));
   await expect.poll(() => registry.get(atoms.record)._tag).toBe("Success");
-  /** Presses Stop, and gives what has the Host's answer to that press fail. */
   const press = async () => {
     const asked = Deferred.makeUnsafe<void>();
     const fails = Deferred.makeUnsafe<void>();

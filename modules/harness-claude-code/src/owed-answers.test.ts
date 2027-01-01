@@ -64,7 +64,6 @@ const untilAsked = Effect.fnUntraced(function* (client: HostClient, recording: s
   return { sessionId, asked: yield* playUntil(client, sessionId, requestOpen) };
 });
 
-/** As `untilAsked`, of a Host in a process of its own, whose time the test does not move. */
 const untilAskedInItsOwnTime = Effect.fnUntraced(function* (client: HostClient, recording: string) {
   const sessionId = yield* startSession(client, recording);
   const [message = ""] = recordedMessages(recording);
@@ -77,7 +76,6 @@ const untilAskedInItsOwnTime = Effect.fnUntraced(function* (client: HostClient, 
   return { sessionId, asked };
 });
 
-/** The Harness Adapter with each input it is given noted. */
 const notingInputs =
   (inputs: Array<string>) =>
   (module: HostModule): HostModule =>
@@ -90,7 +88,6 @@ const notingInputs =
         ),
     }));
 
-/** The Harness Adapter with its word that a request closed held on its way to the Host until `goesOn`. */
 const holdingTheClosing =
   (goesOn: Deferred.Deferred<void>) =>
   (module: HostModule): HostModule =>

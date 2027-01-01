@@ -2,7 +2,6 @@ import { Deferred, Effect } from "effect";
 
 import type { SessionId } from "../shapes.ts";
 
-/** The start of a Session's continuation, by when its Turn was cut, in milliseconds since 1970. */
 export interface CutSession {
   readonly sessionId: SessionId;
   readonly cutAt: number;
@@ -13,11 +12,6 @@ interface InLine extends CutSession {
   goes: Deferred.Deferred<void> | null;
 }
 
-/**
- * The places for continuations that start at once, over all Sessions. The one cut first goes first, and
- * none goes past one cut before it that is `expect`ed and has not come, or is not `expectNoMore`. A start
- * runs `within` a place, which is free again as the start is over, or before that by `free`.
- */
 export const makeStartPlaces = (places: number) => {
   const line: Array<InLine> = [];
   const starting = new Set<SessionId>();

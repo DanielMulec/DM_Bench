@@ -49,11 +49,7 @@ const notingReadMessages = (sdk: AgentSdk, read: Array<string>): AgentSdk => ({
 
 export type UsersOwnCommand = string | { readonly name: string; readonly description: string };
 
-/**
- * The Modules of a test Host whose Harness answers with the recording of that name, and gives
- * the start-up answer of the recording `startUpFrom` where named, which lists, beside the
- * recorded commands, each of `usersOwnCommands`. Each message it reads is noted in `read`, as JSON.
- */
+/** The user's own commands stand beside the recorded ones; each message read is noted as JSON. */
 export const replayingHostModules = (
   recording: string,
   usersOwnCommands: ReadonlyArray<UsersOwnCommand> = [],

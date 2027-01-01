@@ -40,10 +40,8 @@ const kinds = {
 
 export const kindText = (kind: BackgroundTaskKind) => kinds[kind].text;
 
-/** The line a Turn folds behind that a Background Task of the kind opened. */
 export const reportedBackText = (kind: BackgroundTaskKind) => kinds[kind].reportedBack;
 
-/** The icon of a kind of Background Task, muted. */
 export const KindIcon = ({
   kind,
   className,
@@ -55,5 +53,4 @@ export const KindIcon = ({
   return <Icon aria-hidden className={cn("shrink-0 text-muted-foreground", className)} />;
 };
 
-/** The diff panel's label of a Turn that a Background Task of the kind opened. */
 export const afterText = (kind: BackgroundTaskKind) => kinds[kind].after;

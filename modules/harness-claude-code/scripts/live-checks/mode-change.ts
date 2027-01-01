@@ -21,7 +21,6 @@ const modeChange = [
 export const modeChangeHeading =
   'A Turn under "Ask for approval", then the Session set to "Accept edits", then a Turn that writes a file:';
 
-/** What the live check of #93 saw: the journey, its queries, and the Turns' processes. */
 export interface ModeChangeRun {
   readonly result: JourneyResult;
   readonly entries: ReadonlyArray<Entry>;
@@ -29,7 +28,6 @@ export interface ModeChangeRun {
   readonly afterTheFirst: ReadonlyArray<ProcessIdentity>;
 }
 
-/** Runs `modeChange` on the Harness behind `sdk`, with Project Trust off; spends usage. */
 export const liveModeChange = Effect.fnUntraced(function* (sdk: AgentSdk) {
   const entries: Array<Entry> = [];
   const afterTheFirst: Array<ProcessIdentity> = [];

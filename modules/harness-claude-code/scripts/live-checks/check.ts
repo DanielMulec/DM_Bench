@@ -31,10 +31,6 @@ type TurnWithUsage = Pick<Turn, "end" | "usage">;
 
 const modelsOf = ({ usage }: TurnWithUsage): ReadonlyArray<string> => usage?.models ?? [];
 
-/**
- * Whether the Turns' usage names Models of the cheapest kind alone, one at least in each completed
- * Turn. A Turn that was stopped or cut may have none.
- */
 export const ranOnTheCheapestModel = (turns: ReadonlyArray<TurnWithUsage>): boolean =>
   turns.some(({ end }) => end?.reason === "completed") &&
   turns.every((turn) => modelsOf(turn).length > 0 || turn.end?.reason !== "completed") &&
@@ -70,10 +66,6 @@ export const completedTurn = (
   ];
 };
 
-/**
- * That one Claude Code process ran after the first Turn, and that the second was answered by the
- * `same` one or by `another`; and that none was left after the Host stopped.
- */
 export const turnProcessChecks = (
   afterTheFirst: ReadonlyArray<ProcessIdentity>,
   result: Pick<JourneyResult, "runningDuringTurn" | "leftAfterStop">,
@@ -94,7 +86,6 @@ export const turnProcessChecks = (
   ];
 };
 
-/** The calls with arguments a recording noted; an interrupt has none. */
 export const structuredCallsOf = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry) =>
     "call" in entry && typeof entry.call === "object" ? [entry.call] : [],

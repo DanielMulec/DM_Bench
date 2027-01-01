@@ -2,7 +2,6 @@ import { AskedQuestion, PlanApproval, Question, QuestionOption } from "@dm-bench
 import type { Permission, SessionItemId } from "@dm-bench/core/shapes";
 import { Option, Schema } from "effect";
 
-/** What Claude Code tells when it asks whether a tool may run, as far as a request shows it. */
 export interface ToolAsk {
   readonly tool: string;
   readonly input: unknown;
@@ -18,7 +17,6 @@ export interface ToolAsk {
   readonly standingRuleAllowed: boolean;
 }
 
-/** What a Harness Request asks, by variant, before the user answered. */
 export type AskedRequest = Permission | Question | PlanApproval;
 
 const distinct = (texts: ReadonlyArray<string>): boolean => new Set(texts).size === texts.length;
@@ -50,11 +48,6 @@ const decodeAskUserQuestionInput = Schema.decodeUnknownOption(
 
 const decodeExitPlanModeInput = Schema.decodeUnknownOption(Schema.Struct({ plan: Schema.String }));
 
-/**
- * The question or plan approval that Claude Code's ask about a tool is; every other ask, and a
- * question that cannot be shown and answered, is a permission. Claude Code takes answers by each
- * question's text and an option by its label, so repeated texts or labels cannot be answered.
- */
 export const userRequestOf = (
   ask: ToolAsk,
   toolCall: SessionItemId,
@@ -122,7 +115,6 @@ const firstTextIn = (value: unknown): string | undefined => {
   return undefined;
 };
 
-/** What a tool was asked, in a few words; nothing for an input with no entries. */
 export const askedOf = (input: unknown): string => {
   if (typeof input !== "object" || input === null || Object.keys(input).length === 0) {
     return "";
@@ -134,6 +126,5 @@ export const askedOf = (input: unknown): string => {
   return typeof summary === "string" ? summary : (firstTextIn(input) ?? JSON.stringify(input));
 };
 
-/** Claude Code's own words, or null when it gave none. */
 export const presentOrNull = (text: unknown): string | null =>
   typeof text === "string" && text.trim().length > 0 ? text : null;

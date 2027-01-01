@@ -23,7 +23,6 @@ const turnLabel = (turn: ChangedTurn, harness: HarnessDescription | null): strin
     : text("session.changes.wentOnByItself", { number, harness: harness.name });
 };
 
-/** The pick of the Session's Turns that changed files, in the diff panel's head. */
 export const TurnPick = ({
   turns,
   at,

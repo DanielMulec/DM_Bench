@@ -65,11 +65,6 @@ export interface SnapshotJourneyResult {
   readonly leftAfterStop: ReadonlyArray<ProcessIdentity>;
 }
 
-/**
- * A Turn under Full access in a Project whose folder is a new Git repository with one commit,
- * whose shell command writes a file, followed until the list of its changes arrives. It runs on
- * real time and spends the user's usage.
- */
 export const liveSnapshotJourney = Effect.fn("liveSnapshotJourney")(function* (sdk: AgentSdk) {
   const dataFolder = yield* throwawayDataFolder;
   const folder = yield* throwawayWorkingFolder("dm-bench-live-repository-");

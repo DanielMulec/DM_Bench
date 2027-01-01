@@ -26,7 +26,6 @@ import { answerText, callText, whyUnlikeRecorded, withReplaced } from "./unlike.
 
 const startMatchedOn = ({ title: _title, ...start }: QueryStart): string => JSON.stringify(start);
 
-/** An Agent SDK that plays a recording, and the names it noted, in their order. */
 export interface Playback extends AgentSdk {
   /** The names noted so far. */
   readonly names: ReadonlyArray<NameNoted>;
@@ -41,7 +40,6 @@ export interface Playback extends AgentSdk {
   readonly replaceProgram: () => void;
 }
 
-/** How a test plays a recording otherwise than as it was made. */
 export interface PlaybackOptions {
   /**
    * The lines each query plays, from the lines the recording holds for it, by the query's place

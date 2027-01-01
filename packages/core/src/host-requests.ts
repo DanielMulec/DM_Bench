@@ -60,11 +60,6 @@ export const hostHandlers = HostRpcs.toLayer(
   }),
 );
 
-/**
- * Answers the requests of an `RpcServer.Protocol`. The hand-over of a message begins once the answer
- * to the request that saved it is written out, or that request's Client is gone; no Client has to
- * confirm the answer.
- */
 export const serveRequests = RpcServer.make(HostRpcs, {
   // Effect writes the answer out inside the effect it hands here (`onRequest` of `RpcServer.make`,
   // https://github.com/Effect-TS/effect/blob/main/packages/effect/src/rpc/RpcServer.ts).

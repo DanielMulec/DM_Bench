@@ -4,7 +4,6 @@ import type { readProcesses } from "../launch-test/processes.ts";
 
 type Processes = Awaited<ReturnType<typeof readProcesses>>;
 
-/** Whether `ancestor` started `pid`, directly or through processes between them. */
 export const isAbove = (processes: Processes, ancestor: number, pid: number): boolean => {
   const parents = new Map(processes.map((each) => [each.pid, each.parent]));
   const climbed = new Set<number>();
@@ -29,7 +28,6 @@ const folderOf = (pid: number): string => {
   }
 };
 
-/** What a queued run prints of the process that holds the lock. */
 export const describeHolder = (
   processes: Processes,
   pid: number | undefined,

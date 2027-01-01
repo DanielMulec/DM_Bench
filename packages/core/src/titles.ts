@@ -43,11 +43,6 @@ const cutTo = (text: string, length: number): string => cut(text, length).text;
 
 const collapsed = (text: string): string => text.replaceAll(/\s+/gu, " ").trim();
 
-/**
- * The title a first message gives its untitled Session, until a title call replaces it once: the
- * message, whitespace collapsed, cut to 50 characters as a reader sees them with an ellipsis; null
- * for whitespace alone. A title the user set stays: neither replaces it.
- */
 export const firstTitle = (message: string): string | null => {
   const text = collapsed(message);
   if (text === "") {
@@ -57,11 +52,6 @@ export const firstTitle = (message: string): string | null => {
   return kept.cut ? `${kept.text.trimEnd()}…` : text;
 };
 
-/**
- * How a message begins, as the pick of a Turn shows it: whitespace collapsed, and past 48
- * characters as a reader sees them, cut after its last whole word within them, or at the 48th in
- * one long word, with an ellipsis. Empty for a message of whitespace alone.
- */
 export const beginningOf = (message: string): string => {
   const text = collapsed(message);
   const characters = charactersOf(text);
@@ -75,10 +65,6 @@ export const beginningOf = (message: string): string => {
   return `${characters.slice(0, kept).join("").trimEnd()}…`;
 };
 
-/**
- * The text as a title the user set or a title call made: its whitespace collapsed, cut at 200
- * characters; null when nothing is left, which no Session takes as its title.
- */
 export const fittedTitle = (text: string): string | null => {
   const title = cutTo(collapsed(text), maxTitleLength).trim();
   return title === "" ? null : title;
@@ -121,11 +107,6 @@ const emptyAnswer: TitleNotMade = {
   message: "The Harness's answer held no title once it was cleaned.",
 };
 
-/**
- * Makes a title of the first message alone, cut to 4,000 characters, with DM Bench's instruction:
- * the answer's first non-empty line without a label such as `Title:` or one pair of outer quotes,
- * fitted. A failed or empty call is tried three times within 45 seconds; none, logged, if all fail.
- */
 export const madeTitle = (
   makeTitle: NonNullable<HarnessAdapter["makeTitle"]>,
   message: string,

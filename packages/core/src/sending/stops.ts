@@ -22,7 +22,6 @@ const taskStops = owedPieces(
 
 // T3 Code's interrupt passes a message on its way into the running turn, and cancels a first message
 // that was not handed over (#102).
-/** Handing the Harness the user's stop of a Turn, past the messages that wait for the Harness. */
 export const stoppingTurns = (state: SendingState): OwedWorkKind =>
   turnStops.kind({
     atHostStart: "cancelled",
@@ -40,11 +39,6 @@ const holdsTheQueue = { _tag: "Held", byWaitingForTasks: null } as const;
 
 // Both apps hold the queue at a stop that finds no work running too, as one that comes just after
 // the Turn's end: what was queued is not to start then either (#103).
-/**
- * Stops the Session's running Turn as `Sending.stop` promises, which every Client is told: its Receipt
- * names that Turn, which takes no message and no answer from the save on, and the Harness is handed the
- * stop afterwards. What is still to go on with a cut Turn goes on no more.
- */
 export const stopTurn = (state: SendingState, asked: SessionRequest) =>
   state.receipts.once(stopRequest(asked), (keep) =>
     state.taking.withPermit(
@@ -83,11 +77,6 @@ export const stopTurn = (state: SendingState, asked: SessionRequest) =>
     ),
   );
 
-/**
- * As `stoppingTurns`, the user's stop of Background Tasks, one after another, each with the Turn that
- * holds it: straight to the Harness Adapter, past the messages and the title that wait for the Harness,
- * and behind each answer given before it, which goes past them with it.
- */
 export const stoppingTasks = (state: SendingState): OwedWorkKind =>
   taskStops.kind({
     atHostStart: "cancelled",

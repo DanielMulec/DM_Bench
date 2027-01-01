@@ -60,14 +60,12 @@ import {
 import { untilHolds, untilWhole } from "./test-support/waits.ts";
 import { rowOf } from "./test-support/sessions.ts";
 
-// A PNG's first bytes, then bytes of no meaning, as a test's image.
 const png = () => {
   const bytes = new Uint8Array(64);
   bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   return bytes;
 };
 
-/** Waits until a delete of the Session has begun: a change of its settings is refused as gone. */
 const untilDeleting = (client: HostClient, sessionId: SessionId) =>
   Effect.asVoid(
     untilHolds({
@@ -95,7 +93,6 @@ const refusalOf = (sent: Exit.Exit<unknown, { readonly _tag: string }>) => {
 const closingOf = (whole: WholeSession, id: SessionItemId) =>
   whole.items.find((item) => item.id === id)?.closing;
 
-/** Waits until the Session's second Turn has ended and its Background Task is closed. */
 const untilStoppedWithTheTask = (client: HostClient, sessionId: SessionId) =>
   untilWhole(
     client,
@@ -105,10 +102,6 @@ const untilStoppedWithTheTask = (client: HostClient, sessionId: SessionId) =>
     "the end of the second Turn and the closing of the Background Task",
   );
 
-/**
- * A Session whose first Turn left a Background Task open, which holds the stream, and whose second
- * Turn runs, with the stand-in answering its stop only at `stopEnds`, and that stop handed.
- */
 const stopHeldWithATask = Effect.fnUntraced(function* (
   client: HostClient,
   fixture: ReturnType<typeof warmAdapterFixture>,
@@ -1132,7 +1125,6 @@ describe("a message handed to a stream whose Harness never read it", () => {
         yield* send(client, sessionId, neverReadAtTheGate);
         yield* untilSeen(client, () => fixture.seen.inputs.length === 1);
 
-        // Halfway into the time the Host's stop gives its streams to end.
         const stopping = yield* Effect.forkChild(Scope.close(run, Exit.void));
         for (let step = 0; step < 30; step += 1) {
           yield* TestClock.adjust("100 millis");
@@ -1173,8 +1165,6 @@ describe("a message handed to a stream whose Harness never read it", () => {
 });
 
 describe("a message, a stop, a delete and the idle sweep around a Turn's start", () => {
-  // Just before the sweep at 35 minutes, which ends a stream whose Turn ended a second after the
-  // Host's start, where each stream's end takes a second.
   const atTheSweep = Effect.fnUntraced(function* () {
     const fixture = warmAdapterFixture("1 second");
     const dataFolder = yield* throwawayDataFolder;

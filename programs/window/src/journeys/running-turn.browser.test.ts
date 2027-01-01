@@ -466,7 +466,6 @@ describe("the menu of Slash Commands", () => {
       active: 0,
     });
     const own = window.getByRole("option").filter({ hasText: `/${foldersOwnCommand}` });
-    // The name, the hint for its arguments and the description, in that order.
     await expect
       .element(own)
       .toHaveTextContent(
@@ -488,7 +487,6 @@ describe("the menu of Slash Commands", () => {
 
     await messageBoxIn(window).fill("/SET");
 
-    // /config is also /settings; /clear, also /reset, is held back.
     await expect
       .poll(() => menuRowsIn(all).names.slice(0, 3))
       .toEqual(["/config", "/auto-mode-setup", "/goal"]);
@@ -693,7 +691,6 @@ describe("the commands DM Bench holds back", () => {
       })
       .toEqual({ listsOwn: true, heldBack: [] });
     await messageBoxIn(withoutOwn.window).fill("/new");
-    // Not /init, whose description holds "new".
     await expect.poll(namesWithout).toEqual(["/new-feature"]);
     await expect.element(heldBackNoticeIn(withoutOwn.window, "new")).toBeInTheDocument();
     await expect.poll(() => menuEndsAbove(withoutOwn.all, "[data-held-back]")).toBe(true);
@@ -776,7 +773,6 @@ describe("the Harness's own commands in the session view", () => {
     const [first = "", compact = ""] = await commands.recordedMessages("slash-compact");
     await sendIn(window, first);
     await playUntil(turnEnded);
-    // Enter would pick /compact in the menu, which Escape closes.
     await messageBoxIn(window).fill(compact);
     await userEvent.keyboard("{Escape}{Enter}");
     await playUntil((saved) => allTurnsEnded(saved) && saved.turns.length === 2);

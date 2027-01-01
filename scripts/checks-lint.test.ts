@@ -11,8 +11,6 @@ import {
 
 const title = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
 
-// One line per report, `<file>:<line>:<col>: …`, whatever format vp would pick for the
-// terminal or the agent it runs under.
 const lint = (copy: string) => {
   const run = spawnSync(
     join(repo, "node_modules/.bin/effect-tsgo"),
@@ -228,7 +226,6 @@ describe("the lint", () => {
   });
 
   it("finds no comment in this working tree that switches off the rule asking for a reason", () => {
-    // The lint cannot see such a comment: it switches off the very report about itself.
     const found = spawnSync(
       "git",
       [
