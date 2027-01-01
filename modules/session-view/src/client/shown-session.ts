@@ -80,8 +80,8 @@ export interface ShownTurn {
   /** Once the Turn has ended, what stays in sight when its work folds, in the order it happened. */
   readonly kept: ReadonlyArray<KeptItem>;
   /**
-   * Once the Turn has ended, the main agent's text at its end; a subagent's work after it does
-   * not end the answer.
+   * Once the Turn has ended, the main agent's last answer text with those directly before it,
+   * whatever work follows; empty where its last question or message of the user's has no text after it.
    */
   readonly answer: ReadonlyArray<SessionItem>;
   /**
@@ -170,20 +170,26 @@ const groupedBySubagent = (work: ReadonlyArray<SessionItem>, tasks: ReadonlyArra
   return grouped;
 };
 
+const isAnswerText = ({ content }: SessionItem): boolean => content._tag === "AnswerText";
+
+const asksTheUser = ({ content }: SessionItem): boolean =>
+  content._tag === "HarnessRequest" && content.request._tag !== "Permission";
+
+const standsBesideTheAnswer = (item: SessionItem): boolean =>
+  item.subagent !== null ||
+  isTask(item) ||
+  item.content._tag === "Thinking" ||
+  item.content._tag === "AnswerUnconfirmed";
+
 const answerOf = (items: ReadonlyArray<SessionItem>): ReadonlyArray<SessionItem> => {
-  const answer: Array<SessionItem> = [];
-  for (const item of items.toReversed()) {
-    if (isTask(item) || item.content._tag === "AnswerUnconfirmed") {
-      continue;
-    }
-    if (item.subagent === null && item.content._tag !== "AnswerText") {
-      break;
-    }
-    if (item.subagent === null) {
-      answer.unshift(item);
-    }
-  }
-  return answer;
+  const ofTheMainAgent = items.filter((item) => !standsBesideTheAnswer(item));
+  const lastWithTheUser = ofTheMainAgent.findLastIndex(
+    (item) => item.content._tag === "UserMessage" || asksTheUser(item),
+  );
+  const sinceThen = ofTheMainAgent.slice(lastWithTheUser + 1);
+  const upToTheLastText = sinceThen.slice(0, sinceThen.findLastIndex(isAnswerText) + 1);
+  const lastWork = upToTheLastText.findLastIndex((item) => !isAnswerText(item));
+  return upToTheLastText.slice(lastWork + 1);
 };
 
 export const isDecision = (item: SessionItem): boolean =>

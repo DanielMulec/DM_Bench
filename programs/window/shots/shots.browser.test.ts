@@ -511,6 +511,16 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "work-open");
   });
 
+  it("a finished Turn whose answer was followed by a tool call and a todo update", async () => {
+    const recording = "answer-before-work";
+    const { host, id, opened } = await oneSession(recording, "Writing a, b, and c files");
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, turnEnded);
+    await expect.element(workedLineIn(opened)).toHaveAttribute("aria-expanded", "false");
+    await expect.element(opened.window.getByText(/each hold their own letter/u)).toBeVisible();
+    await shoot(opened, "answer-before-work-folded");
+  });
+
   it("a running Turn with a subagent", async () => {
     const { host, id, opened } = await oneSession("subagent", "Count the files with a subagent");
     await sendTo(host, id, await commands.recordedMessage("subagent"));

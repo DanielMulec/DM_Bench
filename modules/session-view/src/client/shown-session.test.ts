@@ -1,18 +1,24 @@
 import {
   emptyQueue,
   AnswerText,
+  AnswerUnconfirmed,
+  Approve,
   AskedQuestion,
   BackgroundTask,
+  Compaction,
   HarnessStarted,
   HarnessRequest,
   ItemSubagent,
   Permission,
   PickedOptions,
+  PlanApproval,
   Question,
   QuestionAnswers,
   QuestionOption,
   SessionItem,
   SessionItemId,
+  Thinking,
+  TodoList,
   ToolCall,
   Turn,
   TurnConversation,
@@ -493,6 +499,267 @@ describe("what the session view shows", () => {
     expect(shownOf("completed", true)).toEqual({ work: [], onTheCard: ["the-write"] });
     expect(openTaskOf(record, asked)?.item.id).toBe("the-subagent-task");
     expect(openTaskOf(record, permission("another-request", 7, "the-write"))).toBeUndefined();
+  });
+});
+
+const said = (id: string, position: number, subagent: ItemSubagent | null = null) =>
+  item(id, position, new AnswerText({ text: id }), subagent);
+const called = (id: string, position: number, subagent: ItemSubagent | null = null) =>
+  item(
+    id,
+    position,
+    new ToolCall({ tool: "Bash", asked: "ls", result: "", refused: false }),
+    subagent,
+  );
+const thought = (id: string, position: number) => item(id, position, new Thinking({ text: id }));
+const ofTheAgent = new ItemSubagent({ id: agent.id, parent: null });
+const question = (
+  position: number,
+  answer: QuestionAnswers | null,
+  subagent: ItemSubagent | null = null,
+) =>
+  item(
+    "the-question",
+    position,
+    new HarnessRequest({
+      request: new Question({
+        questions: [],
+        toolCall: SessionItemId.make("the-asking-call"),
+        answer,
+      }),
+    }),
+    subagent,
+  );
+const answeredQuestion = (position: number, subagent: ItemSubagent | null = null) =>
+  question(position, new QuestionAnswers({ answers: [] }), subagent);
+const plan = (position: number) =>
+  item(
+    "the-plan",
+    position,
+    new HarnessRequest({
+      request: new PlanApproval({
+        plan: "Do it.",
+        toolCall: SessionItemId.make("the-planning-call"),
+        answer: new Approve({}),
+      }),
+    }),
+  );
+const unconfirmed = (position: number) =>
+  item("unconfirmed", position, new AnswerUnconfirmed({ request: agent.id }));
+const compaction = (position: number) =>
+  item(
+    "the-compaction",
+    position,
+    new Compaction({ by: "harness", tokensBefore: null, tokensAfter: null }),
+  );
+const todos = (id: string, position: number) => item(id, position, new TodoList({ todos: [] }));
+const sentIn = (position: number) =>
+  item("sent-in", position, new UserMessage({ text: "And then?", sentBy: "window" }));
+
+const idsIn = (shown: ReturnType<typeof shownSession>[number] | undefined) =>
+  shown?._tag === "Turn"
+    ? {
+        work: shown.work.map((row) => row.item.id),
+        kept: shown.kept.map((kept) => kept.item.id),
+        answer: shown.answer.map((entry) => entry.id),
+      }
+    : undefined;
+
+const turnOf = (items: ReadonlyArray<SessionItem>, shownAs: Turn) =>
+  idsIn(shownSession(recordOf([message, ...items], [shownAs]), [])[1]);
+
+interface EndedTurn {
+  readonly name: string;
+  readonly items: ReadonlyArray<SessionItem>;
+  readonly work: ReadonlyArray<string>;
+  readonly kept?: ReadonlyArray<string>;
+  readonly answer: ReadonlyArray<string>;
+}
+
+describe("the answer of a Turn that has ended", () => {
+  const cases: ReadonlyArray<EndedTurn> = [
+    {
+      name: "stays in sight when tool calls, a todo list and thinking follow it, which fold with the work before it, in their order",
+      items: [
+        called("before", 1),
+        said("answer", 2),
+        called("after", 3),
+        todos("list", 4),
+        thought("afterthought", 5),
+      ],
+      work: ["before", "after", "list", "afterthought"],
+      answer: ["answer"],
+    },
+    {
+      name: "is its last text alone when a tool call stands before it, also where work follows",
+      items: [said("earlier", 1), called("between", 2), said("answer", 3), called("after", 4)],
+      work: ["earlier", "between", "after"],
+      answer: ["answer"],
+    },
+    {
+      name: "is two texts in a row, in their order, also where work follows",
+      items: [called("before", 1), said("first", 2), said("second", 3), called("after", 4)],
+      work: ["before", "after"],
+      answer: ["first", "second"],
+    },
+    {
+      name: "holds the texts on both sides of thinking, which folds",
+      items: [said("first", 1), thought("between", 2), said("second", 3)],
+      work: ["between"],
+      answer: ["first", "second"],
+    },
+    {
+      name: "holds the texts on both sides of a Background Task, which stays in sight",
+      items: [said("first", 1), startedTask("completed"), said("second", 3)],
+      work: [],
+      kept: ["the-task"],
+      answer: ["first", "second"],
+    },
+    {
+      name: "holds the texts on both sides of an answer that was not confirmed, which stays in sight",
+      items: [said("first", 1), unconfirmed(2), said("second", 3)],
+      work: [],
+      kept: ["unconfirmed"],
+      answer: ["first", "second"],
+    },
+    {
+      name: "holds the texts on both sides of a subagent's text and tool call, which fold",
+      items: [
+        agent,
+        said("first", 2),
+        said("the-subagents", 3, ofTheAgent),
+        called("its-call", 4, ofTheAgent),
+        said("second", 5),
+      ],
+      work: [agent.id],
+      answer: ["first", "second"],
+    },
+    {
+      name: "holds the texts on both sides of a subagent's answered question, which stays in sight",
+      items: [agent, said("first", 2), answeredQuestion(3, ofTheAgent), said("second", 4)],
+      work: [agent.id],
+      kept: ["the-question"],
+      answer: ["first", "second"],
+    },
+    {
+      name: "begins after a todo list between two texts",
+      items: [said("first", 1), todos("between", 2), said("second", 3)],
+      work: ["first", "between"],
+      answer: ["second"],
+    },
+    {
+      name: "begins after a compaction between two texts, which stays in sight",
+      items: [said("first", 1), compaction(2), said("second", 3)],
+      work: ["first"],
+      kept: ["the-compaction"],
+      answer: ["second"],
+    },
+    {
+      name: "stays in sight when a compaction follows it",
+      items: [said("answer", 1), compaction(2)],
+      work: [],
+      kept: ["the-compaction"],
+      answer: ["answer"],
+    },
+    {
+      name: "begins after a message sent into the Turn",
+      items: [said("first", 1), sentIn(2), said("second", 3), called("after", 4)],
+      work: ["first", "after"],
+      kept: ["sent-in"],
+      answer: ["second"],
+    },
+    {
+      name: "is none when only work follows a message sent into the Turn, and the text before it folds",
+      items: [said("first", 1), sentIn(2), called("after", 3)],
+      work: ["first", "after"],
+      kept: ["sent-in"],
+      answer: [],
+    },
+    {
+      name: "begins after an answered question",
+      items: [said("first", 1), answeredQuestion(2), said("second", 3), called("after", 4)],
+      work: ["first", "after"],
+      kept: ["the-question"],
+      answer: ["second"],
+    },
+    {
+      name: "is none when only work follows an answered question, and the text before it folds",
+      items: [said("first", 1), answeredQuestion(2), called("after", 3)],
+      work: ["first", "after"],
+      kept: ["the-question"],
+      answer: [],
+    },
+    {
+      name: "is none when its only text stands between an answered question and a message sent in",
+      items: [answeredQuestion(1), said("between", 2), sentIn(3), called("after", 4)],
+      work: ["between", "after"],
+      kept: ["the-question", "sent-in"],
+      answer: [],
+    },
+    {
+      name: "is none when only work follows an answered plan, and the text before it folds",
+      items: [said("first", 1), plan(2), called("after", 3)],
+      work: ["first", "after"],
+      kept: ["the-plan"],
+      answer: [],
+    },
+    {
+      name: "is none when the Turn ended on a question nobody answered, and the text before it folds",
+      items: [said("first", 1), question(2, null)],
+      work: ["first", "the-question"],
+      answer: [],
+    },
+    {
+      name: "is none when a subagent alone wrote text",
+      items: [agent, said("the-subagents", 2, ofTheAgent)],
+      work: [agent.id],
+      answer: [],
+    },
+    {
+      name: "is none when it holds no text at all",
+      items: [called("only", 1)],
+      work: ["only"],
+      answer: [],
+    },
+  ];
+
+  for (const { answer, items, kept = [], name, work } of cases) {
+    it(name, () => {
+      expect(turnOf(items, turn(true))).toEqual({ work, kept, answer });
+    });
+  }
+
+  it("is found by the same rule when the Turn failed or was stopped, whose end stays with it", () => {
+    for (const reason of ["failed", "interrupted"] as const) {
+      const end = new TurnEnd({ at: DateTime.makeUnsafe(9000), reason, message: "It broke." });
+      const ended = new Turn({
+        id: turnId,
+        conversation: turn(false).conversation,
+        startedAt: DateTime.makeUnsafe(0),
+        end,
+        usage: null,
+      });
+      const items = [said("earlier", 1), called("between", 2), said("answer", 3), called("on", 4)];
+
+      const shown = shownSession(recordOf([message, ...items], [ended]), [])[1];
+
+      expect(idsIn(shown)).toEqual({
+        work: ["earlier", "between", "on"],
+        kept: [],
+        answer: ["answer"],
+      });
+      expect(shown?._tag === "Turn" ? shown.turn?.end : undefined).toEqual(end);
+    }
+  });
+
+  it("is none while the Turn runs, which folds nothing", () => {
+    const items = [said("first", 1), sentIn(2), said("second", 3), called("after", 4)];
+
+    expect(turnOf(items, turn(false))).toEqual({
+      work: ["first", "sent-in", "second", "after"],
+      kept: [],
+      answer: [],
+    });
   });
 });
 

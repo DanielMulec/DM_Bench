@@ -67,6 +67,8 @@ import {
 
 const toolCalls = "tool-calls";
 
+const answerBeforeWork = "answer-before-work";
+
 const entriesIn = async (all: (selector: string) => ReadonlyArray<Element>, picker: Locator) => {
   await picker.click();
   await expect.poll(() => all("[role=menuitemradio]").length).toBeGreaterThan(0);
@@ -495,6 +497,57 @@ describe("the work of a Turn in the session view", () => {
 
     await expect.element(line).toHaveAttribute("aria-expanded", "false");
     await expect.poll(() => rows().filter((row) => row.visible)).toEqual([]);
+  });
+
+  it("keeps a finished Turn's answer below the line when a tool call and a todo update followed it, which fold with the work before it", async () => {
+    const { items, playUntil, rows, window } = await sessionInWindow({
+      recording: answerBeforeWork,
+    });
+    await sendIn(window, await commands.recordedMessage(answerBeforeWork));
+    const withAnswer = await playUntil((saved) => answerOf(saved.items)?.closing === "completed");
+    expect(turnEnded(withAnswer)).toBe(false);
+    const answer = answerOf(withAnswer.items);
+
+    const finished = await playUntil(turnEnded);
+
+    const place = finished.items.findIndex((item) => item.id === answer?.id);
+    const after = finished.items.slice(place + 1);
+    expect(after.map((item) => item.content._tag)).toEqual(["ToolCall", "TodoList"]);
+    const line = window.getByRole("button", { name: workedLineFor(finished) });
+    await expect.element(line).toHaveAttribute("aria-expanded", "false");
+    await expect
+      .element(turnIn(window).getByText(/each hold their own letter and nothing else\.$/u))
+      .toBeVisible();
+    expect(items().at(-1)?.id).toBe(answer?.id);
+    expect(rows().filter((row) => row.visible)).toEqual([]);
+
+    await line.click();
+
+    await expect.poll(() => rows().every((row) => row.visible)).toBe(true);
+    const shown = items().map((item) => item.id);
+    expect(shown.slice(-3)).toEqual([...after.map((item) => item.id), answer?.id]);
+    expect(shown.filter((id) => id === answer?.id)).toHaveLength(1);
+  });
+
+  it("keeps the last text of a Turn the user stopped below the line, above the notice, when a tool call followed it", async () => {
+    const { items, playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
+    await sendIn(window, await commands.recordedMessage(toolCalls));
+    const atWork = await playUntil(
+      (saved) => toolCallIn(saved.items, "Bash") !== undefined,
+      denyingIn(window),
+    );
+    const last = answerOf(atWork.items);
+
+    await stopButtonIn(window).click();
+    const stopped = await playUntil(turnEnded);
+
+    await expect
+      .element(window.getByRole("button", { name: workedLineFor(stopped) }))
+      .toHaveAttribute("aria-expanded", "false");
+    await expect.element(turnIn(window).getByText(/Moving on to step 2\.$/u)).toBeVisible();
+    await expect.element(turnIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
+    expect(items().at(-1)?.id).toBe(last?.id);
+    expect(rows().filter((row) => row.visible)).toEqual([]);
   });
 
   it("shows a tool's result, a tool call the user denied as refused with what the Harness was told, and a failed tool call as failed", async () => {
