@@ -36,6 +36,7 @@ import {
   renamedByHost,
   playUntilIn,
   sessionInWindow,
+  sessionWithSlashCommands,
   twoSessionsInWindow,
 } from "../../test-support/sessions-in-window.ts";
 import { shell } from "../../test-support/shell-state.ts";
@@ -47,6 +48,7 @@ import {
   expectSwitchShows,
   markOfProject,
   marksOf,
+  menuRowsIn,
   messageBoxIn,
   newSessionIn,
   notificationsSwitchIn,
@@ -63,6 +65,7 @@ import {
   sidebarIn,
   sidebarOf,
   site,
+  slashMenuIn,
   stopButtonIn,
   switchTo,
 } from "../../test-support/window-page.ts";
@@ -808,6 +811,12 @@ const continueCutTurnsAtHost = async (of: RunningHost) =>
     Option.getOrUndefined,
   );
 
+const loginShellEnvironmentAtHost = async (of: RunningHost) =>
+  (await askHost(of, (client) => client.OpenBenchSettings().pipe(Stream.runHead))).pipe(
+    Option.map(({ loginShellEnvironment }) => loginShellEnvironment),
+    Option.getOrUndefined,
+  );
+
 describe("the Settings page", () => {
   it("opens with the gear at the foot of the sidebar in the main area, beside the sidebar; its own control leaves it, and so does a click on a Session, the open one too; the foot holds no switch, and a reload does not keep it open", async () => {
     const host = await startHost();
@@ -1097,6 +1106,64 @@ describe("the Settings page", () => {
     await openSettingsIn(window);
     await shown.click();
     await expect.poll(() => continueCutTurnsAtHost(back)).toBe(true);
+  });
+
+  it("switches the login shell's environment off and on, on at first, after which the / menu asks the Harness again as it opens; keeps it across a reload and the Host's restart, and shows another Client's change", async () => {
+    const { all, host, reload, told, window } = await sessionWithSlashCommands();
+    const shown = settingsPageIn(window).getByRole("switch", {
+      name: text("settings.loginShellEnvironment"),
+    });
+    const before = told.declared.slashCommands
+      .filter(({ name }) => name !== "clear")
+      .map(({ name }) => `/${name}`);
+    const closesTheMenu = async () => {
+      await messageBoxIn(window).fill("");
+      await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    };
+    await commands.addUsersOwnCommand(host.url, "just-added");
+    await messageBoxIn(window).fill("/");
+    await expect.poll(() => menuRowsIn(all).names).toEqual(before);
+    await commands.advanceClock(host.url, 1000);
+    expect(menuRowsIn(all).names).toEqual(before);
+    await closesTheMenu();
+
+    await openSettingsIn(window);
+    await expect.element(shown).toBeChecked();
+    await expect
+      .element(shown)
+      .toHaveAccessibleDescription(text("settings.loginShellEnvironment.about"));
+    await shown.click();
+    await expect.element(shown).not.toBeChecked();
+    expect(await loginShellEnvironmentAtHost(host)).toBe(false);
+    await closeSettingsIn(window);
+    await messageBoxIn(window).fill("/");
+    await expect
+      .poll(async () => {
+        await commands.advanceClock(host.url, 100);
+        return menuRowsIn(all).names;
+      })
+      .toEqual([...before, "/just-added"]);
+    await closesTheMenu();
+
+    await reload();
+    await openSettingsIn(window);
+    await expect.element(shown).not.toBeChecked();
+    await askHost(host, (client) => client.ChangeBenchSettings({ loginShellEnvironment: true }));
+    await expect.element(shown).toBeChecked();
+    await shown.click();
+    await expect.element(shown).not.toBeChecked();
+    await commands.stopHost(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+    });
+    await reload();
+    await openSettingsIn(window);
+    await expect.element(shown).not.toBeChecked();
+    await shown.click();
+    await expect.element(shown).toBeChecked();
+    expect(await loginShellEnvironmentAtHost(back)).toBe(true);
   });
 
   it("a pick of the idle time that does not reach the Host leaves it as it was, and the frame says why", async () => {

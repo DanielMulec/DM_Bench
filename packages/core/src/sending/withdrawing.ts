@@ -52,6 +52,18 @@ const isHanded = ({ streams }: SendingState, sessionId: SessionId): boolean => {
   return stream !== undefined && isHandedContinuation(stream);
 };
 
+const saveBenchSettings = Effect.fnUntraced(function* (
+  { benchSettings, settings }: SendingState,
+  change: BenchSettingsChange,
+  keep?: Effect.Effect<void>,
+) {
+  const before = yield* benchSettings.change(change, keep);
+  const { loginShellEnvironment = before.loginShellEnvironment } = change;
+  if (loginShellEnvironment !== before.loginShellEnvironment) {
+    yield* settings.forgetSlashCommands;
+  }
+}, Effect.uninterruptible);
+
 const switchGoingOnOff = Effect.fnUntraced(function* (
   state: SendingState,
   change: BenchSettingsChange,
@@ -66,7 +78,7 @@ const switchGoingOnOff = Effect.fnUntraced(function* (
     (sessionId) => dropContinuation(state.owedWork, sessionId),
     { discard: true },
   );
-  yield* state.benchSettings.change(change, drops);
+  yield* saveBenchSettings(state, change, drops);
   for (const sessionId of begunLast) {
     yield* endUnhandedContinuation(state, sessionId);
     yield* onceContinuationDropped(state, sessionId);
@@ -75,13 +87,11 @@ const switchGoingOnOff = Effect.fnUntraced(function* (
 
 export const changeBenchSettings = (state: SendingState, change: BenchSettingsChange) => {
   if (change.continueCutTurns === undefined) {
-    return state.benchSettings.change(change);
+    return saveBenchSettings(state, change);
   }
   return state.taking.withPermit(
     Effect.uninterruptible(
-      change.continueCutTurns
-        ? state.benchSettings.change(change)
-        : switchGoingOnOff(state, change),
+      change.continueCutTurns ? saveBenchSettings(state, change) : switchGoingOnOff(state, change),
     ),
   );
 };

@@ -39,14 +39,14 @@ export class BenchSettingsStore extends Context.Service<
     /** DM Bench's own settings as saved at this moment. */
     readonly current: Effect.Effect<BenchSettings>;
     /**
-     * Saves the change, with `keep` in its transaction, and tells every subscribed Client the settings
-     * after it, one change at a time in the order saved, also when whoever asked is interrupted. A
-     * change that names only values the settings already have saves and tells nothing.
+     * Saves the change, with `keep` in its transaction, and tells every subscribed Client, one change
+     * at a time in the order saved, also when whoever asked is interrupted; one that changes no value
+     * saves and tells nothing. Gives the settings as they were before it.
      */
     readonly change: (
       change: BenchSettingsChange,
       keep?: Effect.Effect<void>,
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<BenchSettings>;
   }
 >()("dm-bench/core/BenchSettingsStore") {
   static readonly layer = Layer.effect(
@@ -108,12 +108,13 @@ export class BenchSettingsStore extends Context.Service<
                 after.continueCutTurns === before.continueCutTurns &&
                 after.loginShellEnvironment === before.loginShellEnvironment
               ) {
-                return;
+                return before;
               }
               const saves = sql`
                 UPDATE bench_settings SET ${sql.update(columnsNamed(asked))} WHERE id = 1`;
               yield* Effect.orDie(sql.withTransaction(Effect.andThen(saves, keep)));
               yield* PubSub.publish(told, after);
+              return before;
             }),
           ),
         );

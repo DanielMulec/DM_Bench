@@ -278,6 +278,38 @@ describe("the environment a process of Claude Code is started with", () => {
   );
 });
 
+describe("the process that is asked for the Slash Commands again", () => {
+  it.effect(
+    "starts with the environment of the setting as it was last switched, at the first opening of the menu after that",
+    () =>
+      Effect.gen(function* () {
+        const { claudesVariables, folder, inherited, install, shell } = yield* standIns();
+        yield* hostEnvironment({ PATH: inherited });
+        install(inherited);
+        const client = yield* hostWith(
+          folder,
+          shell(answering(inherited, exporting({ ONLY_THE_SHELLS: "1" }))),
+        );
+        const sessionId = yield* sessionIn(client, folder);
+        yield* client
+          .OpenSessionSettings({ sessionId })
+          .pipe(Stream.runDrain, Effect.forkScoped({ startImmediately: true }));
+        yield* until(() => claudesVariables().length === 1);
+
+        for (const [switchedBefore, on] of [false, true].entries()) {
+          yield* client.ChangeBenchSettings({ loginShellEnvironment: on });
+          yield* client.TellSlashMenuOpened({ sessionId });
+          yield* until(() => claudesVariables().length === switchedBefore + 2);
+        }
+
+        assert.deepStrictEqual(
+          claudesVariables().map((variables) => variables.get("ONLY_THE_SHELLS")),
+          ["1", undefined, "1"],
+        );
+      }),
+  );
+});
+
 const oneTurnAfterAnother = Effect.fnUntraced(function* (
   shellBody: (held: string) => string,
   installed = true,

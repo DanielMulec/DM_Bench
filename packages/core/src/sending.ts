@@ -145,7 +145,8 @@ export class Sending extends Context.Service<
     readonly rename: (asked: Rename) => Effect.Effect<void, RenameRefused | RequestIdUsed>;
     /**
      * Changes DM Bench's own settings as `BenchSettingsStore.change` does. Going on with cut Turns
-     * switched off drops each continuation whose message no Harness has been handed.
+     * switched off drops each continuation no Harness was handed; the login shell's environment
+     * switched either way forgets the Slash Commands (`Settings.forgetSlashCommands`).
      */
     readonly changeBenchSettings: (change: BenchSettingsChange) => Effect.Effect<void>;
     /** Keeps that the user sees the Session as `Projects.seen` does. */

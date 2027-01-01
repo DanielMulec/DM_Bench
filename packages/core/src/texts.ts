@@ -61,6 +61,9 @@ const english = {
   "settings.continueCutTurns": "Go on after a restart",
   "settings.continueCutTurns.about":
     "When DM Bench stops while a Harness works, it asks the Harness at its next start to go on with that work. Your own message is not sent again. Switched off, the Turn stays cut off until you send a message.",
+  "settings.loginShellEnvironment": "Login shell environment",
+  "settings.loginShellEnvironment.about":
+    "DM Bench starts a Harness with the variables your login shell exports, such as a proxy, a tool's folder or a token. Switched off, it takes only PATH, the language and the SSH agent from your shell. A Harness may still read your shell profile itself, for example for the commands it runs. A change counts from the next start of a Harness.",
   "frame.delete": "Delete",
   "frame.deleteQuestion": "Delete “{session}”?",
   "frame.deleteForGood": "The Session is removed from DM Bench for good.",

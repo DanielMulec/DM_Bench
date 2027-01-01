@@ -185,6 +185,12 @@ const BenchRows = ({
         on={settings.continueCutTurns}
         onChange={(on) => change({ continueCutTurns: on })}
       />
+      <SwitchRow
+        label={text("settings.loginShellEnvironment")}
+        about={text("settings.loginShellEnvironment.about")}
+        on={settings.loginShellEnvironment}
+        onChange={(on) => change({ loginShellEnvironment: on })}
+      />
     </Group>
   );
 };

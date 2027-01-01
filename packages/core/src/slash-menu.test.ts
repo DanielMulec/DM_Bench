@@ -9,9 +9,10 @@ import { databaseFileName } from "./host.ts";
 import { Sending } from "./sending.ts";
 import { Settings } from "./settings.ts";
 import { HarnessOption, modelOption, OptionValue, SessionId, SlashCommand } from "./shapes.ts";
-import type { SettingsOfSession } from "./shapes.ts";
+import type { BenchSettingsChange, SettingsOfSession } from "./shapes.ts";
 import { newMessageId } from "./test-support/client-requests.ts";
 import { servicesOn, servicesUnderSending, startedSession } from "./test-support/host-services.ts";
+import type { Around } from "./test-support/host-services.ts";
 import { newSession, send } from "./test-support/sessions.ts";
 import { until, untilEnded, untilHolds } from "./test-support/waits.ts";
 import {
@@ -486,6 +487,86 @@ const underSending = Effect.fnUntraced(function* () {
 });
 
 const aWhile = Effect.repeat(Effect.yieldNow, { times: 100 });
+
+describe("the menu of Slash Commands opened after the login shell's environment was switched", () => {
+  it.effect(
+    "asks the Harness again whatever the age of the list, once for each switch, and tells every Client; after a change that leaves it as it was it does not",
+    () =>
+      Effect.gen(function* () {
+        const { client, harness, host, sessionId, settings } = yield* atRest();
+        const otherClient = yield* connect(host);
+        const elsewhere = yield* following(otherClient, yield* newSession(otherClient, folder));
+        yield* elsewhere.untilLists("first");
+        const openedTwiceAfter = Effect.fnUntraced(function* (change: BenchSettingsChange) {
+          yield* client.ChangeBenchSettings(change);
+          yield* opens(client, sessionId);
+          yield* settings.untilLists(...commandsNext);
+          yield* elsewhere.untilLists(...commandsNext);
+          yield* opens(client, sessionId);
+          return harness.asked.length;
+        });
+        let commandsNext = ["first"];
+        const answersNext = (name: string) => {
+          commandsNext = [name];
+          harness.answers.next = Effect.succeed(answerOf("small", name));
+        };
+
+        const unchanged = [
+          yield* openedTwiceAfter({ loginShellEnvironment: true }),
+          yield* openedTwiceAfter({ projectTrust: false, continueCutTurns: false }),
+        ];
+        answersNext("off");
+        const off = yield* openedTwiceAfter({ loginShellEnvironment: false });
+        const offAgain = yield* openedTwiceAfter({ loginShellEnvironment: false });
+        answersNext("on");
+        const on = yield* openedTwiceAfter({ loginShellEnvironment: true, continueCutTurns: true });
+        answersNext("off with another");
+        const offWithAnother = yield* openedTwiceAfter({
+          loginShellEnvironment: false,
+          continueCutTurns: false,
+        });
+
+        assert.deepStrictEqual(unchanged, [1, 1]);
+        assert.deepStrictEqual([off, offAgain, on, offWithAnother], [2, 2, 3, 4]);
+      }),
+  );
+
+  it.effect("asks also where whoever switched it went away as it was saved", () =>
+    Effect.gen(function* () {
+      const harness = askedHarness();
+      const saved = yield* Deferred.make<void>();
+      const goesOn = yield* Deferred.make<void>();
+      const around: Around = {
+        settings: (store) => ({
+          ...store,
+          change: (...asked) =>
+            Effect.tap(store.change(...asked), () =>
+              Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(goesOn)),
+            ),
+        }),
+      };
+      yield* Effect.gen(function* () {
+        const sending = yield* Sending;
+        const { sessionId, settings, untilListed } = yield* underSending();
+        yield* settings.ensureDeclarations(folder);
+        harness.answers.next = Effect.succeed(answerOf("small", "after the switch"));
+
+        const switching = yield* Effect.forkChild(
+          sending.changeBenchSettings({ loginShellEnvironment: false }),
+        );
+        yield* Deferred.await(saved);
+        const leaving = yield* Effect.forkChild(Fiber.interrupt(switching), {
+          startImmediately: true,
+        });
+        yield* Deferred.succeed(goesOn, undefined);
+        yield* Fiber.join(leaving);
+        yield* sending.slashMenuOpened(sessionId);
+
+        yield* untilListed("after the switch");
+      }).pipe(Effect.provide(servicesOn(harness.adapter, yield* throwawayDataFolder, around)));
+    }),
+  );
+});
 
 describe("the Slash Commands forgotten", () => {
   it.effect(

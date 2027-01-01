@@ -2393,7 +2393,11 @@ const sidebarOf = ({ window }: OpenedWindow) =>
 
 const switchIn = (
   { window }: OpenedWindow,
-  name: "settings.notifications" | "settings.projectTrust" | "settings.continueCutTurns",
+  name:
+    | "settings.notifications"
+    | "settings.projectTrust"
+    | "settings.continueCutTurns"
+    | "settings.loginShellEnvironment",
 ) => window.getByRole("switch", { name: text(name) });
 
 describe("the Settings page, in Light and Dark", () => {
@@ -2514,6 +2518,24 @@ describe("the Settings page, in Light and Dark", () => {
     goesOn.element().scrollIntoView({ block: "center" });
     await userEvent.hover(opened.window.getByRole("banner"));
     await shoot(opened, "settings-continue-cut-turns");
+  });
+
+  it("the row of the login shell's environment, with its switch on and off", async () => {
+    const { opened } = await threeProjects();
+    await sidebarOf(opened)
+      .getByRole("button", { name: text("frame.settings") })
+      .click();
+    const environment = switchIn(opened, "settings.loginShellEnvironment");
+    await expect.element(environment).toBeChecked();
+    environment.element().scrollIntoView({ block: "center" });
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "settings-login-shell-environment");
+
+    await environment.click();
+    await expect.element(environment).not.toBeChecked();
+    environment.element().blur();
+    await userEvent.hover(opened.window.getByRole("banner"));
+    await shoot(opened, "settings-login-shell-environment-off");
   });
 
   it("the soft message of a fault in the Settings page", async () => {
