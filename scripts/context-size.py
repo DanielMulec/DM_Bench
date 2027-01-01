@@ -32,18 +32,63 @@ def session_file(args):
     return pathlib.Path(path)
 
 
-def tokens_of(line):
-    """The size of the context after this entry, or 0 where the entry does not tell it."""
+def an_object(value, what):
+    if not isinstance(value, dict):
+        raise ValueError(f"{what} is no JSON object")
+    return value
+
+
+def a_count(usage, field):
+    count = usage[field]
+    if type(count) is not int or count < 0:
+        raise ValueError(f"{field} is no count of tokens")
+    return count
+
+
+def is_json(line):
     try:
-        entry = json.loads(line)
+        json.loads(line)
     except ValueError:
-        return 0  # Pi is still writing the line.
-    message = entry.get("message") or {}
+        return False
+    return True
+
+
+def tokens_of(line):
+    """The size of the context after this entry, or None where the entry does not tell it.
+
+    Raises ValueError for a line that is no entry of a Pi session.
+    """
+    entry = an_object(json.loads(line), "the entry")
+    if entry.get("type") != "message":
+        return None
+    message = an_object(entry.get("message"), "its message")
     if message.get("role") != "assistant" or message.get("stopReason") in ("aborted", "error"):
-        return 0
-    usage = message.get("usage") or {}
-    parts = ("input", "output", "cacheRead", "cacheWrite")
-    return usage.get("totalTokens") or sum(usage.get(part) or 0 for part in parts)
+        return None
+    if "usage" not in message:
+        return None
+    usage = an_object(message["usage"], "its usage")
+    if "totalTokens" in usage:
+        return a_count(usage, "totalTokens")
+    parts = [part for part in ("input", "output", "cacheRead", "cacheWrite") if part in usage]
+    return sum(a_count(usage, part) for part in parts) if parts else None
+
+
+def context_size(path):
+    """What the newest answer of the session tells, or 0 before the first."""
+    size = 0
+    with path.open("rb") as lines:
+        for number, line in enumerate(lines, 1):
+            if not line.strip():
+                continue
+            try:
+                told = tokens_of(line)
+            except ValueError as error:
+                # Pi ends each entry with a line break, so one without it is still being written.
+                if not line.endswith(b"\n") and not is_json(line):
+                    break
+                sys.exit(f"{path}:{number}: {error}")
+            size = size if told is None else told
+    return size
 
 
 def main():
@@ -56,11 +101,8 @@ def main():
     source.add_argument("--session-dir", type=pathlib.Path)
     args = parser.parse_args()
     path = session_file(args)
-    tokens = 0
     try:
-        with path.open(encoding="utf-8", errors="replace") as lines:
-            for line in lines:
-                tokens = tokens_of(line) or tokens
+        tokens = context_size(path)
     except OSError as error:
         sys.exit(f"cannot read {path}: {error.strerror}")
     print(tokens if args.raw else f"{tokens:,} tokens")

@@ -5,7 +5,7 @@ and its reports, word for word.
 `prepare` writes into --out the diff of --head since it left --base, its commits, and, where
 named, the ticket or scope and the list of smells. `save` joins the reports that the reviewers'
 runs left in Pi's `subagent-artifacts` folder into one file: those of the runs named, in that
-order, or the newest. Both print each file's path and size, and write nothing when anything is
+order, or at most the --latest N newest, two unless told. Both print each file's path and size, and write nothing when anything is
 missing.
 
 Usage: scripts/review-round.py prepare --out DIR --base REF [--head REF]
@@ -24,7 +24,7 @@ import tempfile
 
 COMMAND_TIMEOUT_SECONDS = 60
 # A reviewer's report, `<run id>_reviewer_output.md`; some runs number their child, `_reviewer_0_`.
-REPORT = re.compile(r"[^_]+_reviewer(_\d+)?_output\.md")
+REPORT = re.compile(r"(?P<run>[^_]+)_reviewer(_\d+)?_output\.md")
 TICKET_AS_MARKDOWN = (
     '"# \\(.title)\\n\\n\\(.body)\\n", '
     '(.comments[] | "\\n## Comment by \\(.author.login), \\(.createdAt)\\n\\n\\(.body)\\n")'
@@ -58,18 +58,29 @@ def content_of(path):
     return content
 
 
-def write(path, content):
-    """Writes the file whole or not at all."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+def publish(folder, files):
+    """Writes all of the files into the folder, or none, and then names each."""
+    staged = {}
     try:
-        with os.fdopen(handle, "wb") as file:
-            file.write(content)
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, path)
-    except BaseException:
-        os.unlink(temporary)
-        raise
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in files:
+            if (folder / name).is_dir():
+                sys.exit(f"{folder / name} is a folder")
+        for name, content in files.items():
+            handle, staged[name] = tempfile.mkstemp(dir=folder, prefix=f".{name}.")
+            with os.fdopen(handle, "wb") as file:
+                file.write(content)
+            os.chmod(staged[name], 0o644)
+        for name in files:
+            os.replace(staged[name], folder / name)
+            del staged[name]
+    except OSError as error:
+        sys.exit(f"cannot write into {folder}: {error.strerror}")
+    finally:
+        for temporary in staged.values():
+            os.unlink(temporary)
+    for name, content in files.items():
+        print(told(folder / name, content))
 
 
 def told(path, content):
@@ -93,9 +104,7 @@ def prepare(args):
         files["ticket.md"] = content_of(args.ticket_file)
     if args.smells is not None:
         files["smells.txt" if args.smells.suffix == ".txt" else "smells.md"] = content_of(args.smells)
-    for name, content in files.items():
-        write(args.out / name, content)
-        print(told(args.out / name, content))
+    publish(args.out, files)
 
 
 def artifacts_folder(args):
@@ -110,8 +119,7 @@ def artifacts_folder(args):
 
 
 def report_of_run(run_id, reports, folder):
-    """The report of the run with this id, or with the one id that starts so."""
-    found = [report for report in reports if report.name.startswith(run_id)]
+    found = [report for report in reports if REPORT.fullmatch(report.name)["run"] == run_id]
     if len(found) != 1:
         names = "".join(f"\n- {report.name}" for report in found)
         sys.exit(f"{len(found)} reviewer reports of run {run_id} in {folder}{names}")
@@ -124,8 +132,8 @@ def chosen_reports(args, folder):
     reports = [path for path in folder.iterdir() if REPORT.fullmatch(path.name)]
     if args.run_id:
         return [report_of_run(run_id, reports, folder) for run_id in args.run_id]
-    if len(reports) < args.latest:
-        sys.exit(f"{len(reports)} reviewer reports in {folder}, not {args.latest}")
+    if not reports:
+        sys.exit(f"no reviewer report in {folder}")
     return sorted(reports, key=lambda path: (path.stat().st_mtime_ns, path.name))[-args.latest :]
 
 
@@ -135,9 +143,13 @@ def save(args):
     for path, content in reports:
         print(f"from {told(path, content)}")
         sections.append(f"\n## {path.name}\n\n".encode() + content + (b"" if content.endswith(b"\n") else b"\n"))
-    joined = b"".join(sections)
-    write(args.out, joined)
-    print(told(args.out, joined))
+    publish(args.out.parent, {args.out.name: b"".join(sections)})
+
+
+def a_run_id(text):
+    if not text.strip():
+        raise ValueError(text)
+    return text
 
 
 def positive(text):
@@ -171,7 +183,7 @@ def arguments():
     folder.add_argument("--artifacts-dir", type=pathlib.Path)
     folder.add_argument("--session-dir", type=pathlib.Path)
     runs = saving.add_mutually_exclusive_group()
-    runs.add_argument("--run-id", action="append")
+    runs.add_argument("--run-id", type=a_run_id, action="append")
     runs.add_argument("--latest", type=positive, default=2)
     saving.add_argument("--title", default="Review reports")
     return parser.parse_args()

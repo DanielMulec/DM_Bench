@@ -353,8 +353,7 @@ const askingByWords: ReadonlyMap<string, Asking> = new Map([
   [presentsAPlanTakenLate, { requests: [planRequest(null, latePlanRequestId)], inATask: false }],
 ]);
 
-/** The Harness Requests that a Turn on the message opens and that then wait for their answers. */
-export const requestsAskedOn = (message: string): ReadonlyArray<SessionItemId> =>
+export const requestIdsForMessage = (message: string): ReadonlyArray<SessionItemId> =>
   askingByWords.get(wordsOf(message))?.requests.map(({ id }) => id) ?? [];
 
 const stepOf = (message: TurnStart["message"]): Step => {

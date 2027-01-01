@@ -121,6 +121,22 @@ describe("preparing a review round", () => {
   });
 });
 
+describe("preparing a round anew", () => {
+  it("leaves the round before as it was where one of its files cannot be written", () => {
+    const cwd = repositoryWithABranch();
+    const out = throwawayFolder();
+    plant(out, { "diff.patch": "The round before.\n", "commits.txt/in-the-way": "" });
+
+    const run = round(["prepare", "--out", out, "--base", "main"], { cwd });
+
+    expect(run.stderr).toContain("commits.txt is a folder");
+    expect(run.stdout).toBe("");
+    expect(run.status).toBe(1);
+    expect(readdirSync(out).toSorted()).toEqual(["commits.txt", "diff.patch"]);
+    expect(readFileSync(join(out, "diff.patch"), "utf8")).toBe("The round before.\n");
+  });
+});
+
 const standards = "## Review\n\n- Finding: `a  b`, „so“ – 二\n\n\tindented\r\nno end of line";
 const spec = "## Review\n\nNo issues found.\n";
 
@@ -175,7 +191,7 @@ describe("saving the reports of a review round", () => {
       "--run-id",
       "aa-1",
       "--run-id",
-      "cc",
+      "cc-3",
     ]);
     const headings = readFileSync(out, "utf8").match(/^# .*|^## .*_output\.md$/gmu);
 
@@ -195,6 +211,8 @@ describe("saving the reports of a review round", () => {
     const { artifacts, out } = sessionWith([
       ["ab-1_reviewer_output.md", spec],
       ["ab-2_reviewer_output.md", "\n"],
+      ["ab-10_reviewer_0_output.md", spec],
+      ["ab-10_reviewer_1_output.md", spec],
     ]);
     mkdirSync(join(out, ".."));
     writeFileSync(out, "The round before.\n");
@@ -202,10 +220,11 @@ describe("saving the reports of a review round", () => {
 
     for (const [args, told] of [
       [["--artifacts-dir", artifacts, "--run-id", "ab-1", "--run-id", "zz"], "0 reviewer reports"],
-      [["--artifacts-dir", artifacts, "--run-id", "ab"], "- ab-2_reviewer_output.md"],
+      [["--artifacts-dir", artifacts, "--run-id", "ab"], "0 reviewer reports"],
+      [["--artifacts-dir", artifacts, "--run-id", "ab-10"], "- ab-10_reviewer_1_output.md"],
       [["--artifacts-dir", artifacts, "--run-id", "ab-2"], "ab-2_reviewer_output.md is empty"],
-      [["--artifacts-dir", artifacts, "--latest", "3"], "2 reviewer reports"],
-      [["--artifacts-dir", nowhere, "--latest", "1"], "0 reviewer reports"],
+      [["--artifacts-dir", artifacts, "--latest", "4"], "ab-2_reviewer_output.md is empty"],
+      [["--artifacts-dir", nowhere, "--latest", "1"], "no reviewer report"],
       [["--session-dir", nowhere], "no folder"],
       [[], "PI_SESSION_FILE is not set"],
     ] as const) {
@@ -214,6 +233,31 @@ describe("saving the reports of a review round", () => {
       expect(run.stderr).toContain(told);
       expect(run.status).toBe(1);
       expect(readFileSync(out, "utf8")).toBe("The round before.\n");
+    }
+  });
+
+  it("takes the one report there is where up to two are asked for", () => {
+    const { out, session } = sessionWith([["aa-1_reviewer_output.md", spec]]);
+
+    expect(round(["save", "--out", out, "--session-dir", session]).status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe(
+      `# Review reports\n\n## aa-1_reviewer_output.md\n\n${spec}`,
+    );
+  });
+
+  it("refuses an empty run id, and fewer than one report", () => {
+    const { out, session } = threeRuns();
+
+    for (const args of [
+      ["--run-id", ""],
+      ["--run-id", " "],
+      ["--latest", "0"],
+    ]) {
+      const run = round(["save", "--out", out, "--session-dir", session, ...args]);
+
+      expect(run.stderr).toContain(`argument ${args[0]}: invalid`);
+      expect(run.status).toBe(2);
+      expect(existsSync(out)).toBe(false);
     }
   });
 });

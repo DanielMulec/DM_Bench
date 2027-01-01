@@ -43,17 +43,45 @@ describe("the size of a Pi session's context", () => {
 
   it("is not taken from a failed or cut answer, nor from usage outside the conversation", () => {
     const warming = JSON.stringify({ type: "usage", kind: "cache_warm", usage: whole });
-    const nothing = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 
     expect(
       sizeOf(
         answer({ totalTokens: 70 }),
         answer(whole, "error"),
         answer(whole, "aborted"),
-        answer(nothing),
         warming,
       ),
     ).toBe("70 tokens\n");
+  });
+
+  it("is the 0 that the newest answer names, and the one before where it names nothing", () => {
+    expect(sizeOf(answer(whole), answer({ totalTokens: 0 }))).toBe("0 tokens\n");
+    expect(sizeOf(answer(whole), answer({}))).toBe("182,994 tokens\n");
+  });
+
+  it("fails on a whole line that is no entry of a session, and names it", () => {
+    const wordsForACount =
+      '{"type":"message","message":{"role":"assistant","usage":{"input":"7"}}}';
+
+    for (const [line, told] of [
+      ["null", "the entry is no JSON object"],
+      ['{"type":"message","message":[]}', "its message is no JSON object"],
+      [
+        '{"type":"message","message":{"role":"assistant","usage":7}}',
+        "its usage is no JSON object",
+      ],
+      [wordsForACount, "input is no count of tokens"],
+      ['{"type":"mess', ""],
+    ] as const) {
+      const file = sessionOf(answer(whole), line, answer(whole), "");
+
+      const run = runScript("context-size.py", ["--raw", file]);
+
+      expect(run.stderr).toContain(`${file}:2: ${told}`);
+      expect(run.stdout).toBe("");
+      expect(run.status).toBe(1);
+    }
+    expect(runScript("context-size.py", [sessionOf(answer(whole), "null")]).status).toBe(1);
   });
 
   it("is 0 before the first answer", () => {

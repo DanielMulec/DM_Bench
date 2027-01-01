@@ -18,7 +18,7 @@ import {
   hostOfItsOwn,
   newSession,
   notRead,
-  requestsAskedOn,
+  requestIdsForMessage,
   send,
   takenInSilence,
   throwawayDataFolder,
@@ -80,7 +80,7 @@ export const leaveRunning = Effect.fnUntraced(function* (
   if (text !== takenInSilence) {
     yield* untilSeen(client, isConfirmed(dataFolder, running));
   }
-  const asked = requestsAskedOn(text);
+  const asked = requestIdsForMessage(text);
   yield* untilSeen(client, () => {
     const open = openRequestsIn(dataFolder, sessionId);
     return asked.every((id) => open.includes(id));

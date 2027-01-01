@@ -55,8 +55,8 @@ export class SessionRow extends Schema.Class<SessionRow, { readonly brand: uniqu
   }).check(
     Schema.makeFilter(
       (row: { readonly state: SessionState; readonly openRequest: SessionItemId | null }) =>
-        (row.state === "waitingForUser") === (row.openRequest !== null) ||
-        "A row waits for the user exactly when it names an open Harness Request",
+        (row.state === "waitingForUser") === (row.openRequest !== null),
+      { expected: "a row that waits for the user exactly when it names an open Harness Request" },
     ),
   ),
 ) {}

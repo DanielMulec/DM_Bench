@@ -15,6 +15,7 @@ import {
 Object.assign(process.env, environmentAwayFromTheUsersHarnessFiles());
 
 const workers = testWorkers(process.env);
+const inCi = (process.env["CI"] ?? "") !== "";
 
 type Rules = NonNullable<OxlintConfig["rules"]>;
 
@@ -252,7 +253,7 @@ export default defineConfig({
         test: {
           ...workers,
           name: "node",
-          testTimeout: (process.env["CI"] ?? "") === "" ? 30_000 : 60_000,
+          testTimeout: inCi ? 60_000 : 30_000,
           include: ["{packages,modules,programs,scripts}/**/*.test.ts"],
           exclude: ["**/node_modules/**", "**/*.browser.test.ts"],
         },
@@ -293,7 +294,7 @@ export default defineConfig({
         test: {
           ...workers,
           name: "browser",
-          testTimeout: (process.env["CI"] ?? "") === "" ? 15_000 : 60_000,
+          testTimeout: inCi ? 60_000 : 15_000,
           include: ["src/**/*.browser.test.ts"],
           globalSetup: [buildBeforeJourneys],
           // Vitest 5.1.2 applies this limit to `expect.poll` alone, not to `expect.element`.

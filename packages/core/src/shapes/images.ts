@@ -6,7 +6,7 @@ const hostMadeId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  * The id of an image the Host stored, which the Host made: opaque to a Client, and never a path.
  */
 export const ImageId = Schema.String.check(
-  Schema.makeFilter((id: string) => hostMadeId.test(id) || "an image's id is one the Host made"),
+  Schema.isPattern(hostMadeId, { expected: "an image's id as the Host makes it" }),
 ).pipe(Schema.brand("ImageId"));
 export type ImageId = typeof ImageId.Type;
 

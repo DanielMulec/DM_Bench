@@ -8,11 +8,14 @@ import { connectionVersion, HostRpcs } from "./shapes.ts";
 
 const committed = {
   version: 44,
-  shape: "29793e9398299eed53d485d26e46122e1587c93f2faaccd4866b4d98a8d044d9",
+  shape: "0aa8fb3ca6371045bdc2ce634299d62ab6882e502077308b187f9995543eb7b2",
 };
 
+const versionToCommit =
+  connectionVersion === committed.version ? connectionVersion + 1 : connectionVersion;
+
 const howToUpdate = (shape: string) =>
-  `The shape of what goes over the connection and \`connectionVersion\` change together. Where a payload, a success, an error or a stream of \`HostRpcs\` changed, raise \`connectionVersion\` in packages/core/src/shapes.ts by one, and set \`committed\` in this test to { version: ${connectionVersion}, shape: "${shape}" }. Where a merge of two branches brought you here, both raised it to the same number: raise it once more.`;
+  `The shape of what goes over the connection and \`connectionVersion\` change together. Where a payload, a success, an error or a stream of \`HostRpcs\` changed, set \`connectionVersion\` in packages/core/src/shapes.ts to ${versionToCommit}, and \`committed\` in this test to { version: ${versionToCommit}, shape: "${shape}" }. After a merge of two branches that both raised it, that is one above theirs.`;
 
 type Json =
   | string
@@ -47,16 +50,19 @@ const sorted = (value: unknown): Json => {
   }
 };
 
-/**
- * A check by what it says of itself. One written as a function that says nothing counts as being
- * there: a change inside it does not show.
- */
+/** A check by what it says of itself, as its function cannot be read: one that says nothing fails. */
 const checkShape = (check: SchemaAST.Check<never>): Json => {
   if (check._tag === "FilterGroup") {
     return ["all of", ...check.checks.map(checkShape)];
   }
   const { expected, representation } = check.annotations ?? {};
-  return ["check", sorted(representation ?? expected ?? "a function"), check.aborted];
+  const rule =
+    representation ??
+    expected ??
+    assert.fail(
+      "A check of a Schema says nothing of its rule, so that a change of it would not show: use one of Effect's own checks, or give it an `expected` that names the rule.",
+    );
+  return ["check", sorted(rule), check.aborted];
 };
 
 const declarationShape = (
@@ -152,7 +158,8 @@ const rpcShape = (rpc: Request): Json => {
     stream: streamed !== null,
     payload: schemaShape(payloadSchema.ast),
     success: schemaShape((streamed?.success ?? successSchema).ast),
-    error: schemaShape((streamed?.error ?? errorSchema).ast),
+    error: schemaShape(errorSchema.ast),
+    streamError: streamed === null ? null : schemaShape(streamed.error.ast),
     middlewareErrors: [...middlewares]
       .toSorted((one, other) => (one.key < other.key ? -1 : 1))
       .map(({ error }) => schemaShape(error.ast)),
@@ -212,6 +219,9 @@ const asSent = (sent: Schema.Codec<string>) =>
     ),
   );
 
+const checkedFor = (expected: string) =>
+  Schema.String.check(Schema.makeFilter((text: string) => text !== "", { expected }));
+
 const changes: ReadonlyArray<readonly [what: string, before: () => Group, after: () => Group]> = [
   ["a request's name", () => RpcGroup.make(Rpc.make("Ask")), () => RpcGroup.make(Rpc.make("Tell"))],
   [
@@ -263,6 +273,11 @@ const changes: ReadonlyArray<readonly [what: string, before: () => Group, after:
     () => ofField(Schema.String.check(Schema.isMaxLength(4))),
   ],
   [
+    "the rule a check of our own names",
+    () => ofField(checkedFor("a word")),
+    () => ofField(checkedFor("a word in capitals")),
+  ],
+  [
     "what a value is sent as",
     () => ofField(asSent(Schema.String)),
     () => ofField(asSent(Schema.String.check(Schema.isMaxLength(3)))),
@@ -303,6 +318,11 @@ const changes: ReadonlyArray<readonly [what: string, before: () => Group, after:
     () => RpcGroup.make(Rpc.make("Ask", { error: Gone, stream: true })),
   ],
   [
+    "the error of a request whose answer is a stream",
+    () => RpcGroup.make(Rpc.make("Ask", { error: Refused, stream: true }).setError(Refused)),
+    () => RpcGroup.make(Rpc.make("Ask", { error: Refused, stream: true }).setError(Gone)),
+  ],
+  [
     "the error of the check before every request",
     () => RpcGroup.make(Rpc.make("Ask")).middleware(Guard),
     () => RpcGroup.make(Rpc.make("Ask")).middleware(OtherGuard),
@@ -318,6 +338,17 @@ describe("the fingerprint of what goes over the connection", () => {
     });
   }
 
+  it("fails where a check says nothing of its rule", () => {
+    const silent = Schema.String.check(Schema.makeFilter((text: string) => text !== ""));
+    const inAGroup = Schema.String.check(
+      Schema.makeFilter((text: string) => text !== "").and(Schema.isMaxLength(3)),
+    );
+
+    for (const field of [silent, inAGroup]) {
+      assert.throws(() => wireShapeFingerprint(ofField(field)), /says nothing of its rule/u);
+    }
+  });
+
   it("leaves out what is not sent: a brand, a class's name, a default and the order of fields and requests", () => {
     class Named extends Schema.Class<Named, { readonly brand: unique symbol }>("Named")({
       id: Schema.String,
@@ -327,6 +358,7 @@ describe("the fingerprint of what goes over the connection", () => {
     }) {}
 
     const branded = Schema.String.pipe(Schema.brand("Id"));
+    const defaulted = Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed("a")));
     const ask = Rpc.make("Ask");
     const tell = Rpc.make("Tell");
     const one = Schema.String;
@@ -334,6 +366,7 @@ describe("the fingerprint of what goes over the connection", () => {
 
     for (const [first, second] of [
       [ofField(Schema.String), ofField(branded)],
+      [ofField(Schema.String), ofField(defaulted)],
       [ofField(Named), ofField(Renamed)],
       [ofPayload({ one, other }), ofPayload({ other, one })],
       [RpcGroup.make(ask, tell), RpcGroup.make(tell, ask)],

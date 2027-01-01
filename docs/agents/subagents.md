@@ -53,9 +53,9 @@ Stopping or interrupting a child that runs in a managed worktree ends its conver
 
 ## A review round's files
 
-The `reviewer` agent has no shell, so it reads the change from files and its reports are files too. `scripts/review-round.py` makes both; `--help` lists its options.
+`scripts/review-round.py` packs what the reviewers read and saves what they report; `--help` lists its options.
 
-- **Before the launch**: `scripts/review-round.py prepare --out <folder> --base main --ticket <number>` writes the diff, the commits and the ticket, and prints their paths for the briefs. `--scope-file <file>` stands in for a ticket, and `--smells <file>` adds the list of smells.
+- **Before the launch**: `scripts/review-round.py prepare --out <folder> --base main --ticket <number>` writes the files and prints their paths. Name those paths in each reviewer's brief.
 - **After both have finished**: `scripts/review-round.py save --out <report> --run-id <id> --run-id <id>` joins their reports word for word.
 - **Where Pi keeps a report**: `~/.pi/agent/sessions/<checkout>/subagent-artifacts/<run-id>_reviewer_output.md`, where `<checkout>` is the launching session's folder, the one that holds `$PI_SESSION_FILE`. Other agents' reports are there under their own names.
 
