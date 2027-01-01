@@ -130,6 +130,8 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string, before: Snap
     Effect.gen(function* () {
       const { folder } = place;
       const repository = yield* repositoryOf(folder);
+      // Record HEAD as the Snapshot's first parent (T3 Code parity, #122) so two Snapshots show how
+      // HEAD moved and keep those commits reachable while the refs stand.
       const headAheadOfTheFiles = Option.toArray(yield* commitNamed(folder, "HEAD"));
       const [log = []] = yield* Effect.forEach(headAheadOfTheFiles, (head) =>
         readLogOfHead(folder, head),

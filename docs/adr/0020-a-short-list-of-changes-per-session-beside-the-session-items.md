@@ -1,14 +1,13 @@
 # The Host keeps a short List of Changes per Session beside the Session Items
 
-The Session Items are the record. Beside them the Host keeps, for each Session and for about a day, a List of Changes whose entries only name what changed, and it numbers the changes of each Session without gaps. A Client that is a little behind is sent the named things as they are now; one that is further behind, or behind what the List of Changes still holds, gets a fresh newest part (ADR 0019). We chose this because T3 Code and Orca both keep the current rows as the record and a record of changes for about a day (`references/t3code/apps/server/src/orchestration-v2/ProjectionMaintenance.ts:71`, `references/orca/src/main/native-chat/agent-session-journal/journal-sql-event-tail.ts:6-7`, read, not run), and we took Orca's form, "identities only; readers load current rows for bodies" (`references/orca/src/main/native-chat/agent-session-journal/journal-domain-schema.ts:6`, read, not run), because it fits a number per Session and stores a Session Record once.
+Session Items are the record. Beside them, the Host keeps roughly a day's worth of gaplessly numbered List of Changes entries per Session that record only identities of what changed (Orca's form). Slightly behind Clients receive the current rows for the named items; Clients further behind or missing from the retained tail receive a fresh newest part (ADR 0019). This avoids storing item bodies twice while fitting per-Session numbering.
 
 ## Considered Options
 
-- **A log whose entries hold the changed content, numbered once for the whole database**, as T3 Code keeps it (`references/t3code/apps/server/src/persistence/Migrations/001_OrchestrationEvents.ts:9,20`, read, not run): not taken. The number per Session was decided in [issue #7](https://github.com/DanielMulec/DM_Bench/issues/7), point 7, and with content in the entries a Session Item's text would be stored in the record and again in the List of Changes.
-- **No List of Changes, with what a Client missed answered from the Session Items alone**: proposed in [issue #20](https://github.com/DanielMulec/DM_Bench/issues/20) and not decided there. It follows neither app, and a reviewer named four cases it leaves open (`docs/research/whole-architecture-review.md` on `research/whole-architecture-review`, part 5).
+- **A global, content-bearing event log** (T3 Code): not taken because per-Session numbering is already chosen ([issue #7](https://github.com/DanielMulec/DM_Bench/issues/7), point 7) and duplicating bodies bloats storage.
+- **No List of Changes** (diffing Session Items directly): not taken because neither app does this and it leaves deletion/queue/sync edge cases open.
 
 ## Consequences
 
-- An entry names Session Items and whatever else a Client is sent of a Session, such as the messages waiting to be sent.
-- Both apps stop sending changes early and send a fresh copy: T3 Code above 128 changes or 1 MiB, Orca above 200 changes (`references/t3code/apps/server/src/orchestration-v2/ThreadStream.ts:31-33`, `references/orca/src/main/native-chat/agent-session-journal/journal-domain-history-after.ts:59-60`, read, not run). DM Bench's limit is set in the spec.
-- An entry missing from the range a Client asks for makes the Host send a fresh newest part, as in Orca (`references/orca/src/main/native-chat/agent-session-journal/journal-domain-history-after.ts:156-160`, read, not run).
+- Entries cover Session Items and any other per-Session state sent to Clients (such as Queued Messages).
+- Too many missed changes or any missing entry triggers a fresh newest part instead of incremental catch-up.

@@ -76,6 +76,8 @@ const linesOfTurn = (turn: TurnOfFolder) =>
     }
     const { after, before } = turn;
     const start = yield* startOfTurn(there.folder, before, after);
+    // Recompute from Git on open rather than reading the saved list (T3 Code parity): expired reflogs,
+    // moved remote-tracking refs, or a deleted folder can show extra pulled files (ADR 0033).
     const listed = yield* changesFrom(turn.folder, there.folder, start, after).pipe(
       Effect.tapError((failed) =>
         Effect.logWarning("The list of a Turn's changes could not be worked out again.", failed),

@@ -1,14 +1,13 @@
 # Usage is read from the Harness Conversations a Harness keeps
 
-DM Bench's usage screens read the Harness Conversations that each Harness keeps in its own storage on the Host, and DM Bench keeps what it has read. Figures per Model come from there; a Turn saves only totals: the main agent's tokens, the names of its Models, and one figure for other work such as subagents and compaction. We chose this because T3 Code and Orca both build their usage screens from the harnesses' stored conversations (`references/t3code/apps/server/src/usage/UsageService.ts:744`, `references/orca/src/main/claude-usage/scanner.ts:97`, read, not run), and a decision here follows the two apps unless the vision asks for something neither has. For this one kind of figure it accepts what ADR 0004 avoids: it leans on each Harness's own file format, which can change between versions.
+DM Bench's usage screens read the Harness Conversations each Harness stores on the Host, and DM Bench persists what it scans. A Turn saves only totals: the main agent's tokens, its Model names, and one figure for other work such as subagents and compaction. Both T3 Code and Orca take per-Model figures from the Harnesses' stored conversations, so for this one metric DM Bench accepts leaning on each Harness's own file format, contrary to ADR 0004.
 
 ## Considered Options
 
-- **Each Turn saves the figures of every Model as the Harness reports them, and the Session Record is the only source of usage**: recorded on 25 December 2026 and dropped the next day, because neither app does it. T3 Code saves totals on a turn (`references/t3code/apps/server/src/provider/ClaudeTurnTokenUsage.ts:205-221`, read, not run), Orca saves how full the context is (`references/orca/src/shared/agent-session/journal/agent-session-journal-schemas.ts:237-242`, reviewer's citation), and both take figures per model from the stored conversations. It would have kept usage free of every Harness's file format.
+- **Save per-Model figures on every Turn in the Session Record**: dropped because neither app does it, though it would have kept usage independent of every Harness's file format.
 
 ## Consequences
 
-- DM Bench's own record cannot say how much each Model used in a Turn. Figures per Model for a Session depend on matching the Harness Conversations it read to that Session, through the Harness Conversation each Turn records; nobody has checked that this works for a Session that switched Harness.
-- A Harness may delete its Harness Conversations, as Claude Code does after 30 days by default, so what was read is kept, as T3 Code keeps it for 92 days by default (`references/t3code/docs/user/usage.md:14`, read). Orca's Claude statistics are rebuilt from the files its scan still finds.
-- A Harness Conversation started in a terminal is in the same storage, so it is read too. Whether DM Bench shows it is decided with telemetry.
-- What Daniel was told and answered about this and the build order are in [issue #33](https://github.com/DanielMulec/DM_Bench/issues/33), points 1 and 2.
+- The Session Record alone cannot break a Turn's usage down by Model; matching scanned Harness Conversations to Sessions that switched Harness is still unverified.
+- Harnesses expire their stored conversations (Claude Code deletes them after 30 days by default), so scanned usage must be retained.
+- Terminal-started Harness Conversations share the same storage and are scanned too; whether they are shown is decided with telemetry.

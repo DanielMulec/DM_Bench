@@ -77,6 +77,8 @@ export const stopTurn = (state: SendingState, asked: SessionRequest) =>
 export const stoppingTasks = (state: SendingState): OwedWorkKind =>
   taskStops.kind({
     atHostStart: "cancelled",
+    // A task Stop also passes open-stream titles, and pulls older answers along with it so an
+    // answer saved before Stop still reaches the Harness first on the single stream path (ADR 0024).
     passes: () => [state.handingOver.name, nameOnStreamKind],
     takesAlong: [answersKind],
     carryOut: (sessionId, { task, turn }) =>

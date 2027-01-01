@@ -1,15 +1,15 @@
 # A Session Item's id is computed by its Harness Adapter
 
-The id of a Session Item that a Harness reports is DM Bench's own. The Harness Adapter computes it from what the Harness reports, by a rule of its own for each Harness that includes the Harness Conversation, so that a later report of the same thing lands on the same Session Item. The id has to be unique only within its Session, and the Harness's raw id is kept beside it as a reference that may be empty. We chose this because T3 Code and Orca both compute an item's id from what the harness reports (`references/t3code/packages/provider-core/src/server/IdAllocator.ts:331-333`, `references/orca/src/shared/agent-session/journal/agent-session-journal-item-key.ts:92-108`, read, not run), and because a Harness's own id is no safe identity: "Codex resume renumbers item IDs: key by thread, turn and within-turn ordinal" (same Orca file, line 92), and some reports carry no id. The Harness Conversation inside the rule and uniqueness within one Session are Orca's; the raw id beside it is T3 Code's (`references/t3code/packages/contracts/src/orchestrationV2.ts:2100`, read, not run).
+The id of a Harness-reported Session Item is owned by DM Bench and computed deterministically by the Harness Adapter from Harness fields including the Harness Conversation, unique within the Session; the Harness's raw id is stored alongside as an optional reference. Both T3 Code and Orca compute item ids because native Harness ids can be absent or unstable (for example, Codex renumbers item ids on resume).
 
 ## Considered Options
 
-- **The Harness's own id as the identity**: dropped on 26 December 2026 for the reason above.
-- **A random id for every Session Item, with the Harness's id only as a reference**: rejected. Neither app does this for what a Harness reports. A repeat after a restart would have to be found by the Harness's id, which this decision avoids (our inference).
-- **An id without the Harness Conversation in it**, as T3 Code computes it where the id is the table's only key (`references/t3code/apps/server/src/persistence/Migrations/055_OrchestrationV2.ts:226`, read, not run): rejected. T3 Code's own rule is "Never match native provider IDs globally without provider/session/thread scope" (`references/t3code/docs/internals/03_providers.md:9-10`, read, not run), and Orca includes the harness's conversation and keys an item within one chat (`references/orca/src/main/native-chat/agent-session-journal/database/journal-domain-schema-001.ts:146`, read, not run).
+- **Using the Harness's raw id as identity**: dropped on 26 December 2026 because native ids are unstable or missing.
+- **Random ids with the raw id as reference**: rejected because neither app does this and restart deduplication would fall back to matching raw ids.
+- **Ids without the Harness Conversation** (global key): rejected because native ids are not globally unique across conversations.
 
 ## Consequences
 
-- No code outside a Harness Adapter takes an id apart. Both apps do that in a few places (`references/t3code/apps/server/src/orchestration-v2/RestartBackgroundNote.ts:895-898`, `references/orca/src/main/native-chat/agent-session-wire/rewind/structured-rewind-cut.ts:85`, read, not run). DM Bench does not, because no code outside a Harness Adapter checks which harness is running (ADR 0003).
-- Where a Harness names nothing usable for a report, the Harness Adapter makes an id up, as both apps do: T3 Code gives a permission request a random id, Orca a compaction that Pi reports (`references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:11163-11167`, `references/orca/src/main/pi/rpc/rpc-compaction.ts:72`, read, not run). A repeat of such a report is then not recognised (our inference).
-- A Session Item that no Harness reports gets its id elsewhere. A user's message keeps the id its Client made ([issue #29](https://github.com/DanielMulec/DM_Bench/issues/29), point 3), and a message sent again after a crash becomes a new Session Item with another id ([issue #24](https://github.com/DanielMulec/DM_Bench/issues/24), point 13); how that id is made is open in [issue #11](https://github.com/DanielMulec/DM_Bench/issues/11).
+- No code outside a Harness Adapter parses a Session Item id (unlike both apps in a few places), upholding ADR 0003.
+- When a Harness provides no usable identifier, the adapter generates a random id and repeats cannot be deduplicated.
+- Non-Harness items get their ids elsewhere (user messages use the Client-made id).

@@ -99,6 +99,8 @@ const makeConnection = (db: DatabaseSync) => {
   return connection;
 };
 
+// Custom adapter over `node:sqlite` instead of `@effect/sql-sqlite-node`, which holds one
+// blocking connection. Keeps callers unchanged if worker threads are built (ADR 0029; D-44).
 export const makeSqlClient = Effect.fnUntraced(function* (db: DatabaseSync) {
   const connection = makeConnection(db);
   const { acquirer, borrower, isTransaction, onCommitFailure, transactionAcquirer } =

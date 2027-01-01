@@ -92,8 +92,9 @@ const repositoriesWithoutACommit = Effect.fnUntraced(function* (
   );
 });
 
-// With `--ignore-errors`, `git add` leaves a file it cannot read as the index has it, and exits with
-// 1 once it has staged the rest (https://git-scm.com/docs/git-add).
+// With `--ignore-errors`, `git add` leaves a file it cannot read as the index has it and exits 1
+// once it has staged the rest (https://git-scm.com/docs/git-add). Since the temp index starts
+// from the user's index, an unreadable tracked file keeps the user's staged version, not HEAD's.
 const stagedAgain = Effect.fnUntraced(function* (
   staging: Staging,
   which: string,

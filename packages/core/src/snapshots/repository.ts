@@ -135,13 +135,14 @@ export const repositoryOf = (folder: string) =>
       : yield* unreadable(discovery, printed);
   });
 
-// A `clean` or `process` command of a filter runs as `git add` reads a file, none when both are
-// empty, and a `required` one fails (https://git-scm.com/docs/gitattributes#_filter). `--null` ends
-// entries in NUL, keys in `\n`, and exits 1 on none (https://git-scm.com/docs/git-config#_options).
+// A filter's `clean`/`process` command runs as `git add` reads a file, a `required` one fails, and
+// `--null` ends entries in NUL (https://git-scm.com/docs/gitattributes#_filter, git-config#_options).
+// Every configured filter, not only Git LFS, is switched off so none runs and `.git/lfs` stays untouched (D-17).
 const filterSetting = /^filter\.(.+)\.(?:clean|smudge|process|required)$/u;
 
 // A pathspec's `attr` magic matches a file by the value of its `filter` attribute, a value made
-// of letters, digits, `-` and `_` (https://git-scm.com/docs/gitglossary, "attr").
+// of letters, digits, `-` and `_` (https://git-scm.com/docs/gitglossary, "attr"). Other names
+// cannot be matched, so their filters are switched off without excluding their files (D-17).
 const matchableByPathspec = /^[\w-]+$/u;
 
 export interface FiltersLeft {

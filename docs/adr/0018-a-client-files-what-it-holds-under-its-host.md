@@ -1,8 +1,8 @@
 # A Client files what it holds under its Host from the first vertical slice
 
-A Client can use several Hosts, and from the first vertical slice on, which has only one, it files everything it holds about a Project or a Session under the Host it came from: the Host's id together with the item's id. We chose this because T3 Code and Orca both let one Client use several Hosts, and because the Host on the same machine is then one more entry in that list, as the Window is one more Client (ADR 0005). T3 Code keys its Clients' state this way (`references/t3code/packages/client-runtime/src/environment/scoped.ts:24-27`, read, not run).
+A Client can connect to several Hosts, so from the first vertical slice on (even with only one Host) it keys everything it holds about a Project or Session by the Host's id together with the item's id. This matches T3 Code and Orca and treats the local Host as just another entry, with the Window as just another Client (ADR 0005).
 
 ## Considered Options
 
-- **Nothing built for several Hosts until a second Host exists**: worked as a consequence of ADR 0005 ("Nothing else is built for a Client that knows several Hosts") and dropped on 25 December 2026. Both apps built several Hosts in one Client. Adding the Host to every key later would mean rewriting the Client's state; that cost is our own inference and was not read in either app.
-- **The Host on the same machine as a case of its own**, as Orca's Window has it (`references/orca/src/renderer/src/runtime/rpc/targets/runtime-client-target.ts:14-20`, read, not run): rejected. It gives the Window a path the other Clients do not have, which ADR 0005 rules out.
+- **Deferring multi-Host keying until a second Host exists** (dropped consequence of ADR 0005): rejected because retrofitting Host ids later would force a rewrite of all Client state.
+- **Special-casing the local Host** (Orca's Window): rejected because ADR 0005 forbids a Window-only path.

@@ -77,6 +77,8 @@ const sendIntoRunningTurnOrSayWhereItGoes = Effect.fnUntraced(function* (
       return taking._tag === "saved" ? "saved" : "queuedPastTheHold";
     }
   }
+  // Beyond T3 Code (#109): if no Turn runs while the Harness still waits on an open request
+  // (e.g. a Background Task subagent), the answer also bypasses the hold of older messages.
   const { theHarnessWaits } = yield* waitsForTheUser(state, sessionId);
   return theHarnessWaits ? "queuedPastTheHold" : "startsATurn";
 });

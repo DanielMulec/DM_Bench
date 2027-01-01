@@ -168,6 +168,7 @@ const laterTry = Effect.fnUntraced(function* (
     return yield* leftInGitBy(state, sessionId, piece.turn);
   }
   const saved = Option.getOrUndefined(yield* savedTurnOf(state, sessionId, piece));
+  // Anchor the 60 s / 180 s wait to the prior failure (or Host start), so restarts do not reset it (ADR 0024).
   const since = whenItsTurnFailed(saved) ?? lastTryOver;
   const next = { ...piece, later, turn: saved === undefined ? piece.turn : null } as const;
   return continuationPieces.owes(next, since + laterWaits[later]);

@@ -1,13 +1,12 @@
 # Streamed text reaches a Client only as saved changes
 
-While a Harness streams text, the Host saves it in short steps, and each save is a numbered change of the Session (ADR 0020). A Client is sent text only from these saves, so what it shows is what the Session Record holds, and a Client that connects in the middle of an answer needs no second source. This covers text a Harness streams; the live output of a running command was not part of the question and is open in [issue #11](https://github.com/DanielMulec/DM_Bench/issues/11). We chose this because T3 Code works this way: it delivers streamed text "at Markdown boundaries, at most every 400ms" in its default setting (`references/t3code/apps/server/src/orchestration-v2/assistantStreaming.ts:217`, read, not run), and each save is an ordinary numbered change (scout's inference from `references/t3code/apps/server/src/orchestration-v2/RunExecutionService.ts:2285`).
+While a Harness streams text, the Host persists it in short intervals as ordinary numbered changes in the List of Changes (ADR 0020), matching T3 Code. Clients receive text only from these saves, so the UI reflects the Session Record and connecting mid-answer requires no second in-memory source.
 
 ## Considered Options
 
-- **Live text beside the numbered changes, without a number of its own, and rarer saves**, as Orca has it (`references/orca/src/main/native-chat/agent-session-wire/journal-ingress/structured-agent-session-live-text-rows.ts:31`; for Claude Code a save after growth by 1,024 characters and to 1.5 times the size, `references/orca/src/main/native-chat/agent-session-wire/journal-ingress/streamed-text-checkpoint-gate.ts:1-2`; read, not run): rejected. It writes less, and a Client that connects in the middle then needs the saved row and the newer text the Host holds in memory.
+- **Ephemeral live text beside numbered changes with rarer saves** (Orca): rejected. It reduces writes, but a Client connecting mid-Turn must reconcile both the saved row and newer in-memory text.
 
 ## Consequences
 
-- More writes while an answer streams. How often text is saved is set in the spec.
-- A Client that was away gets the whole Session Item as it is now. While live, the Host may send only the added piece to a Client it knows holds the text before it, as T3 Code does (`references/t3code/apps/server/src/orchestration-v2/ThreadStream.ts:314-321`, read, not run).
-- A long answer makes many changes, so a Client that was away during one more often gets a fresh newest part (ADR 0019). For T3 Code this is the scout's inference.
+- More writes occur during streaming, which also means reconnecting Clients fall back to a fresh newest part (ADR 0019) more often during long answers.
+- Live Clients may still receive only the appended delta while away Clients fetch the current row.

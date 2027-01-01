@@ -1,14 +1,12 @@
 # The Host does its own Pairing
 
-The Host gives access itself, whichever way a device reaches it: a one-time Pairing Link becomes access for that one device, which the Host can revoke. Tailscale or a local network is a route to the Host and never access by itself. We chose this because DM Bench has to work where there is no Tailscale, and because a tailnet can be shared with other people.
+The Host issues and revokes access itself, regardless of how a device connects: a one-time Pairing Link becomes revocable access for that device. Tailscale or a local network is only a route to the Host, never access on its own, because DM Bench must work without Tailscale and a shared tailnet exposes the machine to other users.
 
 ## Considered Options
 
-- **Trusting the tailnet**, so a device on the user's Tailscale network needs no Pairing: rejected. A machine without Tailscale needs the Host's own Pairing anyway, and on a shared tailnet everyone could run commands as the user.
+- **Trusting the tailnet**: rejected. Machines without Tailscale still need Host Pairing, and anyone on a shared tailnet could run commands as the Host's user.
 
 ## Consequences
 
-- The Host carries out a Client's request only when that Client has access, and checks each request against what the access allows. Getting access is the one thing a Client does without it: the Window gets its from the Shell, and a later device exchanges a Pairing Link for it.
-- The Window has full control, and a Remote can be given less. An access level that still allows running a Harness allows running commands as the Host's user, so such a level limits mistakes and is not a security boundary. T3 Code says its terminal and agent scopes "already grant OS-user execution", and Orca says its pairing "is not an enterprise read-only or per-repository sandbox" (`references/t3code/docs/internals/04_environment-auth.md:17-18`, `references/orca/docs/site/content/docs/mobile.mdx:71`, read, not run).
-- The Window is not exempt, although it is on the Host machine (ADR 0005): the Shell hands it its access at start, with no step for the user. Being on the Host machine is not proof of who a Client is: other programs on that machine can reach a local port too. Whether a web page in a browser can was not looked up.
-- How a Pairing Link is exchanged for access is designed when the Remotes are built. Until then the Host is reachable only from its own machine.
+- Every Client request is checked against that Client's access — including the Window, which is not exempt just for living on the Host machine (ADR 0005); the Shell hands it its access at start because other local processes can reach loopback too.
+- Any access level that allows running a Harness allows OS-user command execution, so narrower levels limit mistakes rather than acting as a security boundary.

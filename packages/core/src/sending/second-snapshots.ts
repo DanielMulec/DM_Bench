@@ -117,6 +117,8 @@ const captureFromRecord = Effect.fnUntraced(function* (
   const stillThere = Effect.map(projects.session(sessionId), Option.isSome);
   const keepCaptured = (captured: SnapshotTaken) =>
     owedWork.replace(sessionId, secondSnapshotPieces.owes(piece), owes(turnId, captured));
+  // Adopt an existing .../after ref instead of overwriting it: a crash may have written the ref
+  // before saving `captured`, or the Working Folder may be gone since (ADR 0024).
   const taken = yield* takenBefore(state, place, piece);
   if (piece.captured === null && Option.isSome(taken)) {
     yield* keepCaptured(taken.value);
@@ -170,6 +172,8 @@ export const takingSecondSnapshots = (state: SendingState): OwedWorkKind =>
         : saveWithoutChanges(state, sessionId, turn, captured),
   });
 
+// Before marking a missing capture failed, run a 5-try ref lookup so an already-written ref
+// is adopted rather than silently discarded (ADR 0024).
 export const lookingForSecondSnapshots = (state: SendingState): OwedWorkKind =>
   standingSnapshotPieces.kind({
     atHostStart: "takenUpAgain",

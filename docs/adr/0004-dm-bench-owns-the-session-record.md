@@ -1,17 +1,14 @@
 # DM Bench owns the Session Record
 
-DM Bench keeps its own Session Record on the Host: one line of the Session Items the Harness Adapters report, in the order they happened, and the source of everything DM Bench shows of what happened in that Session. A Harness Conversation is the Harness's working memory: a Session points to it and uses it to let that Harness continue and, in a Catch-Up, to bring the Session Record up to date. We chose this because Claude Code's own file has an internal format that changes between versions and is deleted after 30 days by default, and because each Harness keeps its conversations in a format of its own (from research on the other harnesses, not re-checked), so a record that lived in one of them would be tied to that Harness. T3 Code and Orca do the same wherever they drive a harness without a terminal.
+DM Bench persists its own append-only, linear Session Record on the Host as the source of truth for every Session. Each Harness Conversation serves only as the Harness's working memory for continuation and Catch-Up. We chose this over reading Harness files directly because vendor formats are undocumented, differ per Harness, change between versions, and (for Claude Code) expire after 30 days by default.
 
 ## Considered Options
 
-- **The Harness's files are the record and DM Bench reads them**: rejected for the reasons above. Orca does this only for a harness running in a real terminal, which DM Bench rules out.
-- **A tree with branches inside one Session**, as Pi stores its conversations: rejected. The Session Record is one line, and a branch worth keeping is a new Session with its own copy.
+- **Read the Harness's own files as the record**: rejected because it ties DM Bench to volatile vendor formats. Orca does this only for terminal Harnesses, which DM Bench rules out.
+- **Branching tree inside one Session** (as Pi stores conversations): rejected to keep a single linear record; a branch worth keeping becomes a new Session.
 
 ## Consequences
 
-- No Session Item is removed from a Session Record. A rewind marks the later Session Items as rewound, where Orca deletes them.
-- When a Harness Conversation holds more than the Session Record (terminal use while DM Bench was idle, a stop in the middle of a Turn, an import), a Catch-Up brings the record up to date through the Harness Adapter, for a Harness whose adapter can read the history back. It never removes a Session Item; it may change one, including one DM Bench had already closed (Daniel, 26 December 2026; what it may change is in [issue #25](https://github.com/DanielMulec/DM_Bench/issues/25)). What identifies a Session Item is ADR 0023.
-- When a Harness Conversation is gone, the Session stays readable. How it continues is ADR 0013.
-- DM Bench assumes it is the only writer of a Harness Conversation while its Session uses it, and does not check this itself.
-- Deleting a Session deletes the Session Record and leaves the Harness's files alone.
-- Usage figures are not read from the Session Record alone: ADR 0026.
+- Session Items are never removed; a rewind marks later items rewound instead of deleting them (unlike Orca).
+- Deleting a Session removes the Session Record and leaves the Harness's own files alone.
+- DM Bench assumes it is the sole writer of an active Harness Conversation and does not guard against concurrent external writes.

@@ -1,3 +1,4 @@
+// Assumes DM Bench is the sole writer of an active Harness Conversation; no lock checks external writers (ADR 0004).
 import { Context, Effect, Layer, Option, PubSub, Semaphore, Stream } from "effect";
 import type { Scope } from "effect";
 

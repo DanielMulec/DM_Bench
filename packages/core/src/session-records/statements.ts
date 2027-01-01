@@ -275,6 +275,7 @@ export const recordStatements = (sql: Database["Service"]) => {
     return found.length > 0;
   });
 
+  // Removes DM Bench's Session Record only; the Harness's own conversation files stay untouched (ADR 0004).
   const removeWhole = Effect.fnUntraced(function* (sessionId: SessionId) {
     yield* sql`DELETE FROM receipts WHERE session_id = ${sessionId}`;
     yield* sql`DELETE FROM owed_work WHERE session_id = ${sessionId}`;

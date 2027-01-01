@@ -98,6 +98,8 @@ const configure = (file: string, db: DatabaseSync, isNew: boolean) =>
         db.exec("PRAGMA auto_vacuum = INCREMENTAL");
       }
       db.exec("PRAGMA journal_mode = WAL");
+      // Matches T3 Code and Orca (Daniel, 26 Dec 2026; #20): ADR 0025's two-mark guarantee covers
+      // DM Bench crashes, not power cuts or OS crashes where a missing handing_at mark can double-send.
       db.exec("PRAGMA synchronous = NORMAL");
       db.exec("PRAGMA checkpoint_fullfsync = ON");
       db.exec("PRAGMA foreign_keys = ON");

@@ -45,6 +45,7 @@ export const carryingOut = (
   kinds: ReadonlyMap<string, OwedWorkKind>,
   hostStartedAt: number,
 ) => {
+  // Increment before running so a crash during the final try does not grant an extra try on restart (ADR 0024).
   const countTheTryAhead = ({ id }: OwedRow, triesAtMost: number) =>
     sql<{ readonly tries: number; readonly piece: string }>`
       UPDATE owed_work SET tries = tries + 1, available_at = NULL

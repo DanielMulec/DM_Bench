@@ -1,15 +1,14 @@
-# DM Bench writes into a harness's own files by itself in two cases only
+# DM Bench writes into a Harness's own files by itself in two cases only
 
-A harness's own files steer that harness in the terminal as well, outside DM Bench. DM Bench writes into them by itself in two cases: a Session's title goes into the Harness Conversation, and a Project's folder is recorded as trusted in the harness before a Harness starts there, unless the user has switched that off. A harness's settings, MCP, hook, skill and plugin files change only as the direct result of something the user did in DM Bench that names the write. We chose this because DM Bench does what T3 Code and Orca do: both write their title into Claude Code's conversation, Orca records the trust by default, and T3 Code writes nothing into Claude Code's settings, hook and MCP files.
+A Harness's own files also steer that Harness in the terminal. DM Bench writes into them unprompted in only two cases, matching T3 Code and Orca: recording a Session's title in its Harness Conversation, and recording a Project's folder as trusted before starting a Harness there (unless switched off). Settings, MCP, hook, skill, and plugin files change only from a user action in DM Bench that names the write.
 
 ## Considered Options
 
-- **No write at all without an action of the user that names it, with a question of DM Bench's own before the first Harness starts in a folder**: worked as ADR 0015 and dropped on 25 December 2026. Neither app asks such a question. T3 Code asks nothing and writes no trust, so Claude Code does not use the folder's own allow rules there. Orca records the trust before Claude Code starts, after checking a switch the user can turn off for everything or for one project (`references/orca/src/main/claude/structured/launch/claude-structured-workspace-trust.ts:23-83`, read, not run). Daniel chose Orca's way.
-- **Installing what DM Bench needs into the harness's files by default**: rejected. Orca writes its status hooks and status line into `~/.claude/settings.json` without a question (`references/orca/src/shared/settings/default-global-settings.ts:264`, read, not run). T3 Code's docs say of the agents' MCP files that it "never changes those files" (`references/t3code/docs/user/tools.md:17-18`, read, not run), and a scout found no write by T3 Code into Claude Code's settings or hook files (not opened by us).
-- **Leaving the title out of the harness**: rejected. Both apps write the name they chose into Claude Code's saved conversation, so it also shows where the harness lists its conversations (`references/t3code/apps/server/src/orchestration-v2/Orchestrator.ts:6975-6990`, `references/orca/src/main/claude/conversation-naming/claude-conversation-naming.ts:295-304`, read, not run).
+- **No unprompted write, with a DM Bench prompt before the first start in a folder** (dropped ADR 0015): rejected. Neither app asks; T3 Code writes no trust at all, while Orca records trust by default with a global/per-Project opt-out.
+- **Installing hooks or status lines by default** (Orca): rejected. We do not modify a Harness's settings, MCP, or hook files behind the user's back.
+- **Omitting the title from the Harness**: rejected. Both apps write it so the name also appears in the Harness's own conversation list.
 
 ## Consequences
 
-- A repository cloned from someone else runs its hooks and MCP servers in DM Bench without a question, where Claude Code's terminal and Claude Code for Desktop ask first. Daniel was told this before he chose.
-- A feature another app builds by installing a hook or an MCP entry has to be built in DM Bench another way, such as from what the harness reports and from the options a Harness Conversation starts with.
-- What a harness writes itself, as it would in the terminal, is not a write by DM Bench: its conversation files, its caches and its file history.
+- Cloned repositories run their hooks and MCP servers in DM Bench without a prompt, unlike Claude Code in the terminal or desktop app.
+- Features other apps build by installing hooks or MCP entries must instead use Harness reports and start options.

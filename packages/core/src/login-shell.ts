@@ -29,6 +29,8 @@ const loginShellLimit = Duration.seconds(5);
 
 const renewedAfter = Duration.seconds(10);
 
+// Orca's baseline shell variables, merged with `PATH` into the Host even when the
+// login-shell-environment setting is off (ADR 0036).
 const takenWhereMissing = ["LANG", "LC_ALL", "LC_CTYPE", "SSH_AUTH_SOCK"] as const;
 
 const isFolder = (path: string): boolean => {
