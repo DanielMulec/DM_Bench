@@ -6,6 +6,9 @@ import { Atom } from "effect/reactivity";
 import { useId, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
+import { rankedCommands } from "../client.ts";
+import type { RankedCommands } from "../client.ts";
+
 // The menu opens while the message begins with `/` and its first word is still being typed
 // (#68): no whitespace yet, and no further slash, which a path has.
 const typedName = (draft: string): string | undefined => /^\/([^\s/]*)$/u.exec(draft)?.[1];
@@ -13,48 +16,6 @@ const typedName = (draft: string): string | undefined => /^\/([^\s/]*)$/u.exec(d
 const nothingToTell = Atom.make(null);
 
 const slashed = (name: string): string => `/${name}`;
-
-const namesOf = (command: SlashCommand): ReadonlyArray<string> =>
-  [command.name, ...command.otherNames].map((name) => name.toLowerCase());
-
-const matchRanks = { nameBegins: 0, nameHolds: 1, descriptionHolds: 2 } as const;
-
-type MatchRank = (typeof matchRanks)[keyof typeof matchRanks];
-
-// Names that begin with what was typed first, then names that contain it, then descriptions
-// that contain it, a command's other names counting as names (#68).
-const matchOf = (command: SlashCommand, typed: string): MatchRank | undefined => {
-  const names = namesOf(command);
-  if (names.some((name) => name.startsWith(typed))) {
-    return matchRanks.nameBegins;
-  }
-  if (names.some((name) => name.includes(typed))) {
-    return matchRanks.nameHolds;
-  }
-  return command.description.toLowerCase().includes(typed)
-    ? matchRanks.descriptionHolds
-    : undefined;
-};
-
-const matching = (
-  commands: ReadonlyArray<SlashCommand>,
-  typed: string,
-  byNameOnly: boolean,
-): { readonly listed: ReadonlyArray<SlashCommand>; readonly byName: boolean } => {
-  const lower = typed.toLowerCase();
-  const ranked = commands
-    .flatMap((command) => {
-      const match = matchOf(command, lower);
-      return match === undefined || (byNameOnly && match === matchRanks.descriptionHolds)
-        ? []
-        : [{ command, match }];
-    })
-    .toSorted((a, b) => a.match - b.match);
-  return {
-    listed: ranked.map(({ command }) => command),
-    byName: ranked.some(({ match }) => match !== matchRanks.descriptionHolds),
-  };
-};
 
 interface ChosenRow {
   readonly typed: string;
@@ -64,7 +25,7 @@ interface ChosenRow {
 const chosenElseFirstNameMatch = (
   chosen: ChosenRow | undefined,
   typed: string,
-  { listed, byName }: ReturnType<typeof matching>,
+  { listed, byName }: RankedCommands,
 ): number | undefined => {
   if (chosen?.typed === typed && chosen.place < listed.length) {
     return chosen.place;
@@ -168,8 +129,8 @@ export const useSlashMenu = ({
   readonly onDraft: (draft: string) => void;
   /**
    * Whether the typed name is a command DM Bench holds back: then the menu lists only the
-   * commands whose names match, and stays closed without one, so no other command is offered for
-   * it (#88).
+   * commands whose names contain it, and stays closed without one, so no other command is offered
+   * for it (#88).
    */
   readonly besideHeldBack: boolean;
   /** Mounted while the user has the menu open, also while there is no command to list in it. */
@@ -188,7 +149,9 @@ export const useSlashMenu = ({
     setChosen(undefined);
   }
   const matched =
-    typed === undefined ? { listed: [], byName: false } : matching(commands, typed, besideHeldBack);
+    typed === undefined
+      ? { listed: [], byName: false }
+      : rankedCommands(commands, typed, { besideHeldBack });
   const { listed } = matched;
   if (typed === undefined || (besideHeldBack && listed.length === 0)) {
     return { menu: null, field: { "aria-autocomplete": "list" }, onKeyDown: () => false };

@@ -484,14 +484,23 @@ describe("the menu of Slash Commands", () => {
     await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
   });
 
-  it("narrows as the name is typed: names that begin with it first, other names among them, then names that contain it, then descriptions, the first active, which Enter writes; with no match it says so, and Enter sends the message as typed, a name the menu does not hold, in the monospace font", async () => {
+  it("narrows as the name is typed: names that begin with it first, other names among them, then names that contain it, then names that hold its letters in order, then descriptions, the first active, which Enter writes; with no match it says so, and Enter sends the message as typed, a name the menu does not hold, in the monospace font", async () => {
     const { all, host, sessionId, window } = await sessionWithSlashCommands();
 
     await messageBoxIn(window).fill("/SET");
 
     await expect
-      .poll(() => menuRowsIn(all).names.slice(0, 3))
-      .toEqual(["/config", "/auto-mode-setup", "/goal"]);
+      .poll(() => menuRowsIn(all).names.slice(0, 8))
+      .toEqual([
+        "/config",
+        "/auto-mode-setup",
+        `/${foldersOwnCommand}`,
+        "/run-skill-generator",
+        "/security-review",
+        "/usage-credits",
+        "/list-agents",
+        "/goal",
+      ]);
     expect(menuRowsIn(all).active).toBe(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(messageBoxIn(window)).toHaveValue("/config ");
@@ -515,6 +524,40 @@ describe("the menu of Slash Commands", () => {
       )
       .toEqual(["/no-such-command-here"]);
     await expect.poll(() => fontOfBubble(all, "/no-such-command-here")).toContain("Mono");
+  });
+
+  it("puts the name that was typed first and active where the Harness lists a longer one before it, and Enter writes it; a name is also found with letters left out", async () => {
+    const { all, host, sessionId, window } = await sessionInWindow({
+      recording: slashCommands,
+      usersOwnCommands: ["review-all", "review"],
+    });
+    const told = await untilDeclared(host, sessionId());
+    const declared = told.declared.slashCommands.map(({ name }) => name);
+    expect(declared.slice(-2)).toEqual(["review-all", "review"]);
+
+    await messageBoxIn(window).fill("/rvw");
+    await expect
+      .poll(() => menuRowsIn(all))
+      .toEqual({
+        names: ["/ultrareview", "/security-review", "/review-all", "/review"],
+        active: 0,
+      });
+
+    await messageBoxIn(window).fill("/review");
+    await expect
+      .poll(() => {
+        const { active, names } = menuRowsIn(all);
+        return { active, first: names.slice(0, 4) };
+      })
+      .toEqual({
+        active: 0,
+        first: ["/review", "/review-all", "/ultrareview", "/security-review"],
+      });
+    await userEvent.keyboard("{Enter}");
+
+    await expect.element(messageBoxIn(window)).toHaveValue("/review ");
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    expect(userMessagesIn(await savedSession(host, sessionId()))).toEqual([]);
   });
 
   it("moves with the arrows, wrapping around; Enter and Tab each write /name and a space in place of the word, close the menu and send nothing; a click picks a row", async () => {
@@ -761,17 +804,20 @@ describe("the commands DM Bench holds back", () => {
     await expect.element(heldBackNoticeIn(withOwn.window, "new")).not.toBeInTheDocument();
   });
 
-  it("offers no command whose description alone holds the word of /clear, /new or /reset beside their notice, and keeps each in the message box on the arrow keys, Tab and Enter", async () => {
+  it("offers no command whose description alone holds the word of /clear, /new or /reset, or whose name only holds its letters in order, beside their notice, and keeps each in the message box on the arrow keys, Tab and Enter", async () => {
     const { all, host, sessionId, window } = await sessionInWindow({
       recording: slashCommands,
       usersOwnCommands: [
         { name: "wayfinder", description: "Plan a route until the destination is clear" },
         { name: "tidy", description: "Start a new branch and reset it to main" },
+        { name: "cloud-search", description: "Look through the logs" },
       ],
     });
     const told = await untilDeclared(host, sessionId());
     await messageBoxIn(window).fill("/wayf");
     await expect.poll(() => menuRowsIn(all).names).toEqual(["/wayfinder"]);
+    await messageBoxIn(window).fill("/clea");
+    await expect.poll(() => menuRowsIn(all).names).toContain("/cloud-search");
 
     for (const command of ["clear", "new", "reset"]) {
       expect(onlyDescriptionsHold(told.declared.slashCommands, command).length).toBeGreaterThan(0);

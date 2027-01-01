@@ -28,6 +28,8 @@ export type {
   ShownQueued,
   WhileTurnRuns,
 } from "./client/shown-queue.ts";
+export { rankedCommands } from "./client/ranked-commands.ts";
+export type { RankedCommands } from "./client/ranked-commands.ts";
 export type { WrittenMessage } from "./client/written-message.ts";
 export {
   isAllowedForSession,
