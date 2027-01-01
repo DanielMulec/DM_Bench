@@ -14,8 +14,9 @@ The stream that a Turn's start opens on a Harness Adapter stays open after the T
 
 - The Harness Contract's stream is per Session and outlives a Turn (ADR 0003). A Harness Adapter keeps its connection open until its stream ends, says which setting changes its stream can take, and holds its stream while work runs that the stream's end would kill.
 - To the Core each Session has its stream and it names no process; an adapter whose Harness serves several conversations from one process shares that process inside itself.
-- A Harness's memory is held for as long as the idle time says.
+- A Harness's memory is held for as long as the idle time says. On Daniel's Mac an idle Claude Code process held 145 to 220 MB, and each of its three MCP servers 4 to 8 MB (observed 29 December 2026 via `ps`, on three terminal processes).
 - What a running process read at its start stays in force until it ends: Claude Code's settings, MCP servers and program across an update, until a Turn with another Model after the program on disk changed, while no Background Task runs, as in T3 Code (`references/t3code/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts:16382-16393`, read, not run).
 - A message can meet a process that died while idle; it goes to a new process, a second time only when the first provably was never read (ADR 0025).
 - A title is written into a Harness Conversation through the process that holds it.
 - Quitting DM Bench ends every Harness, as in T3 Code. Orca hands some to a daemon of its own, which DM Bench does not have.
+- What it builds is in [Spec: Warm Harness processes](https://github.com/DanielMulec/DM_Bench/issues/88).

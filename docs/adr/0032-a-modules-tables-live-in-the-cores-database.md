@@ -12,4 +12,4 @@ A Module other than a Harness Adapter that keeps data on the Host keeps it in ta
 - A Harness Adapter is the exception. If one ever keeps data of its own on the Host, it gets a folder of its own under the Data Folder, in keeping with how strictly a Harness Adapter is kept apart (ADR 0031). Daniel confirmed this on 27 December 2026.
 - A Plugin's data stays in a folder of its own, outside the Core's database (ADR 0011).
 - How a Module's tables are named and how it hands migrations to the Core is decided when the first Module keeps tables.
-- A Module's tables are reached through the same part of the Core as every other table of the database (ADR 0028).
+- A Module's tables are reached through the same part of the Core as every other table of the database (ADR 0029).

@@ -53,7 +53,7 @@ _Avoid_: Contribution point, extension point, hook
 ### Host and Clients
 
 **Host**:
-The DM Bench program that runs the **Harnesses** and keeps the **Session Records**. The computer it runs on is its own machine, separate from every device a **Client** runs on.
+The DM Bench program that runs the **Harnesses** and keeps the **Session Records**. The computer it runs on is the Host machine.
 _Avoid_: Server, desktop
 
 **Data Folder**:
@@ -193,5 +193,5 @@ The built DM Bench in the Applications folder that a person works in.
 _Avoid_: Live install, release, production
 
 **Development Copy**:
-A DM Bench started from a checkout to try changes, with its own data.
+A DM Bench started from a checkout to try changes, with its own name and icon and, by default, its own data.
 _Avoid_: Dev build, dev instance

@@ -195,7 +195,7 @@ export default defineConfig({
       {
         // Effect marks its RPC, socket, HTTP, SQL, file system, Node runtime and atom modules
         // unstable, and @effect/atom-react with them. The connection (ADR 0008), the database
-        // part (ADR 0028), the Host program, the scripts that drive a real Harness, the
+        // part (ADR 0029), the Host program, the scripts that drive a real Harness, the
         // Client's atoms and the views that bind them to React (ADR 0012) use them by
         // decision, in these files only; any other file that wants them is added here on
         // purpose.

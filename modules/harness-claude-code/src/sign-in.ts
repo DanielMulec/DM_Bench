@@ -35,7 +35,8 @@ const isElsewhereThanAnthropic = (address: string): boolean => {
 };
 
 // Of a credential's variable it is asked only whether it holds anything, and of the base URL only
-// whether it is another address than Anthropic's own; neither value goes any further (ADR 0017).
+// whether it is another address than Anthropic's own; neither value goes any further (ADRs 0017
+// and 0036).
 export const signInVariablesIn = (
   environment: Readonly<Record<string, string | undefined>>,
 ): ReadonlySet<SignInVariable> => {

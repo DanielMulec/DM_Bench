@@ -4,7 +4,7 @@ For the agent whose Claude child shows a symptom, and for the agent briefing a F
 
 Run the plain brief first; add a text only for a symptom seen. Anthropic's Opus 5.6, Sonnet 5.6 and Fable 5.2 pages give the same migration advice (lines 13, 13, 217 of their copies); the Fable 5.2 `low`/`medium` entry is the exception. The texts themselves are verbatim in `references/snapshots/2026-12-30/claude-prompting/`; results and prices are Anthropic's measurements, not run here. Each entry names the snapshot file and line.
 
-Base folder: `references/snapshots/2026-12-30/claude-prompting/`. Short names below: `best-practices` = `build-with-claude_prompt-engineering_claude-prompting-best-practices.md`; `opus-5-5`, `sonnet-5-5`, `opus-5-6`, `sonnet-5-6`, `fable-5-2` = `build-with-claude_prompt-engineering_prompting-claude-<model>.md`; `effort` = `build-with-claude_effort.md`; `refusal-categories` = `build-with-claude_refusals-and-fallback_reference_categories.md`.
+Base folder: `references/snapshots/2026-12-30/claude-prompting/` (local-only, in the main checkout; from a worktree reach it via the main checkout's path). Short names below: `best-practices` = `build-with-claude_prompt-engineering_claude-prompting-best-practices.md`; `opus-5-5`, `sonnet-5-5`, `opus-5-6`, `sonnet-5-6`, `fable-5-2` = `build-with-claude_prompt-engineering_prompting-claude-<model>.md`; `effort` = `build-with-claude_effort.md`; `refusal-categories` = `build-with-claude_refusals-and-fallback_reference_categories.md`.
 
 ## Where a text goes
 
@@ -19,13 +19,13 @@ Base folder: `references/snapshots/2026-12-30/claude-prompting/`. Short names be
 
 - **Stopped before done:** check the report against the brief's done condition, then `subagent_resume` naming the open items (Opus 5.5 example user message, `opus-5-5:53`). Give up after two or three resumes and read the run.
 - **Refused** (`stop_reason: "refusal"`, with a category when returned; how pi shows it is not run): for `reasoning_extraction`, ask for what it did and found; for any other category (`cyber`, `cryptanalysis`, `bio`, `frontier_llm`, `general_harms`) or none, tell Daniel the refusal and category, stop that work, and go on only with work allowed on its own. The refused request stays unsent on every model. Benign work can be refused: on 5.6 `cryptanalysis` flags some unrelated math research, Sonnet 5.6 runs classifiers Sonnet 5.5 omits, and Opus 5.6 declines some biology Opus 5.5 answers (`refusal-categories:40,58,79-87`; `sonnet-5-6:258`; `sonnet-5-5:177`).
-- **Runs commands in parallel and loads the Mac:** add the sequential instruction `best-practices:510`.
+- **Runs commands in parallel and loads the Mac:** add `"Execute operations sequentially with brief pauses between each step to ensure stability."` (no place; `best-practices:510`).
 
 ## Opus 5.5
 
 - **Stops partway after a progress report:** resume as under Any model. For an agent running unattended on every launch, add Anthropic's paragraph for the end of the system prompt (`opus-5-5:53`). Price: somewhat more tool calls and output tokens; it carries on where it used to check in, so risky-step rules stay in the brief.
-- **A group of children should finish sooner:** add the one-sentence time signal to the system prompt (`opus-5-5:110`). Price: slightly less searching and verifying.
-- **Interface work looks generic:** name the default patterns to leave out (cream background, italic accent words, numbered "01/02/03" labels, monospace labels, pill buttons) and check what the next result uses instead; no fixed text (`opus-5-5:160`).
+- **A group of children should finish sooner:** add `"Time matters here: do not spend time that can be avoided, and the earlier a correct result is obtained, the better."` to the system prompt (`opus-5-5:110`). Price: slightly less searching and verifying.
+- **Interface work looks generic:** "Avoid a generic AI look" swaps one default style for another. Name the default patterns to leave out (cream background, italic accent words, numbered "01/02/03" labels, monospace labels, pill buttons) and check what the next result uses instead; no fixed text (`opus-5-5:160`).
 
 ## Sonnet 5.5
 
@@ -35,7 +35,7 @@ Base folder: `references/snapshots/2026-12-30/claude-prompting/`. Short names be
 - **Starts building when you wanted ideas:** add the "When the user asks for ideas..." system-prompt text (`sonnet-5-5:37`).
 - **Reports a change done without running a check** (`low`): add the run-a-real-check system-prompt text (`sonnet-5-5:156`). Price: slightly higher cost per task.
 - **Answers from training knowledge where a search would catch changes:** remove wording such as "minimize tool calls", then add the search-check system-prompt text (`sonnet-5-5:133`).
-- **Ignores a `subagent_steer` message or calls it injected text:** how pi places a steer is not run here. Steer this model rarely, and confirm the message was yours when it asks (`sonnet-5-5:145`).
+- **Ignores a `subagent_steer` message or calls it injected text:** it can take text that arrives right after tool results for a prompt injection (how pi places a steer is not run here). Steer this model rarely, and confirm the message was yours when it asks (`sonnet-5-5:145`).
 
 ## Opus 5.6
 
@@ -52,9 +52,9 @@ Base folder: `references/snapshots/2026-12-30/claude-prompting/`. Short names be
 - **Makes changes or sends messages nobody asked for:** put the "Make the smallest change..." paragraph directly after the previous text (`sonnet-5-6:94`). Result: much fewer unwanted changes/messages on office tasks, less so on coding; sometimes skips a small fix you wanted and did not name.
 - **Research runs through search after search**, mostly at `max`, until context overflow: lower the level or add the "Search results are long..." system-prompt text (`sonnet-5-6:112`). Result: no overflow errors, 30%+ fewer web calls and input tokens.
 - **Research gives up too early on a hard answer:** raise the level; remove any time limit from the agent file and brief (`sonnet-5-6:112`).
-- **The report leaves out important details:** add the "When you report on your work..." end-of-system-prompt text (`sonnet-5-6:167`). Result: fewer omitted key facts; price: reports about 20–25% longer.
+- **The report leaves out important details:** add the "When you report on your work..." end-of-system-prompt text (`sonnet-5-6:167`). Result on office tasks: fewer omitted key facts; price: reports about 20–25% longer.
 - **Repeats actions after an interruption or relaunch:** Anthropic's memory text is measured with a memory tool and names no place; here the output file is that memory (`docs/agents/briefs.md`, "State on disk"), and the text with the output file in place of memory is not run here (`sonnet-5-6:177`). Result: finished more interrupted tasks correctly; price: about 8% more requests, notes more often out of date.
-- **Pauses between actions while driving an app** (helps only when the app responds at once and one tool call returns a screenshot after each action): add the "Put every action you can predict into one call." text to the prompt (`sonnet-5-6:126`). Result: nearly no pauses on basic simulated office tasks; leave it out for slow screens.
+- **Pauses between actions while driving an app** (helps only when the app responds at once and one tool call returns a screenshot after each action): add the "Put every action you can predict into one call." text to the prompt (`sonnet-5-6:126`). Result: nearly no pauses on basic simulated office tasks; leave it out when screens load slowly or each action has to be checked.
 - **A reply comes back empty:** thinking counts toward output limit, so lower the level; at `max` it can use the limit, and at `high`/`xhigh` long coding occasionally reaches it (`sonnet-5-6:42`; remedy on `effort:337`).
 - **A very long run ends without a final message** (context filled): Anthropic's remedy is harness compaction; how pi compacts a child is not run here. From the launching side, split the task and have results written to the output file as they settle (`sonnet-5-6:187`).
 

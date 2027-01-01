@@ -19,4 +19,13 @@ DeepSeek has published no guide on wording a prompt or brief for `deepseek-flash
 
 ## Sources
 
-Fetched 29 December 2026: local copies and their URLs are under `references/snapshots/2026-12-29/deepseek-prompting/`.
+Fetched 29 December 2026; local copies in `references/snapshots/2026-12-29/deepseek-prompting/` (local-only, in the main checkout).
+
+- Thinking Mode (effort, sampling, `reasoning_content`): https://api-docs.deepseek.com/guides/thinking_mode
+- Tool Calls (mid-conversation system messages): https://api-docs.deepseek.com/guides/tool_calls
+- List Models (`system_prompt_update` per model): https://api-docs.deepseek.com/api/list-models
+- JSON Output: https://api-docs.deepseek.com/guides/json_mode
+- Context Caching: https://api-docs.deepseek.com/guides/kv_cache
+- Models & Pricing (what `deepseek-flash` is): https://api-docs.deepseek.com/quick_start/pricing
+- Model card, recommended sampling: https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214
+- Numeric effort (1 to 100): https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214/blob/main/encoding/README.md
