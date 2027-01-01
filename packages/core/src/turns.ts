@@ -264,17 +264,15 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
       : Effect.map(run.sessionHere, (here) => here && !stopping && turn.end === null),
   );
 
-  const captureBefore = capturingOnce(
-    (earlier) => snapshots.captureFirst(place, turnHere, earlier),
-    (taken) =>
-      saving.withPermit(
-        Effect.sync(() => {
-          if (Option.isSome(taken)) {
-            turn = { ...turn, snapshots: new TurnSnapshots({ before: taken.value, after: null }) };
-            turnChanged = true;
-          }
-        }),
-      ),
+  const captureBefore = capturingOnce(snapshots.captureFirst(place, turnHere), (taken) =>
+    saving.withPermit(
+      Effect.sync(() => {
+        if (Option.isSome(taken)) {
+          turn = { ...turn, snapshots: new TurnSnapshots({ before: taken.value, after: null }) };
+          turnChanged = true;
+        }
+      }),
+    ),
   );
 
   const inMode = (permissionMode: PermissionMode | null) => ({

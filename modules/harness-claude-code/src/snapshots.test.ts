@@ -2131,6 +2131,106 @@ describe("the Snapshot before a Session's next Turn", () => {
     }),
   );
 
+  for (const { does, looks, reason } of [
+    { does: "fails", looks: `echo "error: broken" >&2; exit 1`, reason: "failed" },
+    { does: "prints what is no answer", looks: `echo broken; exit 0`, reason: "failed" },
+    { does: "does not end in 5 seconds", looks: `exec sleep 600`, reason: "timedOut" },
+  ] as const) {
+    it.effect(
+      `is none where the look for the ref of the one after the Turn before ${does}, and no new one that holds what was written between the two`,
+      () =>
+        Effect.gen(function* () {
+          const folder = yield* repository(committed);
+          const git = [
+            `case " $* " in *" --points-at="*) echo >> "$folder/called"; ${looks};; esac`,
+            `exec "$realGit" "$@"`,
+          ].join("\n");
+
+          const { handedEarly, second } = yield* withGit(git, (wrapper) =>
+            Effect.gen(function* () {
+              const session = yield* twoTurnsOn(folder, replayRecording(secondTurn));
+              const { client, dataFolder, sessionId } = session;
+              yield* session.handOver("first");
+              yield* session.untilTurnEnded(1);
+              yield* untilAfterSnapshot(session.follower);
+              writeFileSync(join(folder, "between.txt"), "between the Turns\n");
+              const [, text = ""] = recordedMessages(secondTurn);
+              const itemId = SessionItemId.make(randomUUID());
+              yield* client.SendMessage({ sessionId, itemId, text });
+              while (callsNotedIn(wrapper) === 0) {
+                yield* client.DescribeHost();
+              }
+              let early = false;
+              if (reason === "timedOut") {
+                yield* TestClock.adjust("4900 millis");
+                yield* client.DescribeHost();
+                early = isHandedOver(dataFolder, itemId);
+                yield* TestClock.adjust("100 millis");
+              }
+              yield* untilHandedOver(client, dataFolder, itemId);
+              yield* session.untilTurnEnded(2);
+              return { handedEarly: early, second: session.turns()[1] };
+            }).pipe(Effect.scoped),
+          );
+
+          assert.isFalse(handedEarly);
+          assert.strictEqual(second?.end?.reason, "completed");
+          assert.deepStrictEqual(second?.snapshots?.before, new NoSnapshot({ reason }));
+          assert.strictEqual(ownFirstRefsOf(folder, second), 0);
+          assert.isNull(second?.changes ?? null);
+        }),
+    );
+  }
+
+  for (const by of ["the user's Stop", "the Host's stop"] as const) {
+    it.effect(
+      `is not looked for once ${by} reaches the Turn, which ends the \`git\` that looks, with no time passing`,
+      () =>
+        Effect.gen(function* () {
+          const folder = yield* repository(committed);
+          const holdingGit = [
+            `case " $* " in *" --points-at="*) echo $$ > "$folder/told"; read go < "$folder/go";; esac`,
+            `exec "$realGit" "$@"`,
+          ].join("\n");
+
+          const { stoppedAfter, turns } = yield* withGit(holdingGit, (wrapper) =>
+            Effect.gen(function* () {
+              const gate = yield* gateIn(wrapper);
+              const run = yield* Scope.make();
+              const session = yield* twoTurnsOn(folder, replayRecording(secondTurn)).pipe(
+                Scope.provide(run),
+              );
+              const { client, follower, sessionId } = session;
+              yield* session.handOver("first");
+              yield* session.untilTurnEnded(1);
+              yield* untilAfterSnapshot(follower);
+              yield* session.send("second");
+              yield* gate.told;
+              const from = yield* Clock.currentTimeMillis;
+              if (by === "the user's Stop") {
+                yield* client.StopTurn({ sessionId });
+                while ((session.turns()[1]?.end ?? null) === null) {
+                  yield* follower.next;
+                }
+              }
+              yield* Scope.close(run, Exit.void);
+              const passed = (yield* Clock.currentTimeMillis) - from;
+              return { stoppedAfter: passed, turns: session.turns() };
+            }),
+          );
+
+          assert.strictEqual(stoppedAfter, 0);
+          assert.isFalse(hostRunsGit());
+          assert.strictEqual(
+            turns[1]?.end?.reason,
+            by === "the user's Stop" ? "interrupted" : undefined,
+          );
+          assert.isNull(turns[1]?.snapshots ?? null);
+          assert.strictEqual(ownFirstRefsOf(folder, turns[1]), 0);
+        }),
+    );
+  }
+
   it.effect(
     "is not waited for once the user stops the Turn, and the Turn before keeps its Snapshot and its list all the same",
     () =>
@@ -2400,6 +2500,128 @@ describe("the Snapshots of a Turn the Harness started and of a deleted Session",
             [2, "Reply with the single word meanwhile.", 1, 1, 0],
             [3, "command", 1, 1, 0],
           ]),
+        );
+      }),
+  );
+
+  const whileAWakeTurnWaits = Effect.fnUntraced(function* (
+    meanwhileDoes: (waiting: {
+      readonly endClaudeCode: Effect.Effect<unknown>;
+      readonly follower: Follower;
+      readonly goOn: Effect.Effect<void>;
+      readonly soFar: () => ReadonlyArray<Turn>;
+    }) => Effect.Effect<void>,
+  ) {
+    const folder = yield* repository(committed);
+    const holdingGit = [
+      `case " $* " in *" update-ref "*)`,
+      `  if [ -e "$folder/second" ] && [ ! -e "$folder/held" ]; then : > "$folder/held"; echo $$ > "$folder/told"; read go < "$folder/go"; fi`,
+      `  if [ -e "$folder/first" ]; then : > "$folder/second"; fi`,
+      `  : > "$folder/first";;`,
+      `esac`,
+      `exec "$realGit" "$@"`,
+    ].join("\n");
+    const claudeCodeEnds = yield* Deferred.make<void>();
+    const playback = replayRecording(backgroundCommand);
+    const ending: AgentSdk = {
+      ...playback,
+      query: (params) =>
+        Effect.map(playback.query(params), (running) => ({
+          ...running,
+          messages: running.messages.pipe(Stream.interruptWhen(Deferred.await(claudeCodeEnds))),
+        })),
+    };
+
+    return yield* withGit(holdingGit, (wrapper) =>
+      Effect.gen(function* () {
+        const gate = yield* gateIn(wrapper);
+        const dataFolder = yield* throwawayFolder("dm-bench-snapshot-data-");
+        const client = yield* connect(yield* hostOn(dataFolder, ending));
+        const sessionId = yield* startSession(client, backgroundCommand, folder);
+        const follower = yield* follow(client, sessionId);
+        const [startsTheCommand = "", meanwhile = ""] = recordedMessages(backgroundCommand);
+        const soFar = () => [...turnsIn(follower.updates).values()];
+        yield* sendWaitingForSnapshot(client, sessionId, folder, startsTheCommand);
+        yield* playUntil(follower, () => (soFar()[0]?.end ?? null) !== null);
+        yield* untilRefsAre(client, folder, 2);
+        yield* sendUntilHandedOver(client, sessionId, dataFolder, meanwhile);
+        yield* playUntil(follower, () => soFar().length >= 3);
+        yield* gate.told;
+        yield* meanwhileDoes({
+          endClaudeCode: Deferred.succeed(claudeCodeEnds, undefined),
+          follower,
+          goOn: gate.goOn,
+          soFar,
+        });
+        while ((soFar()[1]?.snapshots?.after ?? null) === null) {
+          yield* follower.next;
+        }
+        return { items: follower.updates.flatMap(({ items }) => items), turns: soFar() };
+      }).pipe(Effect.scoped),
+    );
+  });
+
+  it.effect(
+    "a Turn Claude Code started by itself that waits for the Turn before's second Snapshot ends with Claude Code's stream, without a Snapshot, and the Turn before keeps its own all the same",
+    () =>
+      Effect.gen(function* () {
+        let whileHeld: ReadonlyArray<Turn> = [];
+        const { turns } = yield* whileAWakeTurnWaits(
+          Effect.fnUntraced(function* ({ endClaudeCode, follower, goOn, soFar }) {
+            yield* endClaudeCode;
+            while ((soFar()[2]?.end ?? null) === null) {
+              yield* follower.next;
+            }
+            whileHeld = soFar();
+            yield* goOn;
+          }),
+        );
+
+        assert.isNotNull(whileHeld[2]?.harnessStarted ?? null);
+        assert.isNull(whileHeld[1]?.snapshots?.after ?? null);
+        assert.strictEqual(whileHeld[2]?.end?.reason, "failed");
+        assert.isNull(turns[2]?.snapshots ?? null);
+        assert.strictEqual(turns[1]?.snapshots?.after?._tag, "SnapshotTaken");
+      }),
+  );
+
+  it.effect(
+    "a Turn Claude Code started by itself loses nothing of what Claude Code reports while it waits for the Turn before's second Snapshot, at which it then begins",
+    () =>
+      Effect.gen(function* () {
+        let whileHeld: ReadonlyArray<Turn> = [];
+        const { items, turns } = yield* whileAWakeTurnWaits(
+          Effect.fnUntraced(function* ({ follower, goOn, soFar }) {
+            yield* TestClock.adjust("30 seconds");
+            yield* follower.takeWaiting;
+            whileHeld = soFar();
+            yield* goOn;
+            while ((soFar()[2]?.end ?? null) === null) {
+              yield* follower.next;
+            }
+          }),
+        );
+
+        const woken = turns[2];
+        const answers = new Map(
+          items.flatMap(({ closing, content, id, turnId }) =>
+            turnId === woken?.id && content._tag === "AnswerText"
+              ? [[id, [content.text, closing]]]
+              : [],
+          ),
+        );
+        assert.isNull(whileHeld[2]?.end ?? null);
+        assert.strictEqual(woken?.end?.reason, "completed");
+        assert.strictEqual(woken?.snapshots?.before._tag, "SnapshotTaken");
+        assert.deepStrictEqual(woken?.snapshots?.before, turns[1]?.snapshots?.after);
+        assert.deepStrictEqual(
+          [...answers.values()],
+          [
+            [
+              "The background `sleep 8` finished with exit code 0. Nothing else is pending.",
+              "completed",
+            ],
+          ],
         );
       }),
   );

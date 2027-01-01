@@ -18,6 +18,7 @@ import { takingMessageReports } from "./message-reports.ts";
 import type { SavingStartNeverRead } from "./message-reports.ts";
 import { stoppedBeforeTheHarness, takingTurnEnds } from "./turn-ends.ts";
 import { takeTheMode } from "./taken-mode.ts";
+import { readingReports } from "./reading-reports.ts";
 import { closeOpenTasks, taskOfSubagent } from "./stream-tasks.ts";
 import {
   giveTurn,
@@ -84,8 +85,14 @@ export interface StreamRun {
   /** Follows the end of a Turn on the stream, once it is saved. Run under the permit of `taking`. */
   readonly turnSaved: Effect.Effect<void>;
   readonly hostStops: () => boolean;
-  /** Notes the Turn's first Snapshot, once the second one owed of the Session's Turn before is settled. */
-  readonly captureBefore: (turn: StreamTurn) => Effect.Effect<void>;
+  /**
+   * Notes the Turn's first Snapshot, once the second one owed of the Session's Turn before is settled.
+   * The Turn goes on without one where a stop of it, or `reportsOver`, comes before that.
+   */
+  readonly captureBefore: (
+    turn: StreamTurn,
+    reportsOver?: Effect.Effect<void>,
+  ) => Effect.Effect<void>;
   /**
    * Hands the Turn whose first message the Harness never read to a new stream, unless the user
    * stopped it, the Session is being deleted or the Host stops; whether it did. Run under the
@@ -166,7 +173,7 @@ export const runStream = (
         ),
         (started) =>
           started
-            ? Effect.suspend(() => captureBefore(stream.turn))
+            ? Effect.suspend(() => captureBefore(stream.turn, over))
             : Effect.logInfo("The Turn the Harness started by itself was passed over."),
       );
     const savedWithItsEnd = (turn: StreamTurn, taken: Effect.Effect<void>) =>
@@ -192,6 +199,7 @@ export const runStream = (
       }
     });
     const adapterOpened = yield* Deferred.make<void>();
+    const { over, reading } = readingReports();
     const givesTheInputs = givingTheInputs(stream, {
       whileTaking,
       handsOver,
@@ -314,7 +322,7 @@ export const runStream = (
         stream.takesTurn = harnessStream.takesTurn;
         leaveTheList(stream.turn.first === null ? [] : [stream.turn.first.owed]);
         Deferred.doneUnsafe(adapterOpened, Effect.void);
-        return harnessStream.reports;
+        return reading(harnessStream.reports);
       }),
     );
     const opened = Stream.suspend(() => {

@@ -79,6 +79,22 @@ const secondStanding = Effect.fnUntraced(function* (ofTurn: PlaceOfTurn) {
   return Option.map(standing, (commit) => new SnapshotTaken({ commit }));
 });
 
+export const earlierHeld = (ofTurn: PlaceOfTurn, earlier: SnapshotTaken) =>
+  isHeldByARef(ofTurn, earlier.commit).pipe(
+    Effect.map((held): SnapshotOutcome | null => (held ? earlier : null)),
+    Effect.catch((error) => Effect.as(logFailure(error), noSnapshotFor(error))),
+    Effect.timeoutOrElse({
+      duration: firstWaitsAtMost,
+      orElse: () =>
+        Effect.as(
+          Effect.logWarning("The Snapshot after the Turn before was not looked up in time.", {
+            folder: ofTurn.folder,
+          }),
+          new NoSnapshot({ reason: "timedOut" }),
+        ),
+    }),
+  );
+
 export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
   const inOrder = new Map<string, Semaphore.Semaphore>();
   const pauses = makeFirstSnapshotPauses();
@@ -113,12 +129,8 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
   const captureFirst = Effect.fnUntraced(function* (
     ofTurn: PlaceOfTurn,
     wanted: Effect.Effect<boolean>,
-    earlier: SnapshotTaken | null,
   ) {
     const place: SnapshotPlace = { ...ofTurn, side: "before" };
-    if (earlier !== null && (yield* isHeldByARef(place, earlier.commit))) {
-      return Option.some<SnapshotOutcome>(earlier);
-    }
     const physical = physicalPathOf(place.folder);
     if (!pauses.mayTry(physical, yield* Clock.currentTimeMillis)) {
       yield* Effect.logInfo("No first Snapshot tried: the folder's last ones timed out.", {

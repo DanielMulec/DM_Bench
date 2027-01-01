@@ -12,7 +12,7 @@ import type {
 } from "./shapes.ts";
 import { isHeldByARef } from "./snapshots/capture.ts";
 import type { PlaceOfTurn } from "./snapshots/capture.ts";
-import { makeCaptures } from "./snapshots/captures.ts";
+import { earlierHeld, makeCaptures } from "./snapshots/captures.ts";
 import type { SnapshotNotTaken } from "./snapshots/captures.ts";
 import type { GitFailed } from "./snapshots/git.ts";
 import { linesBetween } from "./snapshots/lines.ts";
@@ -39,9 +39,9 @@ export interface TurnOfFolder {
 // The objects of a Snapshot whose ref is gone stay until Git's own cleanup
 // (https://git-scm.com/docs/git-gc); the Snapshot counts as gone with its ref (#63).
 const bothStillThere = ({ after, before, ...turn }: TurnOfFolder) =>
-  Effect.map(
-    Effect.all([isHeldByARef(turn, before.commit), isHeldByARef(turn, after.commit)]),
-    ([first, second]) => first && second,
+  Effect.all([isHeldByARef(turn, before.commit), isHeldByARef(turn, after.commit)]).pipe(
+    Effect.map(([first, second]) => first && second),
+    Effect.orElseSucceed(() => false),
   );
 
 const linesOfTurn = (turn: TurnOfFolder, changes: TurnChanges) =>
@@ -62,14 +62,21 @@ export class Snapshots extends Context.Service<
   Snapshots,
   {
     /**
-     * The Snapshot before a Turn: `earlier` while a ref holds it, else a capture, or why there is none;
-     * none once `wanted`, asked under the folder's permit, no longer holds. A capture not done in 5
-     * seconds goes on without a ref, for a minute at most, and the Turn has none. A failure is logged.
+     * `earlier`, the Snapshot after the Turn before, while a ref holds it, else null. Where that is not
+     * told within 5 seconds, why the next Turn has none: a capture would hide what changed since.
+     */
+    readonly earlierHeld: (
+      turn: PlaceOfTurn,
+      earlier: SnapshotTaken,
+    ) => Effect.Effect<SnapshotOutcome | null>;
+    /**
+     * Captures the Snapshot before a Turn, or tells why there is none; none once `wanted`, asked under
+     * the folder's permit, no longer holds. A capture not done in 5 seconds goes on without a ref, for
+     * a minute at most, and the Turn has none. A failure is logged.
      */
     readonly captureFirst: (
       turn: PlaceOfTurn,
       wanted: Effect.Effect<boolean>,
-      earlier: SnapshotTaken | null,
     ) => Effect.Effect<Option.Option<SnapshotOutcome>>;
     /**
      * As `captureFirst`, after a Turn and within a minute, with `keep` run as the Snapshot's ref stands.
@@ -127,6 +134,7 @@ export class Snapshots extends Context.Service<
         const captures = makeCaptures(join(resolve(dataFolder), snapshotIndexFolder), background);
         return Snapshots.of({
           ...captures,
+          earlierHeld,
           changesBetween: (folder, before, after) =>
             Effect.flatMap(folderOfItsRepository(folder), (found) =>
               changesBetween(

@@ -53,7 +53,10 @@ const isAwaited = (snapshots: TurnSnapshots | undefined) =>
 // T3 Code starts no turn while the capture after the one before is still owed, however long that
 // takes, and its limit of 5 seconds is that of a capture before a turn alone (#121).
 export const capturingBefore = (state: SendingState, sessionId: SessionId, folder: string) =>
-  Effect.fnUntraced(function* ({ started, stopAsked }: StreamTurn) {
+  Effect.fnUntraced(function* (
+    { started, stopAsked }: StreamTurn,
+    reportsOver: Effect.Effect<void> = Effect.never,
+  ) {
     const ofTheTurnBefore = Effect.map(
       state.records.snapshotsOfTurnBefore(sessionId, started.id, folder),
       Option.getOrUndefined,
@@ -62,7 +65,7 @@ export const capturingBefore = (state: SendingState, sessionId: SessionId, folde
     if (isAwaited(earlier)) {
       const goesOn = yield* Effect.raceFirst(
         Effect.as(onceSettled(state, sessionId), true),
-        Effect.as(Deferred.await(stopAsked), false),
+        Effect.as(Effect.raceFirst(Deferred.await(stopAsked), reportsOver), false),
       );
       if (!goesOn) {
         return;
@@ -70,7 +73,16 @@ export const capturingBefore = (state: SendingState, sessionId: SessionId, folde
       earlier = yield* ofTheTurnBefore;
     }
     const after = earlier?.after ?? null;
-    yield* started.captureBefore(after?._tag === "SnapshotTaken" ? after : null);
+    const known =
+      after?._tag === "SnapshotTaken"
+        ? yield* Effect.raceFirst(
+            state.snapshots.earlierHeld({ folder, sessionId, turnId: started.id }, after),
+            Effect.as(Deferred.await(stopAsked), "stopped" as const),
+          )
+        : null;
+    if (known !== "stopped") {
+      yield* started.captureBefore(known);
+    }
   });
 
 const takenBefore = (

@@ -191,16 +191,23 @@ export const commitAtRef = (
 export const isHeldByARef = (
   { folder, sessionId }: Omit<PlaceOfTurn, "turnId">,
   commit: string,
-): Effect.Effect<boolean> =>
-  git(folder, [
+): Effect.Effect<boolean, GitFailed> => {
+  const listing = [
     "for-each-ref",
     "--count=1",
+    "--format=%(objectname)",
     `--points-at=${commit}`,
     refsOfSession(sessionId),
-  ]).pipe(
-    Effect.map((listed) => listed !== ""),
-    Effect.orElseSucceed(() => false),
+  ];
+  return git(folder, listing).pipe(
+    whereNoRepository(folder, ""),
+    Effect.flatMap((listed) =>
+      listed === "" || listed === `${commit}\n`
+        ? Effect.succeed(listed !== "")
+        : Effect.fail(unreadable(listing, listed)),
+    ),
   );
+};
 
 export const dropRefAt = (place: SnapshotPlace, commit: string) =>
   Effect.asVoid(git(place.folder, ["update-ref", "--no-deref", "-d", refOf(place), commit]));
