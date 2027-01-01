@@ -54,7 +54,6 @@ export const Head = ({
   </h2>
 );
 
-// Stop on the card is a deviation from Variant A that #10 approved.
 export const Frame = ({
   answers,
   besideStop,

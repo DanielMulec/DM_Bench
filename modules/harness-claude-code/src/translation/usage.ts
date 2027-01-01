@@ -49,7 +49,6 @@ const sumOf = (tokens: ModelTokens): number =>
   tokens.cacheReadInputTokens +
   tokens.cacheCreationInputTokens;
 
-// `modelUsage` counts from the conversation's start (ADR 0026).
 export const usageOf = (
   message: ResultMessage,
   carriesEarlierWork: boolean,
