@@ -1942,6 +1942,31 @@ describe("the Snapshot before a Session's next Turn", () => {
       }),
   );
 
+  it.effect(
+    "has a change of branch between the two Turns replayed onto it, which neither lists",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        gitIn(folder, "branch", "other");
+        const session = yield* twoTurnsOn(folder, replayRecording(secondTurn));
+        yield* session.handOver("first");
+        writeFileSync(join(folder, "first.txt"), "by the first Turn\n");
+        gitIn(folder, "add", "--all");
+        gitIn(folder, "commit", "--quiet", "--message", "The first Turn's");
+        yield* session.untilTurnEnded(1);
+        yield* untilAfterSnapshot(session.follower);
+        gitIn(folder, "switch", "--quiet", "other");
+        yield* session.handOver("second");
+        writeFileSync(join(folder, "n.txt"), "by the Turn\n");
+        yield* session.untilTurnEnded(2);
+        yield* untilAfterSnapshot(session.follower);
+
+        const [first, second] = session.turns();
+        assert.deepStrictEqual(listOf(first), [["first.txt", "new", 1, 0]]);
+        assert.deepStrictEqual(listOf(second), [["n.txt", "new", 1, 0]]);
+      }),
+  );
+
   it.effect("is a new one where the ref of the one after the Turn before was removed by hand", () =>
     Effect.gen(function* () {
       const folder = yield* repository(committed);

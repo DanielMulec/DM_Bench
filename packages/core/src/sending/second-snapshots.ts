@@ -123,7 +123,7 @@ const captureFromRecord = Effect.fnUntraced(function* (
   }
   const captured: Option.Option<SnapshotOutcome> = Option.isSome(taken)
     ? taken
-    : yield* snapshots.captureSecond(place, stillThere, keepCaptured);
+    : yield* snapshots.captureSecond(place, before, stillThere, keepCaptured);
   if (Option.isNone(captured)) {
     return;
   }

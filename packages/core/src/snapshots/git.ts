@@ -88,6 +88,7 @@ const environment = (run: GitRun) => ({
   GIT_COMMITTER_EMAIL: benchIdentity.email,
   GIT_TERMINAL_PROMPT: "0",
   ...(run.index === undefined ? null : { GIT_INDEX_FILE: run.index }),
+  ...(run.committedAt === undefined ? null : { GIT_COMMITTER_DATE: `${run.committedAt} +0000` }),
   ...(run.config === undefined ? null : settingsInEnvironment(run.config)),
 });
 
@@ -103,6 +104,8 @@ export interface GitRun {
   readonly input?: string;
   /** Settings for this run alone, each a key and its value, beside the ones every run has. */
   readonly config?: ReadonlyArray<readonly [string, string]>;
+  /** When a commit it makes counts as made, in seconds since 1970. */
+  readonly committedAt?: string;
 }
 
 export interface Printed {
@@ -252,3 +255,44 @@ export const commitsListed = Effect.fnUntraced(function* (
     ? new Map(rows.map(([commit = "", ...parents]) => [commit, parents]))
     : yield* unreadable(listing, printed);
 });
+
+const objectIdOf = (args: ReadonlyArray<string>, printed: string) => {
+  const id = printed.endsWith("\n") ? printed.slice(0, -1) : printed;
+  return isObjectId(id) ? Effect.succeed(id) : Effect.fail(unreadable(args, printed));
+};
+
+export const objectIdPrinted = (folder: string, args: ReadonlyArray<string>, run: GitRun = {}) =>
+  Effect.flatMap(git(folder, args, run), (printed) => objectIdOf(args, printed));
+
+// `rev-parse --verify --quiet` ends with 1 and says nothing where a name stands for no commit
+// (https://git-scm.com/docs/git-rev-parse); any other failure tells nothing of the name.
+export const commitNamed = (folder: string, name: string) =>
+  objectIdPrinted(folder, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (failed) => failed.code === 1 && failed.stderr === "",
+      () => Effect.succeedNone,
+    ),
+  );
+
+export interface CommitToMake {
+  readonly tree: string;
+  readonly parents: ReadonlyArray<string>;
+  readonly message: string;
+  /** In seconds since 1970, where it is not to count as made now. */
+  readonly madeAt?: string;
+}
+
+export const treeCommitted = (folder: string, { madeAt, message, parents, tree }: CommitToMake) =>
+  objectIdPrinted(
+    folder,
+    [
+      "commit-tree",
+      "--no-gpg-sign",
+      ...parents.flatMap((parent) => ["-p", parent]),
+      "-m",
+      message,
+      tree,
+    ],
+    madeAt === undefined ? {} : { committedAt: madeAt },
+  );

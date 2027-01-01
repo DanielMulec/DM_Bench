@@ -1,18 +1,11 @@
 import { Array as Arr, Duration, Effect } from "effect";
 
-import {
-  commitsListed,
-  git,
-  gitReadingAtMost,
-  isObjectId,
-  recordsOf,
-  textIn,
-  unreadable,
-} from "./git.ts";
+import { commitsListed, gitReadingAtMost, recordsOf, textIn } from "./git.ts";
 import type { GitFailed } from "./git.ts";
+import { movesLogged, movesOfHeadRead } from "./ref-moves.ts";
+import type { LoggedMove } from "./ref-moves.ts";
 
-// The limits of the spec (#115), which are T3 Code's.
-const movesOfHeadRead = 512;
+// The limit of the spec (#115), which is T3 Code's.
 const readingHeadsLogTakesAtMost = Duration.seconds(1);
 
 const commitsAskedForAtOnce = 256;
@@ -25,11 +18,6 @@ export interface MovedHead {
 }
 
 type ParentsByCommit = ReadonlyMap<string, ReadonlyArray<string>>;
-
-interface LoggedMove {
-  readonly commit: string;
-  readonly reason: string;
-}
 
 // Git notes why it moved a ref as `<command> <arguments> (<step>): <what it did>`
 // (https://git-scm.com/docs/git-reflog). A reason not known here counts as making the commit.
@@ -61,33 +49,12 @@ const none: ReadonlySet<string> = new Set();
 const gainedSince = (folder: string, { from, since, to }: MovedHead) =>
   commitsListed(folder, ["--parents", `--max-age=${since}`, `${from}..${to}`, "--"]);
 
-const movesLogged = Effect.fnUntraced(function* (
+const movesSince = (
   folder: string,
   { since }: MovedHead,
   which: ReadonlyArray<string>,
-  refs: ReadonlyArray<string> = [],
-) {
-  const onlyMovesSince = `--max-age=${since}`;
-  const args = [
-    "log",
-    "--walk-reflogs",
-    "--no-show-signature",
-    onlyMovesSince,
-    "--format=%H%x00%gs",
-    ...which,
-  ];
-  const input = refs.map((ref) => `${ref}\n`).join("");
-  const printed = yield* git(folder, args, { input });
-  const moves: Array<LoggedMove> = [];
-  for (const line of yield* recordsOf(args, printed, "\n")) {
-    const [commit = "", reason, ...more] = line.split("\0");
-    if (!isObjectId(commit) || reason === undefined || more.length > 0) {
-      return yield* unreadable(args, printed);
-    }
-    moves.push({ commit, reason });
-  }
-  return moves;
-});
+  refs?: ReadonlyArray<string>,
+) => movesLogged(folder, [`--max-age=${since}`, ...which], refs);
 
 const only = (commits: ParentsByCommit, which: (commit: string) => boolean): ParentsByCommit =>
   new Map([...commits].filter(([commit]) => which(commit)));
@@ -134,7 +101,7 @@ const branches = { below: "refs/heads", all: "--branches" };
 const shownMadeByHeadsLog = (folder: string, moved: MovedHead, commits: ParentsByCommit) =>
   commits.size === 0 || commits.size > movesOfHeadRead
     ? Effect.succeed(none)
-    : movesLogged(folder, moved, [`--max-count=${movesOfHeadRead}`, "HEAD", "--"]).pipe(
+    : movesSince(folder, moved, [`--max-count=${movesOfHeadRead}`, "HEAD", "--"]).pipe(
         Effect.timeout(readingHeadsLogTakesAtMost),
         Effect.map((moves) => commitsOf(moves.filter((move) => !foundItsCommitThere(move)))),
         Effect.catch((error) =>
@@ -152,7 +119,7 @@ const fetchedAmong = Effect.fnUntraced(function* (
     return none;
   }
   const which = [...options, "--ignore-missing", "--stdin"];
-  const moves = yield* movesLogged(folder, moved, which, names);
+  const moves = yield* movesSince(folder, moved, which, names);
   const fetched = commitsOf(moves.filter((move) => !isOfAPush(move)));
   if (fetched.size === 0) {
     return none;
@@ -176,7 +143,7 @@ const broughtInAmong = Effect.fnUntraced(function* (
   // Without the refs, `--all` leaves the `HEAD` of each worktree
   // (https://git-scm.com/docs/git-rev-list#Documentation/git-rev-list.txt---all).
   const everyHead = ["--exclude=refs/*", "--all", ...options, "--ignore-missing", "--stdin"];
-  const moves = yield* movesLogged(folder, moved, everyHead, names);
+  const moves = yield* movesSince(folder, moved, everyHead, names);
   const madeHere = commitsOf(moves.filter((move) => !foundItsCommitThere(move)));
   return new Set(only(fetched, (commit) => !madeHere.has(commit)).keys());
 });

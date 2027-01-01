@@ -28,7 +28,7 @@ const testsGitEnvironment = {
   GIT_COMMITTER_EMAIL: "someone@example.com",
 };
 
-const gitWith =
+export const gitWith =
   (environment: Readonly<Record<string, string>>) =>
   (folder: string, ...args: ReadonlyArray<string>): string =>
     execFileSync("git", args, {

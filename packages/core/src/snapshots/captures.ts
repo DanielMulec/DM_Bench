@@ -126,10 +126,11 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
     place: SnapshotPlace,
     physical: string,
     publishing: Publishing,
+    before: SnapshotTaken | null = null,
   ): Effect.Effect<Option.Option<SnapshotOutcome>, CaptureFailure> =>
     permitFor(physical)
       .withPermit(
-        Effect.flatMap(commitOf(place, indexFolder), (commit) =>
+        Effect.flatMap(commitOf(place, indexFolder, before), (commit) =>
           published(place, commit, publishing),
         ),
       )
@@ -194,13 +195,16 @@ export const makeCaptures = (indexFolder: string, background: Scope.Scope) => {
 
   const captureSecond = (
     ofTurn: PlaceOfTurn,
+    before: SnapshotOutcome,
     wanted: Effect.Effect<boolean>,
     keep: (taken: SnapshotTaken) => Effect.Effect<void>,
   ) =>
-    captured({ ...ofTurn, side: "after" }, physicalPathOf(ofTurn.folder), {
-      begin: wanted,
-      keep: (taken) => Effect.as(keep(taken), true),
-    }).pipe(
+    captured(
+      { ...ofTurn, side: "after" },
+      physicalPathOf(ofTurn.folder),
+      { begin: wanted, keep: (taken) => Effect.as(keep(taken), true) },
+      before._tag === "SnapshotTaken" ? before : null,
+    ).pipe(
       Effect.catchTag(["NotARepository", "NothingTracked"], outcomeOf),
       Effect.catchIf((failure) => noSnapshotFor(failure).reason === "gitMissing", outcomeOf),
     );

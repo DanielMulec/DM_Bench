@@ -3,7 +3,7 @@ import type { Turn, TurnChangeLines } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { existsSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -19,7 +19,13 @@ import {
   untilAfterSnapshot,
   withGit,
 } from "./test-support/snapshot-turns.ts";
-import { gitIn, gitYearsAgoIn, throwawayFolder, write } from "./test-support/throwaway-folders.ts";
+import {
+  gitIn,
+  gitWith,
+  gitYearsAgoIn,
+  throwawayFolder,
+  write,
+} from "./test-support/throwaway-folders.ts";
 
 type Files = Readonly<Record<string, string>>;
 
@@ -371,7 +377,7 @@ describe("a commit made here that a fetch brought back", () => {
       Effect.gen(function* () {
         const { folder, upstream } = yield* repositoryWithUpstream;
         const git = [
-          `case " $* " in *" --max-count=512 "*) echo >> "$folder/called"; ${looks};; esac`,
+          `case " $* " in *--max-age=*" --max-count=512 "*) echo >> "$folder/called"; ${looks};; esac`,
           `exec "$realGit" "$@"`,
         ].join("\n");
 
@@ -520,6 +526,404 @@ describe("the diff panel of a Turn during which a pull happened", () => {
   }
 });
 
+const branchWith = (folder: string, branch: string, files: Files, git = gitIn) => {
+  gitIn(folder, "checkout", "--quiet", "-b", branch);
+  commit(folder, files, git);
+  gitIn(folder, "checkout", "--quiet", "main");
+};
+
+const goTo = (folder: string, branch: string) => gitIn(folder, "switch", "--quiet", branch);
+
+describe("a change of branch during a Turn", () => {
+  const repositoryWithAnotherBranch = Effect.gen(function* () {
+    const folder = yield* repository(committed);
+    branchWith(folder, "other", { "a.txt": "other\none\n", "other.txt": "other\n" });
+    return folder;
+  });
+
+  it.effect("lists only the work done after landing there, with its lines", () =>
+    Effect.gen(function* () {
+      const folder = yield* repositoryWithAnotherBranch;
+
+      const { client, sessionId, turn } = yield* turnIn(folder, () => {
+        goTo(folder, "other");
+        write(folder, { "a.txt": "other\none\nmine\n", "n.txt": "new\n" });
+      });
+
+      assert.deepStrictEqual(listOf(turn), [
+        ["a.txt", "changed", 1, 0],
+        ["n.txt", "new", 1, 0],
+      ]);
+      assert.deepStrictEqual(totalsOf(turn), [2, 2, 0]);
+      const asking = client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+      const panel = yield* asking;
+      const uncounted = yield* withGit(
+        `case "$*" in *--numstat*) exit 1;; esac\nexec "$realGit" "$@"`,
+        () => asking,
+      );
+      assert.deepStrictEqual(panel.changes, turn?.changes);
+      assert.deepStrictEqual(uncounted, panel);
+      assert.deepStrictEqual(
+        panel.files.map(({ hunks }) =>
+          hunks.flatMap(({ lines }) => lines.map(({ sign, text }) => `${sign}${text}`)),
+        ),
+        [[" other", " one", "+mine"], ["+new"]],
+      );
+    }),
+  );
+
+  it.effect("leaves out of the list what the Turn committed on the branch it left", () =>
+    Effect.gen(function* () {
+      const folder = yield* repositoryWithAnotherBranch;
+      write(folder, { "b.txt": "draft\n", "draft.txt": "draft\n" });
+
+      const { turn } = yield* turnIn(folder, () => {
+        commit(folder, { "c.txt": "mine\n", "mine.txt": "mine\n" });
+        goTo(folder, "other");
+        commit(folder, { "after.txt": "mine\n" });
+      });
+
+      assert.deepStrictEqual(listOf(turn), [["after.txt", "new", 1, 0]]);
+    }),
+  );
+
+  it.effect("lists nothing where the Turn did nothing else", () =>
+    Effect.gen(function* () {
+      const folder = yield* repositoryWithAnotherBranch;
+      write(folder, { "draft.txt": "draft\n" });
+
+      const { turn } = yield* turnIn(folder, () => goTo(folder, "other"));
+
+      assert.deepStrictEqual(totalsOf(turn), [0, 0, 0]);
+    }),
+  );
+
+  it.effect(
+    "is replayed after an earlier one, and leaves out what was committed between the two",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repositoryWithAnotherBranch;
+        branchWith(folder, "third", { "a.txt": "third\n", "third.txt": "third\n" });
+
+        const { turn } = yield* turnIn(folder, () => {
+          goTo(folder, "other");
+          commit(folder, { "a.txt": "mine\n", "mine.txt": "mine\n" });
+          goTo(folder, "third");
+          write(folder, { "n.txt": "new\n" });
+        });
+
+        assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+      }),
+  );
+
+  it.effect("leaves out what was pulled after it too", () =>
+    Effect.gen(function* () {
+      const { folder, upstream } = yield* repositoryWithUpstream;
+      gitIn(folder, "checkout", "--quiet", "-b", "other");
+      commit(folder, { "b.txt": "other\n", "other.txt": "other\n" });
+
+      const { turn } = yield* turnIn(folder, () => {
+        goTo(folder, "main");
+        upstream.gets({ "b.txt": "theirs\n", "theirs.txt": "theirs\n" });
+        pull(folder);
+        commit(folder, { "mine.txt": "mine\n" });
+      });
+
+      assert.deepStrictEqual(pathsOf(turn), ["mine.txt"]);
+    }),
+  );
+
+  it.effect("in a Project in a subfolder is replayed for the files of that folder alone", () =>
+    Effect.gen(function* () {
+      const top = yield* repository({ "a.txt": "one\n" });
+      const folder = join(top, "app");
+      commit(top, { "app/a.txt": "one\n", "app/gone.txt": "gone\n" });
+      branchWith(top, "other", { "a.txt": "other\n", "app/a.txt": "other\n", "app/o.txt": "o\n" });
+      goTo(top, "other");
+      gitIn(top, "rm", "--quiet", "app/gone.txt");
+      gitIn(top, "commit", "--quiet", "--message", "Gone");
+      goTo(top, "main");
+
+      const { turn } = yield* turnIn(folder, () => {
+        goTo(top, "other");
+        write(folder, { "n.txt": "new\n" });
+      });
+
+      assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+    }),
+  );
+
+  it.effect("is replayed for names beyond ASCII, and for a folder that takes a file's place", () =>
+    Effect.gen(function* () {
+      const folder = yield* repository({ ...committed, 'ü\t"1".txt': "one\n" });
+      gitIn(folder, "checkout", "--quiet", "-b", "other");
+      rmSync(join(folder, "b.txt"));
+      commit(folder, { 'ü\t"1".txt': "other\n", "b.txt/é.txt": "other\n" });
+      goTo(folder, "main");
+
+      const { turn } = yield* turnIn(folder, () => {
+        goTo(folder, "other");
+        write(folder, { "n.txt": "new\n" });
+      });
+
+      assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+    }),
+  );
+
+  for (const { change, what } of [
+    {
+      what: "points at another of its commits",
+      change: (folder: string) => {
+        commit(join(folder, "inner"), { "inner.txt": "two\n" });
+        commit(folder, { "other.txt": "other\n" });
+        gitIn(join(folder, "inner"), "checkout", "--quiet", "HEAD~1");
+      },
+    },
+    {
+      what: "does not have it",
+      change: (folder: string) => {
+        gitIn(folder, "rm", "--quiet", "--cached", "inner");
+        gitIn(folder, "commit", "--quiet", "--message", "No submodule");
+      },
+    },
+  ]) {
+    it.effect(`leaves a submodule's own files where they were where the branch ${what}`, () =>
+      Effect.gen(function* () {
+        const inner = yield* repository({ "inner.txt": "one\n" });
+        const folder = yield* repository(committed);
+        gitIn(folder, "clone", "--quiet", inner, "inner");
+        gitIn(folder, "-c", "advice.addEmbeddedRepo=false", "add", "inner");
+        gitIn(folder, "commit", "--quiet", "--message", "A submodule");
+        gitIn(folder, "checkout", "--quiet", "-b", "other");
+        change(folder);
+        goTo(folder, "main");
+
+        const { turn } = yield* turnIn(folder, () => goTo(folder, "other"));
+
+        assert.isTrue(existsSync(join(folder, "inner", "inner.txt")));
+        assert.deepStrictEqual(listOf(turn), []);
+      }),
+    );
+  }
+
+  it.effect(
+    "to a new branch on the same commit does not count, so that a pull before it is left out",
+    () =>
+      Effect.gen(function* () {
+        const { folder, upstream } = yield* repositoryWithUpstream;
+        branchWith(folder, "other", { "other.txt": "other\n" });
+        goTo(folder, "other");
+
+        const { turn } = yield* turnIn(folder, () => {
+          goTo(folder, "main");
+          upstream.gets({ "theirs.txt": "theirs\n" });
+          pull(folder);
+          gitIn(folder, "checkout", "--quiet", "-b", "fresh");
+          write(folder, { "n.txt": "new\n" });
+        });
+
+        assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+      }),
+  );
+
+  it.effect("to one that holds the same files leaves out what was pulled before it", () =>
+    Effect.gen(function* () {
+      const { folder, upstream } = yield* repositoryWithUpstream;
+
+      const { turn } = yield* turnIn(folder, () => {
+        upstream.gets({ "theirs.txt": "theirs\n" });
+        pull(folder);
+        gitIn(folder, "branch", "same");
+        gitIn(folder, "commit", "--quiet", "--allow-empty", "--message", "Nothing");
+        goTo(folder, "same");
+        write(folder, { "n.txt": "new\n" });
+      });
+
+      assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+    }),
+  );
+
+  it.effect("lists a commit made after landing there that is older than the Snapshot after", () =>
+    Effect.gen(function* () {
+      const folder = yield* repositoryWithAnotherBranch;
+      const anHourAgo = Number(gitIn(folder, "log", "-1", "--format=%ct")) - 3600;
+      const capturedAnHourAgo = [
+        `case "$*" in *commit-tree*"Side: before"*)`,
+        `  export GIT_COMMITTER_DATE="${anHourAgo} +0000";;`,
+        `esac`,
+        `exec "$realGit" "$@"`,
+      ].join("\n");
+
+      const { turn } = yield* withGit(capturedAnHourAgo, () =>
+        Effect.scoped(
+          turnIn(folder, () => {
+            goTo(folder, "other");
+            write(folder, { "mine.txt": "mine\n" });
+            gitIn(folder, "add", "--all");
+            const date = `${anHourAgo + 60} +0000`;
+            gitWith({ GIT_COMMITTER_DATE: date })(folder, "commit", "--quiet", "--message", "Mine");
+          }),
+        ),
+      );
+
+      assert.deepStrictEqual(pathsOf(turn), ["mine.txt"]);
+    }),
+  );
+});
+
+const listedAfterChanging = (
+  git: string,
+  during: (folder: string, wrapper: string) => void = (folder) => goTo(folder, "other"),
+) =>
+  Effect.gen(function* () {
+    const folder = yield* repository(committed);
+    branchWith(folder, "other", { "other.txt": "other\n" }, gitYearsAgoIn);
+    commit(folder, { "left.txt": "left\n" });
+    branchWith(folder, "third", { "third.txt": "third\n" });
+    const { turn } = yield* withGit(`${git}\nexec "$realGit" "$@"`, (wrapper) =>
+      Effect.scoped(turnIn(folder, () => during(folder, wrapper))),
+    );
+    return pathsOf(turn);
+  });
+
+const logOf = (folder: string) => join(folder, ".git", "logs", "HEAD");
+const newestIn = (folder: string) =>
+  readFileSync(logOf(folder), "utf8").trimEnd().split("\n").at(-1) ?? "";
+
+describe("a change of branch is not replayed, and what it left behind is listed", () => {
+  const readingHeadsLog = `*"%gs --max-count=512 HEAD"*`;
+  const comparingBranches = `*quotePath=true*diff-tree*`;
+  const readingTheSnapshot = `*"--format=%T"*`;
+  const printed = `"$realGit" "$@"`;
+
+  for (const { calls, does, what } of [
+    { what: "Git fails to read the log of `HEAD`", calls: readingHeadsLog, does: "false" },
+    { what: "Git fails to compare the branches", calls: comparingBranches, does: "false" },
+    {
+      what: "a file of the branches is printed in another form",
+      calls: comparingBranches,
+      does: `${printed}; echo more`,
+    },
+    {
+      what: "the Snapshot before is told with a name for its tree",
+      calls: readingTheSnapshot,
+      does: `${printed} | sed -E '1s/^[0-9a-f]+/main/'`,
+    },
+    {
+      what: "the Snapshot before is told with what is no date",
+      calls: readingTheSnapshot,
+      does: `${printed} | perl -pe 's/\\0/\\0@/ if $. == 1'`,
+    },
+    {
+      what: "more is told of the Snapshot before than was asked",
+      calls: readingTheSnapshot,
+      does: `${printed}; printf '\\0more'`,
+    },
+  ]) {
+    it.effect(`where ${what}`, () =>
+      Effect.gen(function* () {
+        const listed = yield* listedAfterChanging(`case "$*" in ${calls}) ${does}; exit;; esac`);
+
+        assert.deepStrictEqual(listed, ["left.txt"]);
+      }),
+    );
+  }
+
+  it.effect("where the branch changes once more as the Snapshot after is captured", () =>
+    Effect.gen(function* () {
+      const changingOnceMore = `case "$*" in ${readingHeadsLog})
+        if [ -e "$folder/changes" ]; then rm "$folder/changes"; "$realGit" -C "$2" switch --quiet third; fi;;
+      esac`;
+
+      const listed = yield* listedAfterChanging(changingOnceMore, (folder, wrapper) => {
+        goTo(folder, "other");
+        writeFileSync(join(wrapper, "changes"), "");
+      });
+
+      assert.deepStrictEqual(listed, ["third.txt"]);
+    }),
+  );
+
+  it.effect("where the log of `HEAD` holds another commit at the place it had come to", () =>
+    Effect.gen(function* () {
+      const listed = yield* listedAfterChanging("", (folder) => {
+        const { length } = gitIn(folder, "rev-parse", "HEAD").trim();
+        const third = gitIn(folder, "rev-parse", "third").trim();
+        const kept = readFileSync(logOf(folder), "utf8").trimEnd().split("\n").slice(0, -1);
+        const newest = newestIn(folder);
+        const another = `${newest.slice(0, length + 1)}${third}${newest.slice(2 * length + 1)}`;
+        writeFileSync(logOf(folder), `${[...kept, another].join("\n")}\n`);
+        goTo(folder, "other");
+      });
+
+      assert.deepStrictEqual(listed, ["left.txt"]);
+    }),
+  );
+
+  it.effect("where `HEAD` moved more than 512 times since in the second it had come to", () =>
+    Effect.gen(function* () {
+      const listed = yield* listedAfterChanging("", (folder) => {
+        appendFileSync(logOf(folder), `${newestIn(folder)}\n`.repeat(600));
+        goTo(folder, "other");
+      });
+
+      assert.deepStrictEqual(listed, ["left.txt"]);
+    }),
+  );
+});
+
+describe("a reset during a Turn", () => {
+  it.effect("backwards has what it removed in the Turn's list", () =>
+    Effect.gen(function* () {
+      const folder = yield* repository(committed);
+      commit(folder, { "a.txt": "one\ntwo\nthree\nfour\n", "mine.txt": "mine\n" });
+
+      const { turn } = yield* turnIn(folder, () => {
+        gitIn(folder, "reset", "--quiet", "--hard", "HEAD~1");
+      });
+
+      assert.deepStrictEqual(listOf(turn), [
+        ["a.txt", "changed", 0, 1],
+        ["mine.txt", "deleted", 0, 1],
+      ]);
+    }),
+  );
+
+  it.effect(
+    "backwards has what it removed in the list also where the branch changed after it",
+    () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        gitIn(folder, "checkout", "--quiet", "-b", "other");
+        commit(folder, { "other.txt": "other\n" });
+        gitIn(folder, "checkout", "--quiet", "main");
+        commit(folder, { "mine.txt": "mine\n" });
+
+        const { turn } = yield* turnIn(folder, () => {
+          gitIn(folder, "reset", "--quiet", "--hard", "HEAD~1");
+          gitIn(folder, "switch", "--quiet", "other");
+        });
+
+        assert.deepStrictEqual(listOf(turn), [["mine.txt", "deleted", 0, 1]]);
+      }),
+  );
+
+  it.effect("forwards to a fetched commit has nothing of that commit in the Turn's list", () =>
+    Effect.gen(function* () {
+      const { folder, upstream } = yield* repositoryWithUpstream;
+
+      const { turn } = yield* turnIn(folder, () => {
+        upstream.gets({ "a.txt": "theirs\n", "theirs.txt": "theirs\n" });
+        gitIn(folder, "fetch", "--quiet");
+        gitIn(folder, "reset", "--quiet", "--hard", "origin/main");
+        write(folder, { "n.txt": "new\n" });
+      });
+
+      assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+    }),
+  );
+});
+
 describe("every file is listed after a pull", () => {
   const pulling = Effect.fnUntraced(function* (after: (folder: string) => void = () => {}) {
     const { folder, upstream } = yield* repositoryWithUpstream;
@@ -597,17 +1001,22 @@ describe("every file is listed after a pull", () => {
     {
       what: "a log's line holds no reason",
       calls: everyHeadsLog,
-      does: `${printed}; echo ${"0".repeat(40)}`,
+      does: `${printed}; printf '%040d\\0HEAD@{1}\\n' 0`,
     },
     {
-      what: "a log's line holds more than a commit and a reason",
+      what: "a log's line holds more than a commit, its time and a reason",
       calls: remoteLogs,
       does: `${printed} | perl -pe 's/$/\\0more/'`,
     },
     {
       what: "a log's line names no commit",
       calls: everyHeadsLog,
-      does: `${printed}; printf 'none\\0commit: more\\n'`,
+      does: `${printed}; printf 'none\\0HEAD@{1}\\0commit: more\\n'`,
+    },
+    {
+      what: "a log's line holds no time",
+      calls: everyHeadsLog,
+      does: `${printed}; printf '%040d\\0HEAD@{now}\\0commit: more\\n' 0`,
     },
   ]) {
     it.effect(`where ${what}`, () =>

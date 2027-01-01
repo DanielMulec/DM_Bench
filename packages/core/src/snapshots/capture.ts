@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, rm, stat, utimes } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { SessionId, TurnId } from "../shapes.ts";
-import { git, isObjectId, recordsOf, unreadable } from "./git.ts";
+import type { SessionId, SnapshotTaken, TurnId } from "../shapes.ts";
+import { lineOnLogOfHead, readLogOfHead, startOnTheBranchLandedOn } from "./branch-changes.ts";
+import { commitNamed, git, objectIdPrinted, recordsOf, treeCommitted, unreadable } from "./git.ts";
 import type { GitFailed, GitRun } from "./git.ts";
 import { filtersOf, repositoryOf, whereNoRepository } from "./repository.ts";
 import { stageFolder } from "./staging.ts";
@@ -30,25 +31,6 @@ const refsOfSession = (sessionId: SessionId) => `refs/dm-bench/snapshots/${sessi
 
 const refOf = ({ sessionId, side, turnId }: Omit<SnapshotPlace, "folder">): string =>
   `${refsOfSession(sessionId)}${turnId}/${side}`;
-
-const objectIdOf = (args: ReadonlyArray<string>, printed: string) => {
-  const id = printed.endsWith("\n") ? printed.slice(0, -1) : printed;
-  return isObjectId(id) ? Effect.succeed(id) : Effect.fail(unreadable(args, printed));
-};
-
-const objectIdPrinted = (folder: string, args: ReadonlyArray<string>, run: GitRun = {}) =>
-  Effect.flatMap(git(folder, args, run), (printed) => objectIdOf(args, printed));
-
-// `rev-parse --verify --quiet` ends with 1 and says nothing where a name stands for no commit
-// (https://git-scm.com/docs/git-rev-parse); any other failure tells nothing of the name.
-const commitNamed = (folder: string, name: string) =>
-  objectIdPrinted(folder, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]).pipe(
-    Effect.asSome,
-    Effect.catchIf(
-      (failed) => failed.code === 1 && failed.stderr === "",
-      () => Effect.succeedNone,
-    ),
-  );
 
 const onIndexFile = <A>(file: string, act: () => Promise<A>) =>
   Effect.uninterruptible(
@@ -143,12 +125,15 @@ const dropConflictsLeft = Effect.fnUntraced(function* (top: string, run: GitRun)
   }
 });
 
-export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
+export const commitOf = (place: SnapshotPlace, indexFolder: string, before: SnapshotTaken | null) =>
   Effect.scoped(
     Effect.gen(function* () {
       const { folder } = place;
       const repository = yield* repositoryOf(folder);
-      const headAheadOfTheFiles = yield* commitNamed(folder, "HEAD");
+      const headAheadOfTheFiles = Option.toArray(yield* commitNamed(folder, "HEAD"));
+      const [log = []] = yield* Effect.forEach(headAheadOfTheFiles, (head) =>
+        readLogOfHead(folder, head),
+      );
       const index = yield* ownIndexFor(indexFolder);
       // Git rereads a file through its filter also as it writes an index that holds the file
       // as new as the index itself (https://git-scm.com/docs/racy-git).
@@ -161,19 +146,19 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
       const whole = yield* objectIdPrinted(folder, ["write-tree"], run);
       const tree =
         repository.prefix === "" ? whole : yield* treeBelow(folder, whole, repository.prefix);
-      const message = `DM Bench Snapshot\n\nSession: ${place.sessionId}\nTurn: ${place.turnId}\nSide: ${place.side}\n`;
-      const parents = Option.match(headAheadOfTheFiles, {
-        onNone: () => [],
-        onSome: (commit) => ["-p", commit],
-      });
-      return yield* objectIdPrinted(folder, [
-        "commit-tree",
-        "--no-gpg-sign",
-        ...parents,
-        "-m",
-        message,
+      const start =
+        before === null
+          ? Option.none<string>()
+          : yield* startOnTheBranchLandedOn(folder, before, log, run);
+      return yield* treeCommitted(folder, {
         tree,
-      ]);
+        parents: [...headAheadOfTheFiles, ...Option.toArray(start)],
+        message: [
+          "DM Bench Snapshot\n\n",
+          `Session: ${place.sessionId}\nTurn: ${place.turnId}\nSide: ${place.side}\n`,
+          lineOnLogOfHead(log),
+        ].join(""),
+      });
     }),
   );
 

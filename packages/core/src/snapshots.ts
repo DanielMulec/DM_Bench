@@ -10,6 +10,7 @@ import type {
   TurnChanges,
   TurnId,
 } from "./shapes.ts";
+import { startOfTurn } from "./snapshots/branch-changes.ts";
 import { pathsNotBroughtIn } from "./snapshots/brought-in.ts";
 import { isHeldByARef } from "./snapshots/capture.ts";
 import type { PlaceOfTurn } from "./snapshots/capture.ts";
@@ -45,15 +46,22 @@ const bothStillThere = ({ after, before, ...turn }: TurnOfFolder) =>
     Effect.orElseSucceed(() => false),
   );
 
-const changesIn = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
-  Effect.flatMap(folderOfItsRepository(folder), (found) =>
-    changesBetween(
-      Option.getOrElse(found, () => folder),
-      before,
-      after,
-      pathsNotBroughtIn(folder, before, after),
-    ),
-  );
+const changesFrom = (
+  folder: string,
+  inItsRepository: string,
+  start: SnapshotTaken,
+  after: SnapshotTaken,
+) => changesBetween(inItsRepository, start, after, pathsNotBroughtIn(folder, start, after));
+
+const changesOfTurn = Effect.fnUntraced(function* (
+  folder: string,
+  before: SnapshotTaken,
+  after: SnapshotTaken,
+) {
+  const found = Option.getOrElse(yield* folderOfItsRepository(folder), () => folder);
+  const start = yield* startOfTurn(found, before, after);
+  return yield* changesFrom(folder, found, start, after);
+});
 
 const linesOfTurn = (turn: TurnOfFolder) =>
   Effect.gen(function* () {
@@ -67,17 +75,23 @@ const linesOfTurn = (turn: TurnOfFolder) =>
       return yield* unavailable;
     }
     const { after, before } = turn;
-    const listed = yield* changesIn(turn.folder, before, after).pipe(
+    const start = yield* startOfTurn(there.folder, before, after).pipe(
+      Effect.tapError((failed) =>
+        Effect.logWarning("Where a Turn's list starts could not be told.", failed),
+      ),
+      Effect.mapError(() => unavailable),
+    );
+    const listed = yield* changesFrom(turn.folder, there.folder, start, after).pipe(
       Effect.tapError((failed) =>
         Effect.logWarning("The list of a Turn's changes could not be worked out again.", failed),
       ),
       Effect.option,
     );
     if (Option.isSome(listed)) {
-      return yield* linesBetween(there.folder, before, after, listed.value);
+      return yield* linesBetween(there.folder, start, after, listed.value);
     }
-    return yield* uncountedChangesBetween(there.folder, before, after).pipe(
-      Effect.flatMap((every) => linesCountedBetween(there.folder, before, after, every)),
+    return yield* uncountedChangesBetween(there.folder, start, after).pipe(
+      Effect.flatMap((every) => linesCountedBetween(there.folder, start, after, every)),
       Effect.tapError((failed) =>
         Effect.logWarning("What a Turn changed could not be read.", failed),
       ),
@@ -112,6 +126,7 @@ export class Snapshots extends Context.Service<
      */
     readonly captureSecond: (
       turn: PlaceOfTurn,
+      before: SnapshotOutcome,
       wanted: Effect.Effect<boolean>,
       keep: (taken: SnapshotTaken) => Effect.Effect<void>,
     ) => Effect.Effect<Option.Option<SnapshotOutcome>, SnapshotNotTaken>;
@@ -162,7 +177,7 @@ export class Snapshots extends Context.Service<
         return Snapshots.of({
           ...captures,
           earlierHeld,
-          changesBetween: changesIn,
+          changesBetween: changesOfTurn,
           linesOf: linesOfTurn,
         });
       }),

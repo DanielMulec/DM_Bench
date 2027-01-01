@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { SessionId, TurnId } from "../shapes.ts";
+import { NoSnapshot, SessionId, TurnId } from "../shapes.ts";
 import { Snapshots } from "../snapshots.ts";
 import {
   repositoryWithAGitThatHangs,
@@ -16,6 +16,8 @@ import {
   withSearchPath,
 } from "../test-support/hanging-git.ts";
 import { throwawayDataFolder } from "../test-support/warm-streams.ts";
+
+const noneBefore = new NoSnapshot({ reason: "failed" });
 
 describe("the Snapshot after a Turn", () => {
   it.live("is told once its ref stands, and no later capture replaces it", () =>
@@ -29,7 +31,12 @@ describe("the Snapshot after a Turn", () => {
       };
       yield* Effect.gen(function* () {
         const snapshots = yield* Snapshots;
-        const capture = snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void);
+        const capture = snapshots.captureSecond(
+          turn,
+          noneBefore,
+          Effect.succeed(true),
+          () => Effect.void,
+        );
         const atFirst = yield* snapshots.secondStanding(turn);
         const taken = yield* capture;
         const refs = repository.refsWithCommits();
@@ -58,7 +65,7 @@ describe("the Snapshot after a Turn", () => {
       };
       yield* Effect.gen(function* () {
         const snapshots = yield* Snapshots;
-        yield* snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void);
+        yield* snapshots.captureSecond(turn, noneBefore, Effect.succeed(true), () => Effect.void);
         rmSync(join(folder, ".git"), { recursive: true });
 
         assert.isTrue(Option.isNone(yield* snapshots.secondStanding(turn)));
@@ -84,7 +91,12 @@ describe("the Snapshot after a Turn", () => {
       };
       yield* Effect.gen(function* () {
         const snapshots = yield* Snapshots;
-        const capture = snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void);
+        const capture = snapshots.captureSecond(
+          turn,
+          noneBefore,
+          Effect.succeed(true),
+          () => Effect.void,
+        );
         yield* capture;
         const refs = repository.refsWithCommits();
 
@@ -114,7 +126,7 @@ describe("the removal of a deleted Session's Snapshots", () => {
         const turn = { folder, sessionId, turnId: TurnId.make(randomUUID()) };
         yield* Effect.gen(function* () {
           const snapshots = yield* Snapshots;
-          yield* snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void);
+          yield* snapshots.captureSecond(turn, noneBefore, Effect.succeed(true), () => Effect.void);
           const captured = refs().length;
           const removal = snapshots.removeSnapshotsOf(folder, sessionId);
 
@@ -152,7 +164,7 @@ describe("the second staging beside a nested repository without a commit", () =>
       turnId: TurnId.make(randomUUID()),
     };
     const capture = Effect.flatMap(Snapshots, (snapshots) =>
-      snapshots.captureSecond(turn, Effect.succeed(true), () => Effect.void),
+      snapshots.captureSecond(turn, noneBefore, Effect.succeed(true), () => Effect.void),
     ).pipe(Effect.provideContext(context));
     return { repository, capture };
   });
