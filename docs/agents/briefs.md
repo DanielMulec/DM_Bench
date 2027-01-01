@@ -1,6 +1,6 @@
 # Briefs: what a Claude child is told, and at which thinking level
 
-For the agent about to launch a Claude child, or to brief a Fable 5.2 session in another Herdr pane. Give such a session what a child gets: enough to act without the launching conversation. The allowed models: `AGENTS.md`. Launching, permissions and babysitting: `docs/agents/subagents.md`. A child that already shows a problem: `docs/agents/claude-fixes.md`.
+For the agent about to launch a Claude child, or to brief a Fable 5.2 session in another Herdr pane. Give such a session what a child gets: enough to act without the launching conversation. The allowed models, launching, permissions and babysitting: `docs/agents/subagents.md`. A child that already shows a problem: `docs/agents/claude-fixes.md`.
 
 Taken from Anthropic's prompting pages as read on 30 December 2026; sources at the end. Every statement below about how a model behaves is Anthropic's observation, not run here. A locator such as `Opus 5.6:74` names a line in that page's local copy under `references/snapshots/2026-12-30/claude-prompting/`.
 
@@ -31,7 +31,7 @@ A child starts cold: the brief is all it knows. The test is Anthropic's: a capab
 
 ## The thinking level
 
-The suffix on the model id (`anthropic/claude-sonnet-5-5:high`) is what Anthropic calls effort. It is the main control over how much a child thinks, checks and calls tools. `AGENTS.md` sets the model and the ceiling per kind of work; this table says where to start under that ceiling.
+The suffix on the model id (`anthropic/claude-sonnet-5-5:high`) is what Anthropic calls effort. It is the main control over how much a child thinks, checks and calls tools. `docs/agents/subagents.md` sets the model and the ceiling per kind of work; this table says where to start under that ceiling.
 
 | Model      | Start at                                                              | Raise                               | At the edges                                                                                                                                                                                                                                                                                                                                                                     |
 | ---------- | --------------------------------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

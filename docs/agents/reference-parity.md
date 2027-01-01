@@ -45,7 +45,7 @@ Every session that writes a spec with `/to-spec` runs it between the finished dr
 
 A time or a size in a spec says what it was measured on. A measurement of a Harness that a decision leans on is taken with the user's own settings loaded: his MCP servers, hooks and skills. A throwaway `CLAUDE_CONFIG_DIR` has none of them, and "about a second of start" was measured that way while the real start took several.
 
-- **In a spec's check before sign-off**: one run under the signed-in Claude Code with Daniel's own settings times the first and the second message of a Session. `AGENTS.md` has the steps under "Signed-in Claude Code on a fresh Data Folder".
+- **In a spec's check before sign-off**: one run under the signed-in Claude Code with Daniel's own settings times the first and the second message of a Session. `docs/agents/installed-copy.md` has the steps under "Signed-in Claude Code on a fresh Data Folder".
 - **"Not run by anyone yet"** in a spec names, for each line, the ticket that runs it.
 
 ## A change to the Harness Contract

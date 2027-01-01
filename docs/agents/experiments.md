@@ -27,7 +27,7 @@ The installed app and the clone under `references/` can be different versions. R
 
 ## A run
 
-- **Who**: a background subagent, on the model `AGENTS.md` names for probes. An app it operates may sit in front on Daniel's screen.
+- **Who**: a background subagent, on the model `docs/agents/subagents.md` names for probes. An app it operates may sit in front on Daniel's screen.
 - **How**: the `cua-driver` skill drives a window, and an app's own command line where it has one. Harnesses run through Herdr.
 - **Clicks need the window in front**: Codex, T3 Code and Orca ignored clicks sent to a background window on 24 December 2026 (`references/snapshots/2026-12-24/session-view-looks/report.md`).
 - **Claude.app**: its page content has an accessibility tree only when the app was started with `--force-renderer-accessibility`. Plain buttons take clicks in the background; pop-up menus and key presses need it in front, and Daniel's typing then lands in it, so check first that he is away (`ioreg -c IOHIDSystem`, `HIDIdleTime`). A new local session is reachable from his other devices, because Remote Control is on by his setting, and after a test session is deleted the app opens one of his own. Method and leftovers of the first run: `references/snapshots/2026-12-25/claude-desktop-session-view-looks/report.md`.

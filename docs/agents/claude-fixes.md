@@ -1,6 +1,6 @@
 # Claude children: symptom and tested text
 
-For the agent whose Claude child shows a symptom listed here, and for the agent that briefs a session on Fable 5.2. The allowed models: `AGENTS.md`. Writing the brief and picking the thinking level: `docs/agents/briefs.md`.
+For the agent whose Claude child shows a symptom listed here, and for the agent that briefs a session on Fable 5.2. The allowed models: `docs/agents/subagents.md`. Writing the brief and picking the thinking level: `docs/agents/briefs.md`.
 
 This repo's rule for every text below: run the plain brief first, and add a text only for a symptom you have seen. Anthropic's Opus 5.6, Sonnet 5.6 and Fable 5.2 pages give the matching advice for a migration: keep the prompts you have, and change them only for a behaviour you observe (lines 13, 13 and 217 of their copies). The one exception is in the Fable 5.2 section. A text's price is listed with it where Anthropic states one. The texts are Anthropic's wording, copied from its pages as fetched on 30 December 2026. Their results and prices are Anthropic's measurements, not run here. Each entry links its section and gives that section's line in the page's local copy under `references/snapshots/2026-12-30/claude-prompting/`.
 

@@ -16,7 +16,7 @@ The task brief names the draft's path and the paths of the reports on the two ap
 
 The rule in short: where T3 Code or Orca shows how a thing is done, DM Bench does it that way. Following one of the two is following the rule. A departure is a decision that does what neither app does although at least one of them shows how.
 
-Go through every decision of the draft: its solution, its implementation decisions, what it leaves out on purpose, and each value it sets. For each one, find what each app does. Take it from the reports first, and open the cited lines under `references/` yourself for every decision you report and for every line of the draft's section "Departures from T3 Code and Orca". A statement about an app counts only when you opened the line it rests on.
+Go through every decision of the draft: its solution, its implementation decisions, what it leaves out on purpose, and each value it sets. For each one, find what each app does. Take it from the reports first, and open the cited lines under `references/` yourself for every decision you report and for every line of the draft's section "Departures from T3 Code and Orca". A statement about an app counts only when you opened the line it rests on. For a default, open where a new install or profile gets its initial value; a fallback where the value is read is not evidence.
 
 Report each of these, and nothing else:
 
