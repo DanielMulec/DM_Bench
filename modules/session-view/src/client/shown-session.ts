@@ -10,6 +10,8 @@ import type {
 } from "@dm-bench/core/shapes";
 import { DateTime } from "effect";
 
+import { answerOf, isBlankText } from "./turn-answer.ts";
+
 export interface PendingMessage {
   readonly id: SessionItemId;
   readonly text: string;
@@ -170,28 +172,6 @@ const groupedBySubagent = (work: ReadonlyArray<SessionItem>, tasks: ReadonlyArra
   return grouped;
 };
 
-const isAnswerText = ({ content }: SessionItem): boolean => content._tag === "AnswerText";
-
-const asksTheUser = ({ content }: SessionItem): boolean =>
-  content._tag === "HarnessRequest" && content.request._tag !== "Permission";
-
-const standsBesideTheAnswer = (item: SessionItem): boolean =>
-  item.subagent !== null ||
-  isTask(item) ||
-  item.content._tag === "Thinking" ||
-  item.content._tag === "AnswerUnconfirmed";
-
-const answerOf = (items: ReadonlyArray<SessionItem>): ReadonlyArray<SessionItem> => {
-  const ofTheMainAgent = items.filter((item) => !standsBesideTheAnswer(item));
-  const lastWithTheUser = ofTheMainAgent.findLastIndex(
-    (item) => item.content._tag === "UserMessage" || asksTheUser(item),
-  );
-  const sinceThen = ofTheMainAgent.slice(lastWithTheUser + 1);
-  const upToTheLastText = sinceThen.slice(0, sinceThen.findLastIndex(isAnswerText) + 1);
-  const lastWork = upToTheLastText.findLastIndex((item) => !isAnswerText(item));
-  return upToTheLastText.slice(lastWork + 1);
-};
-
 export const isDecision = (item: SessionItem): boolean =>
   item.content._tag === "HarnessRequest" &&
   item.content.request._tag !== "Permission" &&
@@ -278,7 +258,9 @@ const shownTurn = (
     items.filter((item) => !asking.has(item.id) && !onTheirCalls.has(item)),
   );
   const runs = firstOfEachRunOfTodoListsByLast(steps);
-  const shown = steps.filter((item) => !isTodoList(item) || runs.has(item.id));
+  const shown = steps.filter(
+    (item) => (!isTodoList(item) || runs.has(item.id)) && !(ended && isBlankText(item)),
+  );
   const answer = ended ? answerOf(shown) : [];
   const stays = ended
     ? shown.filter(

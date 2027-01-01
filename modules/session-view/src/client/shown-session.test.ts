@@ -729,6 +729,25 @@ describe("the answer of a Turn that has ended", () => {
     });
   }
 
+  it("is never a text without a word in it, which parts no two texts either and stands nowhere once the Turn has ended", () => {
+    for (const text of ["", " \n\n"]) {
+      const blank = (position: number) => item("blank", position, new AnswerText({ text }));
+
+      expect(turnOf([said("answer", 1), called("after", 2), blank(3)], turn(true))).toEqual({
+        work: ["after"],
+        kept: [],
+        answer: ["answer"],
+      });
+      expect(turnOf([said("first", 1), blank(2), said("second", 3)], turn(true))).toEqual({
+        work: [],
+        kept: [],
+        answer: ["first", "second"],
+      });
+      expect(turnOf([blank(1)], turn(true))).toEqual({ work: [], kept: [], answer: [] });
+      expect(turnOf([blank(1)], turn(false))).toEqual({ work: ["blank"], kept: [], answer: [] });
+    }
+  });
+
   it("is found by the same rule when the Turn failed or was stopped, whose end stays with it", () => {
     for (const reason of ["failed", "interrupted"] as const) {
       const end = new TurnEnd({ at: DateTime.makeUnsafe(9000), reason, message: "It broke." });

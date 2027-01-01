@@ -500,7 +500,7 @@ describe("the work of a Turn in the session view", () => {
   });
 
   it("keeps a finished Turn's answer below the line when a tool call and a todo update followed it, which fold with the work before it", async () => {
-    const { items, playUntil, rows, window } = await sessionInWindow({
+    const { all, items, playUntil, rows, window } = await sessionInWindow({
       recording: answerBeforeWork,
     });
     await sendIn(window, await commands.recordedMessage(answerBeforeWork));
@@ -518,36 +518,75 @@ describe("the work of a Turn in the session view", () => {
     await expect
       .element(turnIn(window).getByText(/each hold their own letter and nothing else\.$/u))
       .toBeVisible();
-    expect(items().at(-1)?.id).toBe(answer?.id);
-    expect(rows().filter((row) => row.visible)).toEqual([]);
+    await expect.poll(() => items().at(-1)?.id).toBe(answer?.id);
+    const work = () => [
+      ...rows().map((row) => row.visible),
+      ...all("[data-kind=TodoList]").map((list) => list.checkVisibility()),
+    ];
+    await expect.poll(() => work().length > 0 && work().every((visible) => !visible)).toBe(true);
 
     await line.click();
 
-    await expect.poll(() => rows().every((row) => row.visible)).toBe(true);
-    const shown = items().map((item) => item.id);
-    expect(shown.slice(-3)).toEqual([...after.map((item) => item.id), answer?.id]);
-    expect(shown.filter((id) => id === answer?.id)).toHaveLength(1);
+    await expect.poll(() => rows().length > 0 && work().every(Boolean)).toBe(true);
+    await expect
+      .poll(() =>
+        items()
+          .slice(-3)
+          .map((item) => item.id),
+      )
+      .toEqual([...after.map((item) => item.id), answer?.id]);
+    await expect.poll(() => items().filter((item) => item.id === answer?.id).length).toBe(1);
   });
 
-  it("keeps the last text of a Turn the user stopped below the line, above the notice, when a tool call followed it", async () => {
-    const { items, playUntil, rows, window } = await sessionInWindow({ recording: toolCalls });
-    await sendIn(window, await commands.recordedMessage(toolCalls));
-    const atWork = await playUntil(
-      (saved) => toolCallIn(saved.items, "Bash") !== undefined,
-      denyingIn(window),
-    );
-    const last = answerOf(atWork.items);
+  it("keeps the last text of a Turn the user stopped below the line, above the notice, when a command ran after it", async () => {
+    const { all, host, playUntil, rows, sessionId, window } = await sessionInWindow({
+      recording: continuedTurn,
+    });
+    await sendIn(window, await commands.recordedMessage(continuedTurn));
+    await playUntil(itsCommandRuns);
+    await commands.stopHostMovingClock(host.url);
+    const back = await startHost({
+      dataFolder: host.dataFolder,
+      port: host.port,
+      access: host.access,
+      recording: continuedTurn,
+      clockAt: 60_000,
+    });
+    const playOn = playUntilIn(back, sessionId);
+    const atWork = await playOn(({ items, turns }) => {
+      const [said, command] = items.slice(-2);
+      return (
+        turns.length === 2 &&
+        said?.content._tag === "AnswerText" &&
+        said.closing === "completed" &&
+        command?.content._tag === "ToolCall" &&
+        command.closing === null
+      );
+    });
+    const [last, command] = atWork.items.slice(-2);
+    await expect.poll(() => rows().at(-1)).toMatchObject({ id: command?.id, visible: true });
 
     await stopButtonIn(window).click();
-    const stopped = await playUntil(turnEnded);
+    await playOn(allTurnsEnded);
 
     await expect
-      .element(window.getByRole("button", { name: workedLineFor(stopped) }))
+      .element(window.getByRole("button", { name: /^Worked for/u }).last())
       .toHaveAttribute("aria-expanded", "false");
-    await expect.element(turnIn(window).getByText(/Moving on to step 2\.$/u)).toBeVisible();
-    await expect.element(turnIn(window).getByText(text("session.turn.stopped"))).toBeVisible();
-    expect(items().at(-1)?.id).toBe(last?.id);
-    expect(rows().filter((row) => row.visible)).toEqual([]);
+    await expect
+      .poll(() =>
+        all("[data-item-id], [data-turn-end]")
+          .slice(-2)
+          .map((each) => ({
+            is: each.getAttribute("data-item-id") ?? each.getAttribute("data-turn-end"),
+            visible: each.checkVisibility(),
+          })),
+      )
+      .toEqual([
+        { is: last?.id, visible: true },
+        { is: "interrupted", visible: true },
+      ]);
+    await expect.poll(() => rows().at(-1)).toMatchObject({ id: command?.id, visible: false });
+    await expect.poll(() => rows().every((row) => !row.visible)).toBe(true);
   });
 
   it("shows a tool's result, a tool call the user denied as refused with what the Harness was told, and a failed tool call as failed", async () => {
