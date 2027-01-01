@@ -4,7 +4,7 @@ import { startHost } from "@dm-bench/core/host";
 import type { LoginShell } from "@dm-bench/core/host";
 import { HarnessMissing, SessionItemId } from "@dm-bench/core/shapes";
 import type { SessionId } from "@dm-bench/core/shapes";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, it, vi } from "@effect/vitest";
 import { Duration, Effect, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { spawnSync } from "node:child_process";
@@ -144,42 +144,45 @@ const turnsOf = (client: HostClient, sessionId: SessionId) =>
     (opened) => Option.getOrThrow(opened).turns,
   );
 
-const until = Effect.fnUntraced(function* (client: HostClient, holds: () => boolean) {
-  for (let asked = 0; !holds(); asked += 1) {
-    if (asked > 20_000) {
-      return yield* Effect.die(new Error("What the test waits for did not come."));
-    }
-    yield* client.DescribeHost();
-  }
-});
+const waitLimitMillis = 15_000;
 
-const turnRunning = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
-  for (let asked = 0; ; asked += 1) {
-    const [turn] = yield* turnsOf(client, sessionId);
-    if (turn !== undefined && turn.end === null) {
-      return;
-    }
-    if (asked > 20_000) {
-      return yield* Effect.die(new Error("The Turn did not begin."));
-    }
-  }
-});
+const until = (holds: () => boolean) =>
+  Effect.promise(() =>
+    vi.waitUntil(holds, {
+      interval: 10,
+      timeout: waitLimitMillis,
+      message: `This did not come: ${String(holds)}`,
+    }),
+  );
 
-const endedTurn = Effect.fnUntraced(function* (
+const untilTurn = (
   client: HostClient,
   sessionId: SessionId,
-  number = 0,
-) {
-  for (let asked = 0; ; asked += 1) {
-    const end = (yield* turnsOf(client, sessionId))[number]?.end ?? null;
-    if (end !== null) {
-      return end;
-    }
-    if (asked > 20_000) {
-      return yield* Effect.die(new Error("The Turn did not end."));
-    }
-  }
-});
+  number: number,
+  awaited: "runs" | "ended",
+) =>
+  client.OpenSession({ sessionId }).pipe(
+    Stream.mapEffect(() => turnsOf(client, sessionId)),
+    Stream.map((turns) => turns[number]),
+    Stream.filter((turn) => turn !== undefined),
+    Stream.filter(({ end }) => (end === null) === (awaited === "runs")),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+    Effect.timeoutOrElse({
+      duration: Duration.millis(waitLimitMillis),
+      orElse: () => Effect.die(new Error(`This did not come: Turn ${number + 1} ${awaited}.`)),
+    }),
+    TestClock.withLive,
+  );
+
+const turnRunning = (client: HostClient, sessionId: SessionId) =>
+  untilTurn(client, sessionId, 0, "runs");
+
+const endedTurn = (client: HostClient, sessionId: SessionId, number = 0) =>
+  Effect.map(
+    untilTurn(client, sessionId, number, "ended"),
+    ({ end }) => end ?? assert.fail("The Turn has no end."),
+  );
 
 const hasEnded = (pid: number): boolean => {
   const looked = spawnSync("/bin/ps", ["-o", "stat=", "-p", String(pid)], {
@@ -198,12 +201,12 @@ const hasEnded = (pid: number): boolean => {
   );
 };
 
-const leftRunning = (pids: ReadonlyArray<number>): ReadonlyArray<number> => {
+const untilEnded = (pids: ReadonlyArray<number>) => {
   let left = pids;
-  for (let looks = 0; looks < 200 && left.length > 0; looks += 1) {
+  return until(() => {
     left = left.filter((pid) => !hasEnded(pid));
-  }
-  return left;
+    return left.length === 0;
+  });
 };
 
 describe("the login shell's environment", () => {
@@ -223,7 +226,7 @@ describe("the login shell's environment", () => {
               ),
             );
             const described = yield* client.DescribeHost();
-            yield* until(client, () => linesOf(pids).length === 2);
+            yield* until(() => linesOf(pids).length === 2);
             const running = linesOf(pids).map(Number);
             yield* client.DescribeHost();
             return { described, running, whileAnswering: running.map((pid) => isRunning(pid)) };
@@ -233,7 +236,7 @@ describe("the login shell's environment", () => {
         assert.isNotNull(described.harness);
         assert.lengthOf(running, 2);
         assert.deepStrictEqual(whileAnswering, [true, true]);
-        assert.deepStrictEqual(leftRunning(running), []);
+        yield* untilEnded(running);
       }),
   );
 
@@ -251,7 +254,7 @@ describe("the login shell's environment", () => {
         const sessionId = yield* sessionIn(client, folder);
         yield* send(client, sessionId);
         yield* turnRunning(client, sessionId);
-        yield* until(client, () => shellRuns().length === 1);
+        yield* until(() => shellRuns().length === 1);
         const whileHeld = claudeRan();
 
         release();
@@ -287,7 +290,7 @@ describe("the login shell's environment", () => {
         const whileHeld = claudeRan();
 
         release();
-        yield* until(client, () => claudeRan().length === 1);
+        yield* until(() => claudeRan().length === 1);
 
         assert.deepStrictEqual(whileHeld, []);
         assert.deepStrictEqual(
@@ -315,7 +318,7 @@ describe("the login shell's environment", () => {
         const stopped = yield* endedTurn(client, sessionId);
         const ranWhileHeld = claudeRan();
         release();
-        yield* until(client, () => (process.env["PATH"] ?? "").startsWith(captured));
+        yield* until(() => (process.env["PATH"] ?? "").startsWith(captured));
         yield* send(client, sessionId);
         yield* endedTurn(client, sessionId, 1);
 
@@ -342,7 +345,7 @@ describe("the login shell's environment", () => {
           folder,
           shell(answering(`${captured}:${inherited}`, `${laterRun} && exec /bin/sleep 600`)),
         );
-        yield* until(client, () => (process.env["PATH"] ?? "").startsWith(captured));
+        yield* until(() => (process.env["PATH"] ?? "").startsWith(captured));
         const sessionId = yield* sessionIn(client, folder);
 
         yield* send(client, sessionId);
@@ -372,11 +375,9 @@ describe("the login shell's environment", () => {
         const sessionId = yield* sessionIn(client, folder);
         yield* send(client, sessionId);
         yield* turnRunning(client, sessionId);
-        yield* until(client, () => shellRuns().length === 1);
-        for (let asked = 0; !(yield* sleepDueIn(5000)); asked += 1) {
-          assert.isBelow(asked, 20_000, "The capture's limit did not begin.");
-          yield* client.DescribeHost();
-        }
+        yield* until(() => shellRuns().length === 1);
+        const context = yield* Effect.context<never>();
+        yield* until(() => Effect.runSyncWith(context)(sleepDueIn(5000)));
 
         yield* TestClock.adjust(Duration.millis(4999));
         yield* client.DescribeHost();
@@ -407,7 +408,7 @@ describe("the login shell's environment", () => {
             `if ${laterRun}; then ${installing(fresh)}; PATH='${fresh}:${first}'; else PATH='${first}'; fi\nexport PATH\neval "$2"`,
           ),
         );
-        yield* until(client, () => (process.env["PATH"] ?? "").startsWith(first));
+        yield* until(() => (process.env["PATH"] ?? "").startsWith(first));
         const sessionId = yield* sessionIn(client, folder);
 
         yield* send(client, sessionId);
@@ -537,7 +538,7 @@ describe("the login shell's environment", () => {
           claudeRan().map((run) => run["PATH"]),
           [`${captured}:${inherited}`],
         );
-        yield* until(client, () => !isRunning(Number(linesOf(pid)[0])));
+        yield* until(() => !isRunning(Number(linesOf(pid)[0])));
       }),
   );
 
