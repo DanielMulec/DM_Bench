@@ -11,6 +11,7 @@ import { modeOptions, ReportedMode } from "./modes.ts";
 import { harnessAnswerOf, pickedOptions } from "./options.ts";
 import { refusesPlace } from "./resume-position.ts";
 import { changedSlashCommands } from "./slash-commands.ts";
+import { systemPrompt } from "./system-prompt.ts";
 import { ClaudeConversationId } from "./uuid.ts";
 import type { TitleToRead, Translation } from "./translation.ts";
 
@@ -201,6 +202,7 @@ const claudeCodeQuery = (
           ...modeOptions(start),
           ...pickedOptions(start.picks),
           canUseTool,
+          systemPrompt,
           settingSources: ["user", "project", "local"],
           includePartialMessages: true,
           // A subagent's text and thinking arrive only with `forwardSubagentText`; its tool calls
