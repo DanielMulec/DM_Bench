@@ -46,6 +46,20 @@ export const taskOfSubagent = (
   return undefined;
 };
 
+const toolCallOf = (task: ItemReported): SessionItemId | null =>
+  task.content._tag === "BackgroundTask" ? task.content.toolCall : null;
+
+// A Harness can wake a subagent after its end, which then runs again as the same task, so the Turn
+// that held the task before still does (#120).
+export const holderOfTask = (stream: StreamTasks, task: ItemReported): StartedTurn | undefined => {
+  const call = toolCallOf(task);
+  const startedByCall = call === null ? undefined : stream.subagents.get(call);
+  return (
+    stream.tasks.get(task.id) ??
+    (startedByCall?.task === task.id ? startedByCall.holder : undefined)
+  );
+};
+
 export const noteHolder = (
   stream: StreamTasks,
   task: ItemReported,
@@ -57,7 +71,7 @@ export const noteHolder = (
     stream.tasks.delete(task.id);
     stream.stopsAsked.delete(task.id);
   }
-  const call = task.content._tag === "BackgroundTask" ? task.content.toolCall : null;
+  const call = toolCallOf(task);
   if (holder !== undefined && call !== null) {
     stream.subagents.set(call, { task: task.id, holder });
   }

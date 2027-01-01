@@ -113,6 +113,7 @@ type Control =
   | "works"
   | "asks"
   | "ends"
+  | "wakes"
   | "holdsTheStop"
   | "stopEnds";
 
@@ -135,6 +136,8 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
         return [request(false)];
       case "ends":
         return [subagentTask("completed")];
+      case "wakes":
+        return [subagentTask(null)];
       case "holdsTheStop":
         stopHeld = true;
         return [];
@@ -409,6 +412,51 @@ describe("a subagent in the background behind the Host's connection", () => {
           harness.noted.filter((input) => input.startsWith("Stop")),
           ["StopTask"],
         );
+      }),
+  );
+
+  it.effect(
+    "woken after its end while a later Turn runs, it is open again in the Turn that started it, as are the request it opens and the tasks it starts, and it takes its Stop",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* harnessWithASubagent();
+        const { client, first, sessionId } = yield* withASecondTurnRunning(harness);
+        yield* Queue.offer(harness.control, "ends");
+        yield* untilWhole(
+          client,
+          sessionId,
+          (whole) => itemOf(whole, task)?.closing === "completed",
+        );
+        yield* Queue.offer(harness.control, "wakes");
+        yield* Queue.offer(harness.control, "asks");
+        yield* Queue.offer(harness.control, "leavesTwoRunning");
+        const woken = yield* untilWhole(
+          client,
+          sessionId,
+          (whole) => itemOf(whole, subagentsWatch) !== undefined,
+        );
+        yield* client.StopBackgroundTask({ sessionId, itemId: task });
+        const stopped = yield* untilWhole(
+          client,
+          sessionId,
+          (whole) => itemOf(whole, task)?.closing === "interrupted",
+        );
+
+        assert.deepStrictEqual(
+          [task, subagentsRequest, subagentsCommand, subagentsWatch].map((id) => [
+            itemOf(woken, id)?.turnId,
+            itemOf(woken, id)?.closing,
+          ]),
+          [
+            [first, null],
+            [first, null],
+            [first, null],
+            [first, null],
+          ],
+        );
+        assert.isNull(woken.turns[1]?.end ?? null);
+        assert.strictEqual(itemOf(stopped, subagentsRequest)?.closing, "interrupted");
+        assert.isNull(itemOf(stopped, subagentsCommand)?.closing);
       }),
   );
 

@@ -14,6 +14,7 @@ import type {
   TurnSettings,
   TurnStart,
 } from "@dm-bench/core/host";
+import type { SessionItemId } from "@dm-bench/core/shapes";
 import { Clock, Deferred, Duration, Effect, Fiber, Option, Queue, Stream } from "effect";
 
 import { agentSdkOn, refreshingWhenMissing } from "./agent-sdk.ts";
@@ -128,9 +129,13 @@ const reportsOf = (
         const beside = yield* Queue.unbounded<HarnessReport>();
         const handIns = yield* Queue.unbounded<Effect.Effect<void>>();
         yield* Queue.take(handIns).pipe(Effect.flatten, Effect.forever, Effect.forkScoped);
-        const taskStops = yield* Queue.unbounded<string | undefined>();
+        // A Stop that waited behind another is for the task as it is now: the stop of a subagent makes
+        // Claude Code end its command too (#120).
+        const taskStops = yield* Queue.unbounded<SessionItemId>();
         yield* Queue.take(taskStops).pipe(
-          Effect.flatMap((taskId) => stopTaskWithinTheLimit(started, taskId)),
+          Effect.flatMap((task) =>
+            stopTaskWithinTheLimit(started, translation.tasks.taskIdOf(task)),
+          ),
           Effect.forever,
           Effect.forkScoped,
         );
@@ -256,7 +261,7 @@ const reportsOf = (
               case "StartTurn":
                 return Effect.suspend(() => Queue.offer(handIns, startNext(input)));
               case "StopTask":
-                return Queue.offer(taskStops, translation.tasks.taskIdOf(input.task));
+                return Queue.offer(taskStops, input.task);
               case "NameConversation":
                 return handName(input);
             }

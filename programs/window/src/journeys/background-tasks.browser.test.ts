@@ -665,16 +665,17 @@ const subagentStoppedWithItsCommand = "subagent-stopped-with-its-command";
 
 const subagentsCommandStopped = "subagents-background-command-stopped";
 
-const rowsOnTheCard = (all: (selector: string) => ReadonlyArray<Element>, title: string) => {
-  const card = all("[data-kind=BackgroundTask]").find(
+const taskCardIn = (all: (selector: string) => ReadonlyArray<Element>, title: string) =>
+  all("[data-kind=BackgroundTask]").find(
     (row) => row.querySelector("button .truncate")?.textContent === title,
   );
-  return [...(card?.querySelectorAll("[data-kind]") ?? [])].map((row) => [
+
+const rowsOnTheCard = (all: (selector: string) => ReadonlyArray<Element>, title: string) =>
+  [...(taskCardIn(all, title)?.querySelectorAll("[data-kind]") ?? [])].map((row) => [
     row.getAttribute("data-kind"),
     row.querySelector("button .truncate, .font-medium")?.textContent,
     row.getAttribute("data-state"),
   ]);
-};
 
 describe("a command a subagent left running in the background", () => {
   it("has a row of its own in the list, beside the subagent's and the main agent's, and its card stands inside the subagent's card, in the place of its tool call", async () => {
@@ -713,7 +714,7 @@ describe("a command a subagent left running in the background", () => {
       ]);
   });
 
-  it("stays listed once the subagent has ended, and Stop on its row stops it: the row goes, and its card on the subagent's says it was stopped", async () => {
+  it("stays listed once the subagent has ended, and Stop on its row stops it: the row goes, and its card on the subagent's says it was stopped; the subagent, which then wakes, is listed until it ends", async () => {
     const { all, playUntil, window } = await sessionInWindow({
       recording: subagentsCommandStopped,
     });
@@ -722,6 +723,9 @@ describe("a command a subagent left running in the background", () => {
     const ended = await playUntil(turnEnded);
     expect(openTasksIn(ended)).toHaveLength(1);
     await expect.element(tasksDockLineIn(window)).toHaveTextContent("Watch the build");
+    await expect
+      .poll(() => taskCardIn(all, "Check the folder")?.getAttribute("data-state"))
+      .toBe("completed");
     await turnIn(window)
       .getByRole("button", { name: /^Check the folder/u })
       .click();
@@ -735,13 +739,24 @@ describe("a command a subagent left running in the background", () => {
         name: text("session.backgroundTasks.stopTask", { task: "Watch the build" }),
       })
       .click();
-    const stopped = await playUntil((saved) => openTasksIn(saved).length === 0);
+    const woken = await playUntil((saved) =>
+      openTasksIn(saved).some(({ id }) => id === backgroundTaskIn(saved)?.id),
+    );
 
-    expect(stopped.turns[0]?.end?.reason).toBe("completed");
-    await expect.poll(() => tasksDockIn(window).query()).toBeNull();
+    expect(openTasksIn(woken)).toHaveLength(1);
+    expect(allTurnsEnded(woken)).toBe(true);
+    await expect
+      .poll(() => tasksListedIn(all).map((row) => row.split(" | ").slice(0, 2)))
+      .toEqual([["running", "Check the folder"]]);
     await expect
       .poll(() => rowsOnTheCard(all, "Check the folder")[0])
       .toEqual(["BackgroundTask", "Watch the build", "interrupted"]);
+    await expect
+      .poll(() => taskCardIn(all, "Watch the build")?.textContent)
+      .toMatch(new RegExp(`${text("session.task.stopped")}$`, "u"));
+
+    await playUntil((saved) => openTasksIn(saved).length === 0);
+    await expect.poll(() => tasksDockIn(window).query()).toBeNull();
   });
 });
 

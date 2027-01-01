@@ -43,7 +43,11 @@ const TaskNotification = Schema.Struct({
 const LiveTasks = Schema.Struct({
   subtype: Schema.Literal("background_tasks_changed"),
   tasks: Schema.Array(
-    Schema.Struct({ task_id: Schema.String, ambient: Schema.optional(Schema.Boolean) }),
+    Schema.Struct({
+      task_id: Schema.String,
+      ambient: Schema.optional(Schema.Boolean),
+      parent_task_id: Schema.optional(Schema.String),
+    }),
   ),
 });
 const TaskMessage = Schema.Union([
@@ -115,6 +119,8 @@ export class BackgroundTasks {
   readonly #seen = new Map<string, SeenTask>();
   readonly #runs = new Map<string, SessionItemId>();
   readonly #callsOfSubagents = new Map<string, string>();
+  readonly #promptsOfSubagents = new Map<string, string>();
+  readonly #ownerIdsOnLiveList = new Map<string, string>();
   readonly #ambient = new Set<string>();
   #live: ReadonlySet<string> = new Set();
   readonly #notifiedWhileLive = new Set<string>();
@@ -179,6 +185,11 @@ export class BackgroundTasks {
     }
     if (kind === "subagent" && message.tool_use_id !== undefined) {
       this.#callsOfSubagents.set(message.task_id, message.tool_use_id);
+      // Claude Code tells the prompt as it starts a subagent, and not as it wakes it again
+      // (`subagents-background-command.jsonl`; #120).
+      if (message.prompt !== undefined) {
+        this.#promptsOfSubagents.set(message.task_id, copyTaskAskedPrefix(message.prompt));
+      }
     }
     const id = taskItemId(conversation, message.task_id);
     if (message.run_id !== undefined) {
@@ -187,14 +198,11 @@ export class BackgroundTasks {
     this.#seen.set(message.task_id, {
       id,
       background: backgroundFromStart(kind, message.is_backgrounded),
-      owner: this.#subagentNamed(message.parent_task_id, conversation) ?? call.subagent,
+      owner: this.#ownerNamed(message, conversation) ?? call.subagent,
       content: new BackgroundTask({
         kind,
         title: message.description,
-        asked:
-          kind === "subagent" && message.prompt !== undefined
-            ? copyTaskAskedPrefix(message.prompt)
-            : starter.asked,
+        asked: this.#promptsOfSubagents.get(message.task_id) ?? starter.asked,
         toolCall: call.id,
         activity: null,
         endLine: null,
@@ -205,8 +213,13 @@ export class BackgroundTasks {
     return this.#reported(message.task_id, null);
   }
 
-  #subagentNamed(taskId: string | undefined, conversation: string): SubagentOfItem | null {
-    const call = taskId === undefined ? undefined : this.#callsOfSubagents.get(taskId);
+  #ownerNamed(
+    { parent_task_id, task_id }: typeof TaskStarted.Type,
+    conversation: string,
+  ): SubagentOfItem | null {
+    const [call] = [parent_task_id, this.#ownerIdsOnLiveList.get(task_id)].flatMap((named) =>
+      named === undefined || named === task_id ? [] : (this.#callsOfSubagents.get(named) ?? []),
+    );
     return call === undefined ? null : this.#toolCalls.subagentOf(call, conversation);
   }
 
@@ -272,6 +285,9 @@ export class BackgroundTasks {
         this.#ambient.add(task.task_id);
       } else {
         this.#ambient.delete(task.task_id);
+      }
+      if (task.parent_task_id !== undefined) {
+        this.#ownerIdsOnLiveList.set(task.task_id, task.parent_task_id);
       }
     }
     this.#live = new Set(

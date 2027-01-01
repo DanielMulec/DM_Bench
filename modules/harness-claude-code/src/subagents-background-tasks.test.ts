@@ -3,7 +3,7 @@ import { BackgroundTask } from "@dm-bench/core/shapes";
 import type { SessionId, SessionItem } from "@dm-bench/core/shapes";
 import { rowOf } from "@dm-bench/core/test-requests";
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, DateTime, Effect } from "effect";
+import { Clock, DateTime, Deferred, Effect } from "effect";
 
 import type { AgentSdk } from "./host.ts";
 import {
@@ -46,8 +46,29 @@ const stopsNoted = (sdk: AgentSdk) => {
   return { noting, stopped };
 };
 
-const started = Effect.fnUntraced(function* (played: string, edited: PlaybackOptions = {}) {
-  const { noting, stopped } = stopsNoted(replayRecording(played, edited));
+const answeringTheFirstStopLate = (sdk: AgentSdk) => {
+  const gate = Deferred.makeUnsafe<void>();
+  let stops = 0;
+  const late: AgentSdk = {
+    ...sdk,
+    query: (params) =>
+      Effect.map(sdk.query(params), (running) => ({
+        ...running,
+        stopTask: (taskId: string) =>
+          Effect.suspend(() => {
+            stops += 1;
+            return Effect.andThen(
+              running.stopTask(taskId),
+              stops === 1 ? Deferred.await(gate) : Effect.void,
+            );
+          }),
+      })),
+  };
+  return { late, answer: Deferred.succeed(gate, undefined) };
+};
+
+const startedOn = Effect.fnUntraced(function* (played: string, sdk: AgentSdk) {
+  const { noting, stopped } = stopsNoted(sdk);
   const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, noting));
   const sessionId = yield* startSession(client, played);
   yield* untilDeclared(client, sessionId);
@@ -56,6 +77,9 @@ const started = Effect.fnUntraced(function* (played: string, edited: PlaybackOpt
   yield* send(client, sessionId, recordedMessages(played)[0] ?? "");
   return { client, sentAt, sessionId, stopped };
 });
+
+const started = (played: string, edited: PlaybackOptions = {}) =>
+  startedOn(played, replayRecording(played, edited));
 
 const taskIn = (held: Held, title: string): SessionItem | undefined =>
   held.items.find(
@@ -101,19 +125,35 @@ const startIn = (played: string, title: string) =>
   startsIn(played).find((start) => start.title === title) ??
   assert.fail(`The recording starts no task titled ${title}.`);
 
-const namingAsItsSubagent = (title: string, named: string | undefined): PlaybackOptions => ({
+const ownedBy = <Task extends { readonly parent_task_id?: string }>(
+  { parent_task_id: _, ...task }: Task,
+  named: string | undefined,
+) => (named === undefined ? task : { ...task, parent_task_id: named });
+
+const namingAsItsSubagent = (
+  title: string,
+  named: { readonly atItsStart: string | undefined; readonly onTheLiveList: string | undefined },
+): PlaybackOptions => ({
   edit: (lines) =>
     lines.map((line) => {
-      if (
-        !("out" in line) ||
-        line.out.type !== "system" ||
-        line.out.subtype !== "task_started" ||
-        line.out.description !== title
-      ) {
+      if (!("out" in line) || line.out.type !== "system") {
         return line;
       }
-      const { parent_task_id: _, ...out } = line.out;
-      return { ...line, out: named === undefined ? out : { ...out, parent_task_id: named } };
+      const { out } = line;
+      switch (out.subtype) {
+        case "task_started":
+          return out.description === title
+            ? { ...line, out: ownedBy(out, named.atItsStart) }
+            : line;
+        case "background_tasks_changed": {
+          const tasks = out.tasks.map((task) =>
+            task.description === title ? ownedBy(task, named.onTheLiveList) : task,
+          );
+          return { ...line, out: { ...out, tasks } };
+        }
+        default:
+          return line;
+      }
     }),
 });
 
@@ -160,7 +200,7 @@ describe("a Background Task a subagent started, in the Claude Code Harness Adapt
   );
 
   it.effect(
-    "stays open once its subagent has ended, with the Session's row at working, and closes with Claude Code's line when it ends itself; the Turn Claude Code starts then names the subagent",
+    "stays open once its subagent has ended, with the Session's row at working, and closes with Claude Code's line when it ends itself; the subagent Claude Code wakes then runs again in its own Turn until it ends, and the Turn after it names it",
     () =>
       Effect.gen(function* () {
         const { client, sessionId } = yield* started(outlivesItsSubagent);
@@ -170,11 +210,18 @@ describe("a Background Task a subagent started, in the Claude Code Harness Adapt
           (held) => held.turns.length === 2 && noTurnRuns(held),
         );
         const row = yield* rowOf(client, sessionId);
-        const over = yield* playUntilHeld(client, sessionId, (held) =>
-          isOver(held, "Watch the build"),
+        const over = yield* playUntilHeld(
+          client,
+          sessionId,
+          (held) => isOver(held, "Watch the build") && !isOver(held, "Check the folder"),
+        );
+        const rowWhileWoken = yield* rowOf(client, sessionId);
+        const named = yield* playUntilHeld(
+          client,
+          sessionId,
+          (held) => held.turns.length === 3 && noTurnRuns(held),
         );
         const rowAfter = yield* rowOf(client, sessionId);
-        const named = yield* playUntilHeld(client, sessionId, (held) => held.turns.length === 3);
 
         assert.strictEqual(taskIn(outlived, "Check the folder")?.closing, "completed");
         assert.isNull(taskIn(outlived, "Watch the build")?.closing);
@@ -185,6 +232,15 @@ describe("a Background Task a subagent started, in the Claude Code Harness Adapt
           'Background command "Watch the build" completed (exit code 0)',
         );
         assert.strictEqual(contentIn(over, "Watch the build").ranForMillis, 15_018);
+        assert.isTrue(noTurnRuns(over));
+        assert.isNull(taskIn(over, "Check the folder")?.closing);
+        assert.strictEqual(taskIn(over, "Check the folder")?.turnId, over.turns[0]?.id);
+        assert.strictEqual(
+          contentIn(over, "Check the folder").asked,
+          contentIn(outlived, "Check the folder").asked,
+        );
+        assert.strictEqual(rowWhileWoken?.state, "working");
+        assert.strictEqual(taskIn(named, "Check the folder")?.closing, "completed");
         assert.strictEqual(rowAfter?.state, "idle");
         assert.strictEqual(
           named.turns[2]?.harnessStarted?.task,
@@ -243,6 +299,41 @@ describe("a Background Task a subagent started, in the Claude Code Harness Adapt
         assert.strictEqual(taskIn(held, "Run the tests in watch mode")?.closing, "interrupted");
         assert.strictEqual(contentIn(held, "Run the tests in watch mode").ranForMillis, 5671);
         assert.isNull(taskIn(held, "Start the preview server")?.closing);
+      }),
+  );
+
+  it.effect(
+    "its own Stop, asked while Claude Code has not answered its subagent's, is not handed over once Claude Code has ended it with that subagent, and the Stop after it is",
+    () =>
+      Effect.gen(function* () {
+        const { answer, late } = answeringTheFirstStopLate(replayRecording(stoppedWithItsSubagent));
+        const { client, sessionId, stopped } = yield* startedOn(stoppedWithItsSubagent, late);
+        const open = yield* playUntilHeld(
+          client,
+          sessionId,
+          (held) => held.turns.length === 1 && noTurnRuns(held),
+        );
+        yield* stopTask(client, sessionId, open, "Find the flaky tests");
+        yield* stopTask(client, sessionId, open, "Run the tests in watch mode");
+        yield* stopTask(client, sessionId, open, "Start the preview server");
+        for (let asked = 0; asked < 100; asked += 1) {
+          yield* client.DescribeHost();
+        }
+        const whileTheFirstWaits = [...stopped];
+        yield* playUntilHeld(client, sessionId, (now) =>
+          isOver(now, "Run the tests in watch mode"),
+        );
+        const onceItEnded = [...stopped];
+        yield* answer;
+        yield* playUntilHeld(client, sessionId, (now) => isOver(now, "Start the preview server"));
+
+        const subagent = startIn(stoppedWithItsSubagent, "Find the flaky tests").id;
+        assert.deepStrictEqual(whileTheFirstWaits, [subagent]);
+        assert.deepStrictEqual(onceItEnded, [subagent]);
+        assert.deepStrictEqual(stopped, [
+          subagent,
+          startIn(stoppedWithItsSubagent, "Start the preview server").id,
+        ]);
       }),
   );
 
@@ -312,7 +403,7 @@ describe("a Background Task a subagent started, in the Claude Code Harness Adapt
           [inner.toolCall, owner],
         );
         assert.strictEqual(taskIn(ownerStopped, "Start three things")?.closing, "interrupted");
-        assert.isNotNull(callIn(ownerStopped, "sleep 30")?.closing);
+        assert.strictEqual(callIn(ownerStopped, "sleep 30")?.closing, "failed");
         assert.strictEqual(taskIn(ownerStopped, "quiet watch")?.closing, "interrupted");
         assert.isNull(taskIn(ownerStopped, "Sleep a while")?.closing);
         assert.isNull(callIn(ownerStopped, "sleep 200")?.closing);
@@ -321,28 +412,36 @@ describe("a Background Task a subagent started, in the Claude Code Harness Adapt
           startIn(ofEachKind, "Sleep a while").id,
         ]);
         assert.strictEqual(taskIn(held, "Sleep a while")?.closing, "interrupted");
-        assert.isNotNull(callIn(held, "sleep 200")?.closing);
+        assert.strictEqual(callIn(held, "sleep 200")?.closing, "failed");
         assert.strictEqual(told.turns[2]?.harnessStarted?.task, taskIn(held, "Sleep a while")?.id);
       }),
   );
 
-  it.effect("the subagent Claude Code names on it goes before the one whose tool call it is", () =>
-    Effect.gen(function* () {
-      const { client, sessionId } = yield* started(
-        ofEachKind,
-        namingAsItsSubagent("quiet watch", startIn(ofEachKind, "Sleep a while").id),
-      );
-      const held = yield* playUntilHeld(
-        client,
-        sessionId,
-        (now) => taskIn(now, "quiet watch") !== undefined,
-      );
+  it.effect.each([
+    ["at its start, whatever its live list says", "Sleep a while", "Start three things"],
+    ["on its live list alone", undefined, "Sleep a while"],
+  ] as const)(
+    "the subagent Claude Code names %s goes before the one whose tool call it is",
+    ([, atItsStart, onTheLiveList]) =>
+      Effect.gen(function* () {
+        const { client, sessionId } = yield* started(
+          ofEachKind,
+          namingAsItsSubagent("quiet watch", {
+            atItsStart: atItsStart && startIn(ofEachKind, atItsStart).id,
+            onTheLiveList: startIn(ofEachKind, onTheLiveList).id,
+          }),
+        );
+        const held = yield* playUntilHeld(
+          client,
+          sessionId,
+          (now) => taskIn(now, "quiet watch") !== undefined,
+        );
 
-      assert.deepStrictEqual(startedByIn(held, "quiet watch"), {
-        id: startingCallIn(held, "Sleep a while"),
-        parent: startingCallIn(held, "Start three things"),
-      });
-    }),
+        assert.deepStrictEqual(startedByIn(held, "quiet watch"), {
+          id: startingCallIn(held, "Sleep a while"),
+          parent: startingCallIn(held, "Start three things"),
+        });
+      }),
   );
 
   it.effect.each([
@@ -354,7 +453,7 @@ describe("a Background Task a subagent started, in the Claude Code Harness Adapt
       Effect.gen(function* () {
         const { client, sessionId } = yield* started(
           ofEachKind,
-          namingAsItsSubagent("quiet watch", named),
+          namingAsItsSubagent("quiet watch", { atItsStart: named, onTheLiveList: named }),
         );
         const held = yield* playUntilHeld(
           client,
@@ -367,5 +466,22 @@ describe("a Background Task a subagent started, in the Claude Code Harness Adapt
           parent: null,
         });
       }),
+  );
+
+  it.effect("a subagent Claude Code names as its own owner is the main agent's", () =>
+    Effect.gen(function* () {
+      const itself = startIn(ofEachKind, "Start three things").id;
+      const { client, sessionId } = yield* started(
+        ofEachKind,
+        namingAsItsSubagent("Start three things", { atItsStart: itself, onTheLiveList: itself }),
+      );
+      const held = yield* playUntilHeld(
+        client,
+        sessionId,
+        (now) => taskIn(now, "Start three things") !== undefined,
+      );
+
+      assert.isNull(startedByIn(held, "Start three things"));
+    }),
   );
 });
