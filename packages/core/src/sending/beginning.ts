@@ -163,6 +163,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
   const { folder, harness, sessionId } = place;
   const { running, streams, taking } = state;
   const before = streams.get(sessionId);
+  const startedIn = yield* state.settings.slashCommandGeneration;
   const holdsTheConversation = Effect.sync(() => {
     state.holding.set(sessionId, stream);
   });
@@ -177,8 +178,8 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
     declared: (report) =>
       taking.withPermit(
         report._tag === "HarnessAnswered"
-          ? state.settings.answered(folder, report.answer)
-          : state.settings.slashCommandsChanged(folder, report.slashCommands),
+          ? state.settings.answered(folder, report.answer, startedIn)
+          : state.settings.slashCommandsChanged(folder, report.slashCommands, startedIn),
       ),
     named: (name) => takeName(state, stream, sessionId, name),
     holdsTheConversation,

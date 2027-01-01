@@ -7,6 +7,8 @@ const failuresThatWaitInFull = 3;
 
 export type Asking = symbol;
 
+export type Generation = symbol;
+
 interface Age {
   readonly askAgainAt: number;
   readonly failuresInARow: number;
@@ -17,6 +19,11 @@ const neverLearned: Age = { askAgainAt: 0, failuresInARow: 0, underWay: undefine
 
 export class SlashCommandAges {
   private readonly ages = new Map<string, Age>();
+  private current: Generation = Symbol("generation");
+
+  get generation(): Generation {
+    return this.current;
+  }
 
   private of(folder: string): Age {
     return this.ages.get(folder) ?? neverLearned;
@@ -50,8 +57,20 @@ export class SlashCommandAges {
     return counted;
   }
 
-  learned(folder: string, now: number): void {
+  private learned(folder: string, now: number): void {
     this.ages.set(folder, { ...neverLearned, askAgainAt: now + askedAgainAfter });
+  }
+
+  /**
+   * Takes the report of a Harness process that started in the generation given. One from before the
+   * last forgetting leaves the folder out of date, and an asking under way still counts.
+   */
+  reported(folder: string, startedIn: Generation, now: number): void {
+    if (startedIn === this.current) {
+      this.learned(folder, now);
+    } else {
+      this.ages.set(folder, { ...this.of(folder), askAgainAt: 0 });
+    }
   }
 
   /** A failure never brings the next asking forward, as where a Turn told the Slash Commands. */
@@ -68,6 +87,7 @@ export class SlashCommandAges {
   }
 
   forgetAll(): void {
+    this.current = Symbol("generation");
     this.ages.clear();
   }
 }

@@ -1,5 +1,4 @@
-import { Clock, Deferred, Effect, Equal, FiberSet, Option, Ref } from "effect";
-import type { Semaphore } from "effect";
+import { Clock, Deferred, Effect, Equal, FiberSet, Option, Ref, Semaphore } from "effect";
 
 import type { HarnessAnswer } from "../harness-contract.ts";
 import { HarnessSlot } from "../harness-slot.ts";
@@ -9,7 +8,7 @@ import type { SlashCommand } from "../shapes.ts";
 import { nothingKept } from "./declarations.ts";
 import type { KeptInFolder } from "./declarations.ts";
 import { SlashCommandAges } from "./slash-command-ages.ts";
-import type { Asking } from "./slash-command-ages.ts";
+import type { Asking, Generation } from "./slash-command-ages.ts";
 
 export const makeFolderDeclarations = Effect.fnUntraced(function* (
   inOrder: Semaphore.Semaphore,
@@ -19,6 +18,8 @@ export const makeFolderDeclarations = Effect.fnUntraced(function* (
   const projects = yield* Projects;
   const kept = yield* Ref.make<ReadonlyMap<string, KeptInFolder>>(new Map());
   const askings = yield* FiberSet.make<void>();
+  const refreshes = yield* FiberSet.make<void>();
+  const permits = new Map<string, Semaphore.Semaphore>();
   const asked = new Map<string, Deferred.Deferred<void>>();
   const ages = new SlashCommandAges();
 
@@ -68,17 +69,27 @@ export const makeFolderDeclarations = Effect.fnUntraced(function* (
       return same ? undefined : { answer, slashCommands: listed.slashCommands };
     });
 
-  const answered = (folder: string, answer: HarnessAnswer) =>
+  const answered = (folder: string, answer: HarnessAnswer, startedIn: Generation) =>
     keep(folder, (_, now) => {
-      ages.learned(folder, now);
+      ages.reported(folder, startedIn, now);
       return { answer: Option.some(answer), slashCommands: answer.slashCommands };
     });
 
-  const slashCommandsChanged = (folder: string, slashCommands: ReadonlyArray<SlashCommand>) =>
+  const slashCommandsChanged = (
+    folder: string,
+    slashCommands: ReadonlyArray<SlashCommand>,
+    startedIn: Generation,
+  ) =>
     keep(folder, ({ answer }, now) => {
-      ages.learned(folder, now);
+      ages.reported(folder, startedIn, now);
       return { answer, slashCommands };
     });
+
+  const onceTheAskingBeforeIsGone = (folder: string, asks: Effect.Effect<void>) => {
+    const permit = permits.get(folder) ?? Semaphore.makeUnsafe(1);
+    permits.set(folder, permit);
+    return permit.withPermit(asks);
+  };
 
   const ask = (folder: string, takes: "everything" | "slashCommands") => {
     const asking = ages.begin(folder);
@@ -101,7 +112,10 @@ export const makeFolderDeclarations = Effect.fnUntraced(function* (
             answer === null ? Effect.void : keepAsked(folder, asking, takes, answer),
           ),
         ),
-    }).pipe(Effect.ensuring(failedUnlessLearned));
+    }).pipe(
+      (asks) => onceTheAskingBeforeIsGone(folder, asks),
+      Effect.ensuring(failedUnlessLearned),
+    );
   };
 
   const askOnce = (folder: string) =>
@@ -122,14 +136,18 @@ export const makeFolderDeclarations = Effect.fnUntraced(function* (
     }).pipe(Effect.uninterruptible);
 
   const refreshSlashCommands = (folder: string) =>
-    Effect.flatMap(Clock.currentTimeMillis, (now) => {
-      if (!ages.mayAsk(folder, now)) {
-        return Effect.void;
-      }
-      return asked.has(folder)
-        ? Effect.asVoid(FiberSet.run(askings, ask(folder, "slashCommands")))
-        : Effect.asVoid(askOnce(folder));
-    }).pipe(Effect.uninterruptible);
+    Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      ages.mayAsk(folder, now)
+        ? Effect.asVoid(FiberSet.run(refreshes, ask(folder, "slashCommands")))
+        : Effect.void,
+    ).pipe(Effect.uninterruptible);
+
+  const forgetSlashCommands = Effect.sync(() => {
+    ages.forgetAll();
+    for (const refresh of refreshes) {
+      refresh.interruptUnsafe();
+    }
+  });
 
   const ensureAnswer = (folder: string) =>
     inOrder
@@ -149,6 +167,7 @@ export const makeFolderDeclarations = Effect.fnUntraced(function* (
     askOnce,
     ensureAnswer,
     refreshSlashCommands,
-    forgetSlashCommands: Effect.sync(() => ages.forgetAll()),
+    forgetSlashCommands,
+    generation: Effect.sync(() => ages.generation),
   };
 });

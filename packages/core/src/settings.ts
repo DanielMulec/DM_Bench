@@ -8,6 +8,7 @@ import { Projects } from "./projects.ts";
 import { declarationsOf } from "./settings/declarations.ts";
 import type { Declarations, KeptInFolder } from "./settings/declarations.ts";
 import { makeFolderDeclarations } from "./settings/folder-declarations.ts";
+import type { Generation } from "./settings/slash-command-ages.ts";
 import {
   PermissionMode,
   SessionId,
@@ -106,7 +107,11 @@ export class Settings extends Context.Service<
      * Commands, in place of what was kept there, and tells every Client of a Session there,
      * also when the keeper is interrupted.
      */
-    readonly answered: (folder: string, answer: HarnessAnswer) => Effect.Effect<void>;
+    readonly answered: (
+      folder: string,
+      answer: HarnessAnswer,
+      startedIn: Generation,
+    ) => Effect.Effect<void>;
     /**
      * Keeps the Slash Commands the Harness reported changed in the Working Folder, in place of
      * those kept there, and tells every Client of a Session there, also when the keeper is
@@ -115,6 +120,7 @@ export class Settings extends Context.Service<
     readonly slashCommandsChanged: (
       folder: string,
       slashCommands: ReadonlyArray<SlashCommand>,
+      startedIn: Generation,
     ) => Effect.Effect<void>;
     /**
      * Asks the Harness again for the Slash Commands of the Working Folder, without waiting for it,
@@ -123,11 +129,16 @@ export class Settings extends Context.Service<
      */
     readonly refreshSlashCommands: (folder: string) => Effect.Effect<void>;
     /**
-     * Takes the Slash Commands kept for every Working Folder as out of date, so that the next
-     * `refreshSlashCommands` asks. They stay listed until then, and an answer already on its way
-     * brings none.
+     * Takes the Slash Commands kept for every Working Folder, and those a Harness process started
+     * before still reports, as out of date, so that the next `refreshSlashCommands` asks, once an
+     * asking under way, which brings none, is gone. They stay listed until then.
      */
     readonly forgetSlashCommands: Effect.Effect<void>;
+    /**
+     * The `startedIn` of what a Harness process reports, read as it starts; another one after every
+     * `forgetSlashCommands`.
+     */
+    readonly slashCommandGeneration: Effect.Effect<Generation>;
   }
 >()("dm-bench/core/Settings") {
   static readonly layer = Layer.effect(
@@ -378,6 +389,7 @@ export class Settings extends Context.Service<
         slashCommandsChanged: inFolders.slashCommandsChanged,
         refreshSlashCommands: inFolders.refreshSlashCommands,
         forgetSlashCommands: inFolders.forgetSlashCommands,
+        slashCommandGeneration: inFolders.generation,
         gone,
       });
     }),

@@ -35,7 +35,7 @@ describe("the wait for what the Harness declares in a Working Folder", () => {
           .pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 1), Effect.forkChild);
         yield* Effect.forEach(Array.from({ length: step }), () => Effect.yieldNow);
         askedAtStep.push(askedIn.has(folder));
-        yield* settings.answered(folder, declaresNothing);
+        yield* settings.answered(folder, declaresNothing, yield* settings.slashCommandGeneration);
         for (let asked = 0; asked < 200 && waiting.pollUnsafe() === undefined; asked += 1) {
           yield* Effect.yieldNow;
         }
