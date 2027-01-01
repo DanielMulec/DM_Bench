@@ -20,6 +20,7 @@
     "@dm-bench/core": "workspace:*",
     "@dm-bench/host-program": "workspace:*",
     "@dm-bench/lint-rules": "workspace:*",
+    "@dm-bench/shell": "workspace:*",
     "@dm-bench/window-program": "workspace:*",
     "@effect/tsgo": "0.80.0",
     "@types/node": "24.19.5",

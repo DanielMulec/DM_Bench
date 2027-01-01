@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,6 +74,17 @@ describe("the solo lock", () => {
     expect(holderOf(lock)).toBe(11);
     release(lock, 11);
     expect(existsSync(lock)).toBe(false);
+  });
+
+  it("is taken beside a link of the holder's name, whose target stays as it is", () => {
+    const theirs = join(folder, "theirs");
+    writeFileSync(theirs, "theirs");
+    symlinkSync(theirs, `${lock}.pid-11`);
+
+    expect(tryToTake(lock, 11, thisMachine)).toBe(true);
+
+    expect(readFileSync(theirs, "utf8")).toBe("theirs");
+    expect(readdirSync(folder).toSorted()).toEqual(["lock", "lock.pid-11", "theirs"]);
   });
 
   it("is waited for while its holder runs, with a report at once and every 30 seconds", async () => {

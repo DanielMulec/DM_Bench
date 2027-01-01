@@ -31,15 +31,14 @@ const places = () => ({
 const conversationIdIn = (name: string): string | undefined =>
   /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}(?=\.jsonl$|$)/u.exec(name)?.[0];
 
-const namesWithConversations = (place: string): ReadonlyArray<string> =>
-  namesIn(place).flatMap((name) => [
-    name,
-    ...namesIn(join(place, name))
-      .filter((inside) => conversationIdIn(inside) !== undefined)
-      .map((inside) => join(name, inside)),
-  ]);
-
-export const harnessFilesNow = (): HarnessFiles => {
+const harnessFilesLookingInto = (isLookedInto: (folder: string) => boolean): HarnessFiles => {
+  const namesWithConversations = (place: string): ReadonlyArray<string> =>
+    namesIn(place).flatMap((name) => [
+      name,
+      ...(isLookedInto(name) ? namesIn(join(place, name)) : [])
+        .filter((inside) => conversationIdIn(inside) !== undefined)
+        .map((inside) => join(name, inside)),
+    ]);
   const { conversations, temporaryFiles, ...others } = places();
   const names: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
     ...[conversations, temporaryFiles].map(
@@ -50,9 +49,11 @@ export const harnessFilesNow = (): HarnessFiles => {
   return Object.fromEntries(names);
 };
 
-const pathsSince = (before: HarnessFiles): ReadonlySet<string> =>
+export const harnessFilesNow = (): HarnessFiles => harnessFilesLookingInto(() => true);
+
+const pathsSince = (before: HarnessFiles, now: HarnessFiles): ReadonlySet<string> =>
   new Set(
-    Object.entries(harnessFilesNow()).flatMap(([place, names]) => {
+    Object.entries(now).flatMap(([place, names]) => {
       const known = before[place];
       if (known === undefined) {
         throw new Error(`The state says nothing of ${place}: it was taken of other folders.`);
@@ -67,7 +68,7 @@ const pathsSince = (before: HarnessFiles): ReadonlySet<string> =>
  * Throws where `before` was taken of other folders, as everything would look new.
  */
 export const newHarnessFiles = (before: HarnessFiles): ReadonlyArray<string> => {
-  const added = pathsSince(before);
+  const added = pathsSince(before, harnessFilesNow());
   return [...added].filter((path) => !added.has(dirname(path)));
 };
 
@@ -152,9 +153,13 @@ interface FilesOfAFolder {
 export const newHarnessFilesOf = (before: HarnessFiles, workingFolder: string): FilesOfAFolder => {
   const folder = checkedWorkingFolder(workingFolder);
   const { conversations, environments, plans, taskLists, temporaryFiles } = places();
-  const added = pathsSince(before);
-  const kept = join(conversations, projectFolderName(folder));
-  const temporary = join(temporaryFiles, projectFolderName(folder));
+  const ownName = projectFolderName(folder);
+  const added = pathsSince(
+    before,
+    harnessFilesLookingInto((name) => name === ownName),
+  );
+  const kept = join(conversations, ownName);
+  const temporary = join(temporaryFiles, ownName);
   const isNew = (path: string) => added.has(path) || added.has(dirname(path));
   const inside = (parent: string) =>
     namesIn(parent)

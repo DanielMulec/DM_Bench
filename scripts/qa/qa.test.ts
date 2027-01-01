@@ -1,8 +1,11 @@
 import { harnessNames } from "@dm-bench/lint-rules/harness-names";
+import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   utimesSync,
@@ -19,6 +22,7 @@ import {
   portIn,
   shellAndHostIn,
   shellNamedIn,
+  shellSwitchesIn,
   startCommand,
   targetOf,
 } from "./development-copy.ts";
@@ -79,6 +83,29 @@ describe("a QA run's folder", () => {
     expect(readdirSync(join(folder, "run"))).toEqual(["logs"]);
   });
 
+  it.runIf(process.platform === "darwin")(
+    "is refused in the Installed Copy's Data Folder by another case, before either is there",
+    () => {
+      for (const named of [".DMBENCH", ".DmBench/qa"]) {
+        expect(() => openRunFolder(join(folder, named), folder), named).toThrow(/Installed Copy/u);
+      }
+
+      expect(readdirSync(folder)).toEqual([]);
+    },
+  );
+
+  it("notes its copy beside a link of its process's name, whose target stays as it is", () => {
+    const run = openRunFolder(join(folder, "run"), folder);
+    const theirs = join(folder, "theirs.json");
+    writeFileSync(theirs, "theirs");
+    symlinkSync(theirs, join(folder, "run", `.started.json.${process.pid}`));
+
+    run.noteStarted({ root, log: "a.log" });
+
+    expect(readFileSync(theirs, "utf8")).toBe("theirs");
+    expect(run.started()).toEqual({ root, log: "a.log" });
+  });
+
   it("is refused where a link in it leads to nothing, or its record is a link", () => {
     symlinkSync(join(folder, ".dmbench"), join(folder, "link"));
     mkdirSync(join(folder, "run"));
@@ -114,9 +141,21 @@ describe("a Development Copy for QA", () => {
     "--remote-debugging-port=1",
     "--no-modules=x",
   ])("is not started with %j, which could name another Data Folder or show the Window", (given) => {
-    expect(() => startCommand("/run/data", ["--no-modules", given], () => "")).toThrow(
+    expect(() => shellSwitchesIn(["--no-modules", given])).toThrow(
       /Only --no-modules .*Data Folder is `data`/u,
     );
+  });
+
+  it("has no run folder made where it is given a switch that it does not take", () => {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      [join(import.meta.dirname, "start.ts"), join(folder, "run"), "--visible"],
+      { encoding: "utf8", timeout: 20_000 },
+    );
+
+    expect(stderr).toContain("Only --no-modules may follow the run folder");
+    expect(status).toBe(1);
+    expect(existsSync(join(folder, "run"))).toBe(false);
   });
 
   it("is, as built last, the newest that is not still being built", () => {

@@ -97,7 +97,8 @@ export const stillRunning = (
   seen: ReadonlyMap<string, SeenProcess>,
 ): ReadonlyArray<SeenProcess> => rows.filter((row) => !row.zombie && seen.has(identityOf(row)));
 
-const hasEndedAlready = (error: unknown): boolean =>
+/** Whether a signal failed because its process had ended. */
+export const hasEndedAlready = (error: unknown): boolean =>
   error instanceof Error && "code" in error && error.code === "ESRCH";
 
 const killEach = (targets: ReadonlyArray<SeenProcess>): ReadonlyArray<string> =>

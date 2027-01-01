@@ -18,6 +18,7 @@ import { pollMillis, pollUntilFound, withinLimit } from "../launch-test/limits.t
 import {
   addDescendants,
   followTree,
+  hasEndedAlready,
   identityOf,
   killAndConfirm,
   readProcesses,
@@ -34,7 +35,21 @@ const killLimitMillis = 10_000;
 const shellPackage = join(import.meta.dirname, "../../programs/shell");
 const builtCopies = join(shellPackage, "node_modules/.cache/development-copy");
 const hostStart = "programs/host/src/main.ts --port ";
-const shellSwitches: ReadonlySet<string> = new Set(["--no-modules"]);
+const shellSwitches = ["--no-modules"] as const;
+type ShellSwitch = (typeof shellSwitches)[number];
+
+const isShellSwitch = (given: string): given is ShellSwitch =>
+  shellSwitches.some((each) => each === given);
+
+/** The switches given for the Shell; throws where one of them is not for a QA run to set. */
+export const shellSwitchesIn = (given: ReadonlyArray<string>): ReadonlyArray<ShellSwitch> => {
+  if (!given.every(isShellSwitch)) {
+    throw new Error(
+      `Only ${shellSwitches.join(", ")} may follow the run folder: the Data Folder is \`data\` in it, and the Window stays hidden.`,
+    );
+  }
+  return given;
+};
 
 /** The port in a Data Folder's `debugging-port`, or undefined while it holds none. */
 export const portIn = (dataFolder: string): number | undefined => {
@@ -68,14 +83,9 @@ export const builtLastIn = (copies: string): string => {
  */
 export const startCommand = (
   dataFolder: string,
-  switches: ReadonlyArray<string>,
+  switches: ReadonlyArray<ShellSwitch>,
   built: () => string = () => builtLastIn(builtCopies),
 ): readonly [string, ...ReadonlyArray<string>] => {
-  if (switches.some((each) => !shellSwitches.has(each))) {
-    throw new Error(
-      `Only ${[...shellSwitches].join(", ")} may follow the run folder: the Data Folder is \`data\` in it, and the Window stays hidden.`,
-    );
-  }
   const onDataFolder = `--data-folder=${dataFolder}`;
   return switches.length === 0
     ? [process.execPath, join(shellPackage, "src/development-copy.ts"), onDataFolder]
@@ -242,7 +252,7 @@ const startClaimed = async (
  */
 export const startCopy = async (
   run: RunFolder,
-  switches: ReadonlyArray<string>,
+  switches: ReadonlyArray<ShellSwitch>,
   command = startCommand(run.dataFolder, switches),
 ): Promise<UpCopy> => {
   if (!tryToTake(run.starting, process.pid, thisMachine)) {
@@ -281,7 +291,14 @@ const signalIfRunning = async (target: SeenProcess, signal: NodeJS.Signals): Pro
   if (stillRunning(await readProcesses(), mapOf([target])).length === 0) {
     return false;
   }
-  return process.kill(target.pid, signal);
+  try {
+    return process.kill(target.pid, signal);
+  } catch (error) {
+    if (hasEndedAlready(error)) {
+      return false;
+    }
+    throw error;
+  }
 };
 
 /**

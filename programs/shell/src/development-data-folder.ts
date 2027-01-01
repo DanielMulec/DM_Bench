@@ -75,6 +75,13 @@ const isAtOrIn = (path: string, folder: string): boolean =>
   areOneFolderOrWouldBe(path, folder) ||
   (dirname(path) !== path && isAtOrIn(dirname(path), folder));
 
+const linksFollowed = (path: string): string =>
+  withLinksFollowed(path, pathsOfThisSystem, linkTargetOnDisk);
+
+/** Whether `path` is by any name the Installed Copy's Data Folder in `home` or in it, there or not. */
+export const isInInstalledDataFolder = (path: string, home: string): boolean =>
+  isAtOrIn(linksFollowed(path), linksFollowed(installedDataFolderIn(home)));
+
 /**
  * The Data Folder `named` for a Development Copy, as the path without links that was checked.
  * Throws where it is no absolute path, or is by any name the Installed Copy's Data Folder in
@@ -84,13 +91,8 @@ export const developmentDataFolder = (named: string, home: string): string => {
   if (!isAbsolute(named)) {
     throw new TypeError(`--data-folder names no absolute path: "${named}".`);
   }
-  const dataFolder = withLinksFollowed(named, pathsOfThisSystem, linkTargetOnDisk);
-  const installed = withLinksFollowed(
-    installedDataFolderIn(home),
-    pathsOfThisSystem,
-    linkTargetOnDisk,
-  );
-  if (isAtOrIn(dataFolder, installed)) {
+  const dataFolder = linksFollowed(named);
+  if (isInInstalledDataFolder(dataFolder, home)) {
     throw new TypeError(`--data-folder names the Installed Copy's Data Folder: "${named}".`);
   }
   return dataFolder;

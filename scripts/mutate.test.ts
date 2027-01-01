@@ -16,9 +16,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text as textOf } from "node:stream/consumers";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { guardFile } from "./mutate/guard.ts";
+import { tryMutation } from "./mutate/mutations.ts";
 
 const mutate = join(import.meta.dirname, "mutate.ts");
 const source = "export const limit = 10;\nexport const name = 'limit';\n";
@@ -316,6 +317,51 @@ describe("scripts/mutate.ts", { timeout: 60_000 }, () => {
 
     expect(errors).toContain("--limit is no number of seconds");
     expect(code).toBe(2);
+  });
+});
+
+/** Tries a mutation, and does `meanwhile` after the first look at the file, as the guard starts. */
+const tried = async (meanwhile: (code: string) => void) => {
+  const code = join(folder, "code");
+  mkdirSync(code);
+  writeFileSync(join(code, "source.ts"), source);
+  vi.stubEnv("TMPDIR", folder);
+  const runTests = vi.fn(async () => 1);
+  const problems: Array<string> = [];
+  const trying = tryMutation(raisesTheLimit, code, runTests, (problem) => problems.push(problem));
+  const copiesMeanwhile = copiesKept();
+
+  meanwhile(code);
+  const outcome = await trying;
+
+  expect(copiesMeanwhile).toHaveLength(1);
+  expect(copiesKept()).toEqual([]);
+  expect(runTests).not.toHaveBeenCalled();
+  return { code, outcome, problems: problems.join("\n") };
+};
+
+describe("a mutation that cannot be made once its guard is ready", { timeout: 30_000 }, () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("is an error whose guard has ended, where the file is gone", async () => {
+    const { code, outcome, problems } = await tried((folderOfIt) => {
+      rmSync(join(folderOfIt, "source.ts"));
+    });
+
+    expect([outcome, problems]).toEqual(["ERROR", expect.stringMatching(/raises.*ENOENT/u)]);
+    expect(readdirSync(code)).toEqual([]);
+  });
+
+  it("is an error whose guard has ended, where the file cannot be written", async () => {
+    const { code, outcome, problems } = await tried((folderOfIt) => {
+      chmodSync(folderOfIt, 0o500);
+    });
+    chmodSync(code, 0o700);
+
+    expect([outcome, problems]).toEqual(["ERROR", expect.stringMatching(/raises.*EACCES/u)]);
+    expect(readFileSync(join(code, "source.ts"), "utf8")).toBe(source);
   });
 });
 

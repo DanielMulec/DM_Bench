@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "main": "./src/main.ts",
-  "exports": {},
+  "exports": {
+    "./development-data-folder": "./src/development-data-folder.ts"
+  },
   "dependencies": {
     "@dm-bench/core": "workspace:*"
   },

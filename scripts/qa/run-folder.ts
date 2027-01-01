@@ -1,7 +1,9 @@
+import { isInInstalledDataFolder } from "@dm-bench/shell/development-data-folder";
 import { Schema } from "effect";
+import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { replaceFile } from "../replace-file.ts";
 
@@ -18,10 +20,7 @@ const Started = Schema.Struct({
   host: Schema.optionalKey(Process),
 });
 
-/**
- * The Development Copy a QA run started last: the process every other one of it descends from, the
- * log of its output and, once it is up, its Shell and its Host.
- */
+/** The Development Copy a QA run started last: noted at its start, and in full once it is up. */
 export type Started = typeof Started.Type;
 
 const readRecord = Schema.decodeUnknownSync(Schema.fromJsonString(Started));
@@ -37,11 +36,6 @@ export interface RunFolder {
   readonly started: () => Started | undefined;
   readonly noteStarted: (started: Started) => void;
 }
-
-const isIn = (path: string, folder: string): boolean => {
-  const below = relative(folder, path);
-  return below === "" || (below !== ".." && !below.startsWith(`..${sep}`));
-};
 
 const realPathOf = (path: string): string => {
   if (existsSync(path)) {
@@ -59,7 +53,6 @@ const realPathOf = (path: string): string => {
  */
 export const openRunFolder = (named: string, home = homedir()): RunFolder => {
   const folder = resolve(named);
-  const installed = realPathOf(join(home, ".dmbench"));
   const [dataFolder, shots, logs] = [
     join(folder, "data"),
     join(folder, "shots"),
@@ -67,7 +60,7 @@ export const openRunFolder = (named: string, home = homedir()): RunFolder => {
   ];
   const record = join(folder, "started.json");
   const parts = [dataFolder, shots, logs];
-  if ([folder, ...parts].some((path) => isIn(realPathOf(path), installed))) {
+  if ([folder, ...parts].some((path) => isInInstalledDataFolder(realPathOf(path), home))) {
     throw new Error(`The QA run's folder is in the Installed Copy's Data Folder: ${named}`);
   }
   if (lstatSync(record, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
@@ -83,6 +76,6 @@ export const openRunFolder = (named: string, home = homedir()): RunFolder => {
     starting: join(folder, "starting.lock"),
     started: () => (existsSync(record) ? readRecord(readFileSync(record, "utf8")) : undefined),
     noteStarted: (started) =>
-      replaceFile(record, `${JSON.stringify(started, null, 2)}\n`, `${process.pid}`),
+      replaceFile(record, `${JSON.stringify(started, null, 2)}\n`, randomUUID()),
   };
 };

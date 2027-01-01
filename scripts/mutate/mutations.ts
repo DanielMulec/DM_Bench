@@ -37,10 +37,11 @@ const leadsOutOf = (root: string, path: string): boolean => {
 
 const fileIn = (root: string, file: string): string => {
   const named = resolve(root, file);
-  if (leadsOutOf(root, named) || leadsOutOf(realpathSync(root), realpathSync(named))) {
+  const path = leadsOutOf(root, named) ? undefined : realpathSync(named);
+  if (path === undefined || leadsOutOf(realpathSync(root), path)) {
     throw new Error(`${file} is outside this checkout`);
   }
-  return realpathSync(named);
+  return path;
 };
 
 const bytesToBreak = ({ file, new: changed, old }: Mutation, root: string) => {
@@ -90,14 +91,19 @@ const outcomeOf = (exitCode: number): Outcome => {
   return exitCode === ranTooLong || exitCode >= 126 ? "ERROR" : "KILLED";
 };
 
-const guardedBytesToBreak = async (mutation: Mutation, root: string) => {
-  const bytes = bytesToBreak(mutation, root);
-  const guard = await guardFile(bytes.path, bytes.before, bytes.broken);
-  if (!readFileSync(bytes.path).equals(bytes.before)) {
+const breakUnderGuard = async (mutation: Mutation, root: string) => {
+  const { before, broken, path } = bytesToBreak(mutation, root);
+  const guard = await guardFile(path, before, broken);
+  try {
+    if (!readFileSync(path).equals(before)) {
+      throw new Error(`${mutation.file} was changed meanwhile`);
+    }
+    replaceFile(path, broken, guard.writer);
+  } catch (error) {
     await guard.disarm();
-    throw new Error(`${mutation.file} was changed meanwhile`);
+    throw error;
   }
-  return { ...bytes, guard };
+  return { path, before, guard };
 };
 
 /**
@@ -111,15 +117,14 @@ export const tryMutation = async (
   runTests: () => Promise<number>,
   tell: (problem: string) => void,
 ): Promise<Outcome> => {
-  const made = await guardedBytesToBreak(mutation, root).catch((error: unknown) => {
+  const made = await breakUnderGuard(mutation, root).catch((error: unknown) => {
     tell(`"${mutation.name}": ${reasonOf(error)}`);
   });
   if (made === undefined) {
     return "ERROR";
   }
-  const { before, broken, guard, path } = made;
+  const { before, guard, path } = made;
   try {
-    replaceFile(path, broken, guard.writer);
     return outcomeOf(await runTests());
   } finally {
     replaceFile(path, before, guard.writer);

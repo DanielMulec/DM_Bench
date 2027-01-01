@@ -2,9 +2,10 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { identityOf, readProcesses } from "../launch-test/processes.ts";
+import { thisMachine } from "../solo/lock.ts";
 import { endCopy, startCopy } from "./development-copy.ts";
 import { openRunFolder } from "./run-folder.ts";
 import type { RunFolder } from "./run-folder.ts";
@@ -19,20 +20,15 @@ beforeEach(() => {
   path = process.env["PATH"] ?? "";
 });
 
-const isAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+const isAlive = thisMachine.isRunning;
+/** The process ids noted whole; 0, which an empty line would read as, is this test's own group. */
+const pids = (): ReadonlyArray<number> => {
+  const noted = existsSync(join(folder, "pids")) ? readFileSync(join(folder, "pids"), "utf8") : "";
+  return [...noted.matchAll(/^[1-9]\d*(?=\n)/gmu)].map(([pid]) => Number(pid));
 };
-const pids = (): ReadonlyArray<number> =>
-  existsSync(join(folder, "pids"))
-    ? readFileSync(join(folder, "pids"), "utf8").trim().split("\n").map(Number)
-    : [];
 
 afterEach(() => {
+  vi.restoreAllMocks();
   process.env["PATH"] = path;
   for (const pid of pids().filter(isAlive)) {
     process.kill(pid, "SIGKILL");
@@ -132,12 +128,35 @@ describe("a Development Copy that is started for QA", { timeout: 60_000 }, () =>
   it("has what outlived its Shell ended by a stop, which signals nothing else", async () => {
     await startCopy(run, [], standIn("is stubborn"));
     const { host, shell } = run.started() ?? {};
-    process.kill(shell?.pid ?? 0, "SIGKILL");
+    assert(shell !== undefined, "no Shell was noted");
+    process.kill(shell.pid, "SIGKILL");
     await expect.poll(() => pids().filter(isAlive), { timeout: 10_000 }).toEqual([host?.pid]);
 
     const ended = await endCopy(run, "quit", 500);
 
     expect(ended).toMatchObject({ signalled: undefined, processes: 1, left: [{ pid: host?.pid }] });
+    expect(pids().filter(isAlive)).toEqual([]);
+  });
+
+  it("is ended whole where its Shell ends just before a stop signals it", async () => {
+    await startCopy(run, [], standIn("is stubborn"));
+    const { host, shell } = run.started() ?? {};
+    assert(shell !== undefined, "no Shell was noted");
+    const kill = process.kill.bind(process);
+    vi.spyOn(process, "kill").mockImplementation((pid, signal) => {
+      if (pid === shell.pid && signal === "SIGTERM") {
+        kill(pid, "SIGKILL");
+        const deadline = performance.now() + 10_000;
+        while (isAlive(pid) && performance.now() < deadline) {
+          // Its launcher, another process, reaps it meanwhile.
+        }
+      }
+      return kill(pid, signal);
+    });
+
+    const ended = await endCopy(run, "quit", 500);
+
+    expect(ended).toMatchObject({ signalled: undefined, left: [{ pid: host?.pid }] });
     expect(pids().filter(isAlive)).toEqual([]);
   });
 });

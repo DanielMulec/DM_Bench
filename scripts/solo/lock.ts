@@ -1,13 +1,8 @@
-import {
-  linkSync,
-  mkdirSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { linkSync, mkdirSync, readFileSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+
+import { writeNewFile } from "../replace-file.ts";
 
 const reportEveryMillis = 30_000;
 const pollMillis = 1000;
@@ -47,8 +42,8 @@ export const takenAt = (lock: string): number | undefined =>
  * then, or was taken from under a maker that had stood still.
  */
 export const nameHolder = (lock: string, pid: number): boolean => {
-  const written = `${lock}.pid-${pid}`;
-  writeFileSync(written, `${pid}\n`);
+  const written = `${lock}.pid-${pid}-${randomUUID()}`;
+  writeNewFile(written, `${pid}\n`);
   try {
     linkSync(written, holderFileIn(lock));
     return true;

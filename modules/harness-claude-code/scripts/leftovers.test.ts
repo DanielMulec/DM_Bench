@@ -2,6 +2,7 @@ import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 import { Schema } from "effect";
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -233,6 +234,22 @@ describe("what a run left in Claude Code's folders", () => {
       ...files,
       temporary,
     ]);
+  });
+
+  it("goes also where the folder of another working folder cannot be read", () => {
+    const [unreadable = ""] = converse(join(root, "another")).folders.slice(-1);
+    const before = written();
+    const { files, folders } = converse(workingFolder);
+    chmodSync(unreadable, 0o000);
+
+    try {
+      assert.deepStrictEqual(removeNewHarnessFilesOf(before, workingFolder).removed, [
+        ...files,
+        ...folders,
+      ]);
+    } finally {
+      chmodSync(unreadable, 0o700);
+    }
   });
 
   it.each(["", "work", "/", "//", "/tmp/..", homedir(), dirname(homedir())])(

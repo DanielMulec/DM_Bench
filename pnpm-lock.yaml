@@ -209,6 +209,9 @@ importers:
       '@dm-bench/lint-rules':
         specifier: workspace:*
         version: link:packages/lint-rules
+      '@dm-bench/shell':
+        specifier: workspace:*
+        version: link:programs/shell
       '@dm-bench/window-program':
         specifier: workspace:*
         version: link:programs/window
