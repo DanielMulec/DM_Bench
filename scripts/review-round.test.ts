@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -9,7 +10,14 @@ import {
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
-import { git, plant, runScript, throwawayFolder } from "./test-support/working-tree-copies.ts";
+import {
+  childTimeoutMillis,
+  git,
+  plant,
+  repo,
+  runScript,
+  throwawayFolder,
+} from "./test-support/working-tree-copies.ts";
 
 const round = (args: ReadonlyArray<string>, options: Parameters<typeof runScript>[2] = {}) =>
   runScript("review-round.py", args, options);
@@ -121,6 +129,21 @@ describe("preparing a review round", () => {
   });
 });
 
+/** Runs the script with the replacement of the number told refused, as by a file that is locked. */
+const refusingAReplacement = `
+import os, runpy, sys
+refused = int(sys.argv.pop(1))
+replace, asked = os.replace, 0
+def replace_unless_refused(source, target):
+    global asked
+    asked += 1
+    if asked == refused:
+        raise PermissionError(1, "refused by the test")
+    replace(source, target)
+os.replace = replace_unless_refused
+runpy.run_path(${JSON.stringify(join(repo, "scripts/review-round.py"))}, run_name="__main__")
+`;
+
 describe("preparing a round anew", () => {
   it("leaves the round before as it was where one of its files cannot be written", () => {
     const cwd = repositoryWithABranch();
@@ -134,6 +157,36 @@ describe("preparing a round anew", () => {
     expect(run.status).toBe(1);
     expect(readdirSync(out).toSorted()).toEqual(["commits.txt", "diff.patch"]);
     expect(readFileSync(join(out, "diff.patch"), "utf8")).toBe("The round before.\n");
+  });
+
+  it("puts back what it had replaced where a later file is refused its place", () => {
+    const cwd = repositoryWithABranch();
+    const before = { "commits.txt": "Commits before.\n", "diff.patch": "Diff before.\n" };
+    const files = ["diff.patch", "commits.txt", "ticket.md"];
+    const args = ["--base", "main", "--scope-file", join(cwd, "a.txt")];
+
+    for (const [name, here] of [
+      ["a round before", before],
+      ["part of one", { "commits.txt": before["commits.txt"] }],
+      ["none", {}],
+    ] as const) {
+      for (const refused of files.keys()) {
+        const out = throwawayFolder();
+        plant(out, here);
+
+        const run = spawnSync(
+          "python3",
+          ["-c", refusingAReplacement, String(refused + 1), "prepare", "--out", out, ...args],
+          { cwd, encoding: "utf8", timeout: childTimeoutMillis },
+        );
+
+        expect(run.stderr, name).toContain("refused by the test");
+        expect(run.stdout).toBe("");
+        expect(run.status).toBe(1);
+        const left = readdirSync(out).map((file) => [file, readFileSync(join(out, file), "utf8")]);
+        expect(Object.fromEntries(left), name).toEqual(here);
+      }
+    }
   });
 });
 

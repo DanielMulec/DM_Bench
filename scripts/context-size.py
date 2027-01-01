@@ -45,9 +45,18 @@ def a_count(usage, field):
     return count
 
 
+def decoded(line):
+    """The line as JSON, without the `NaN` and `Infinity` that Python takes beside it."""
+
+    def refuse(constant):
+        raise ValueError(f"{constant} is no JSON")
+
+    return json.loads(line, parse_constant=refuse)
+
+
 def is_json(line):
     try:
-        json.loads(line)
+        decoded(line)
     except ValueError:
         return False
     return True
@@ -58,7 +67,7 @@ def tokens_of(line):
 
     Raises ValueError for a line that is no entry of a Pi session.
     """
-    entry = an_object(json.loads(line), "the entry")
+    entry = an_object(decoded(line), "the entry")
     if entry.get("type") != "message":
         return None
     message = an_object(entry.get("message"), "its message")
@@ -78,8 +87,6 @@ def context_size(path):
     size = 0
     with path.open("rb") as lines:
         for number, line in enumerate(lines, 1):
-            if not line.strip():
-                continue
             try:
                 told = tokens_of(line)
             except ValueError as error:

@@ -72,6 +72,9 @@ describe("the size of a Pi session's context", () => {
       ],
       [wordsForACount, "input is no count of tokens"],
       ['{"type":"mess', ""],
+      ["", ""],
+      ['{"type":"usage","count":NaN}', "NaN is no JSON"],
+      ['{"type":"usage","count":-Infinity}', "-Infinity is no JSON"],
     ] as const) {
       const file = sessionOf(answer(whole), line, answer(whole), "");
 

@@ -1,10 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Schema, SchemaTransformation } from "effect";
+import { Effect, Exit, Option, Schema, SchemaTransformation } from "effect";
 import type { SchemaAST } from "effect";
 import { Rpc, RpcGroup, RpcMiddleware, RpcSchema } from "effect/rpc";
 import { createHash } from "node:crypto";
 
-import { connectionVersion, HostRpcs } from "./shapes.ts";
+import {
+  ChangedLine,
+  connectionVersion,
+  HostRpcs,
+  ImageId,
+  ItemContent,
+  SessionRow,
+} from "./shapes.ts";
 
 const committed = {
   version: 44,
@@ -374,4 +381,35 @@ describe("the fingerprint of what goes over the connection", () => {
       assert.strictEqual(wireShapeFingerprint(first), wireShapeFingerprint(second));
     }
   });
+});
+
+describe("a value that a check of our own refuses", () => {
+  const waitingWithoutARequest = {
+    id: "a-session",
+    projectId: "a-project",
+    title: null,
+    state: "waitingForUser",
+    openRequest: null,
+    lastActivity: 0,
+    turnEnd: null,
+    lastSeen: null,
+  };
+
+  for (const [what, schema, value, told] of [
+    ["an image's id", ImageId, "../an-image", "an image's id is one the Host made"],
+    ["a changed line", ChangedLine, { sign: "+", text: "a\n" }, "a line holds no end of line"],
+    ["a Session Item's kind", ItemContent, { _tag: "Thinking" }, "Thinking is a known kind"],
+    [
+      "a Session's row",
+      SessionRow,
+      waitingWithoutARequest,
+      "A row waits for the user exactly when it names an open Harness Request",
+    ],
+  ] as const) {
+    it(`is refused with the reason: ${what}`, () => {
+      const refusal = Exit.findErrorOption(Schema.decodeUnknownExit(schema)(value));
+
+      assert.include(String(Option.getOrThrow(refusal)), told);
+    });
+  }
 });

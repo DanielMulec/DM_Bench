@@ -200,7 +200,7 @@ const knownTags: ReadonlySet<string> = new Set([
 
 const UnknownKind = Schema.Struct({
   _tag: Schema.String.check(
-    Schema.makeFilter((tag: string) => !knownTags.has(tag), {
+    Schema.makeFilter((tag: string) => !knownTags.has(tag) || `${tag} is a known kind`, {
       expected: `a kind other than ${[...knownTags].join(", ")}`,
     }),
   ),

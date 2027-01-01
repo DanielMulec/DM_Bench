@@ -59,28 +59,40 @@ def content_of(path):
 
 
 def publish(folder, files):
-    """Writes all of the files into the folder, or none, and then names each."""
-    staged = {}
+    """Writes all of the files into the folder, or leaves it as it was, and then names each."""
     try:
         folder.mkdir(parents=True, exist_ok=True)
         for name in files:
             if (folder / name).is_dir():
                 sys.exit(f"{folder / name} is a folder")
-        for name, content in files.items():
-            handle, staged[name] = tempfile.mkstemp(dir=folder, prefix=f".{name}.")
-            with os.fdopen(handle, "wb") as file:
-                file.write(content)
-            os.chmod(staged[name], 0o644)
-        for name in files:
-            os.replace(staged[name], folder / name)
-            del staged[name]
+        with tempfile.TemporaryDirectory(dir=folder, prefix=".publishing-") as staging:
+            replace_all(folder, files, pathlib.Path(staging))
     except OSError as error:
         sys.exit(f"cannot write into {folder}: {error.strerror}")
-    finally:
-        for temporary in staged.values():
-            os.unlink(temporary)
     for name, content in files.items():
         print(told(folder / name, content))
+
+
+def replace_all(folder, files, staging):
+    new, before = staging / "new", staging / "before"
+    new.mkdir()
+    before.mkdir()
+    for name, content in files.items():
+        (new / name).write_bytes(content)
+        if (folder / name).exists():
+            (before / name).write_bytes((folder / name).read_bytes())
+    try:
+        for name in files:
+            os.replace(new / name, folder / name)
+    except BaseException:
+        for name in files:
+            if (new / name).exists():
+                continue
+            if (before / name).exists():
+                os.replace(before / name, folder / name)
+            else:
+                (folder / name).unlink()
+        raise
 
 
 def told(path, content):

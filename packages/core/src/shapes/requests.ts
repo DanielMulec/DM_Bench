@@ -9,7 +9,7 @@ export class ChangedLine extends Schema.Class<ChangedLine, { readonly brand: uni
   sign: Schema.Literals([" ", "+", "-"]),
   /** The line's text, without its end of line. */
   text: Schema.String.check(
-    Schema.isPattern(/^[^\n]*$/u, { expected: "a line without its end of line" }),
+    Schema.isPattern(/^[^\n]*$/u, { message: "a line holds no end of line" }),
   ),
 }) {}
 
