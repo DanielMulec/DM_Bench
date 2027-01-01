@@ -67,9 +67,9 @@ export class ChangedFile extends Schema.Class<ChangedFile, { readonly brand: uni
 }) {}
 
 /**
- * The list of a Turn's changes: the difference between its two Snapshots, each file in the
- * order of its path, with the totals over every changed file. A rename is one file deleted and
- * one new.
+ * The list of a Turn's changes: the difference between its two Snapshots without the files only Git
+ * brought in, as by a pull, each file in the order of its path, with the totals over every file of
+ * the list. A rename is one file deleted and one new.
  */
 export class TurnChanges extends Schema.Class<TurnChanges, { readonly brand: unique symbol }>(
   "TurnChanges",

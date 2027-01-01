@@ -7,7 +7,7 @@ import { git, unreadable } from "./git.ts";
 // The list of a Turn's changes holds 200 files at most (#63).
 const filesListed = 200;
 
-const diffOptions = ["-r", "--no-renames", "--no-ext-diff", "--no-textconv", "-z"];
+export const diffOptions = ["-r", "--no-renames", "--no-ext-diff", "--no-textconv", "-z"];
 
 const kinds: Readonly<Record<string, FileChangeKind>> = {
   A: "new",
@@ -65,7 +65,12 @@ const filesOf = (printed: string, byPath: ReadonlyMap<string, FileChangeKind>) =
   return files;
 };
 
-export const changesBetween = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
+export const changesBetween = (
+  folder: string,
+  before: SnapshotTaken,
+  after: SnapshotTaken,
+  pathsKept: Effect.Effect<ReadonlySet<string> | null>,
+) =>
   Effect.gen(function* () {
     const between = [before.commit, after.commit];
     const nameStatus = ["diff-tree", ...diffOptions, "--name-status", ...between];
@@ -73,10 +78,12 @@ export const changesBetween = (folder: string, before: SnapshotTaken, after: Sna
     const namesPrinted = yield* git(folder, nameStatus);
     const countsPrinted = yield* git(folder, numstat);
     const byPath = kindsByPath(namesPrinted);
-    const files = byPath === null ? null : filesOf(countsPrinted, byPath);
-    if (files === null) {
+    const differing = byPath === null ? null : filesOf(countsPrinted, byPath);
+    if (differing === null) {
       return yield* unreadable(numstat, `${namesPrinted}\n${countsPrinted}`);
     }
+    const kept = differing.length === 0 ? null : yield* pathsKept;
+    const files = kept === null ? differing : differing.filter(({ path }) => kept.has(path));
     return new TurnChanges({
       files: files.slice(0, filesListed),
       fileCount: files.length,

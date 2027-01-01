@@ -20,10 +20,16 @@ const testsGitEnvironment = {
   GIT_COMMITTER_EMAIL: "someone@example.com",
 };
 
-export const gitIn = (folder: string, ...args: ReadonlyArray<string>): string =>
-  execFileSync("git", args, {
-    cwd: folder,
-    env: testsGitEnvironment,
-    encoding: "utf8",
-    timeout: 30_000,
-  });
+const gitWith =
+  (environment: Readonly<Record<string, string>>) =>
+  (folder: string, ...args: ReadonlyArray<string>): string =>
+    execFileSync("git", args, {
+      cwd: folder,
+      env: { ...testsGitEnvironment, ...environment },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+
+export const gitIn = gitWith({});
+
+export const gitYearsAgoIn = gitWith({ GIT_COMMITTER_DATE: "2020-01-01T00:00:00Z" });

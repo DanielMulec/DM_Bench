@@ -136,7 +136,7 @@ A **Turn** that DM Bench starts with a message of its own, so that a **Harness**
 _Avoid_: Resume, retry, auto-continue
 
 **Snapshot**:
-The state of a **Session**'s **Working Folder** as DM Bench captured it at one moment, before or after a **Turn**, kept as a commit in the **Project**'s Git repository that no branch points to. The one after a Turn, where it was taken and a ref still holds it, is also the one before the **Session**'s next Turn in the same **Working Folder**.
+The state of a **Session**'s **Working Folder** as DM Bench captured it at one moment, before or after a **Turn**, kept as a commit in the **Project**'s Git repository that no branch points to and whose parent is the commit `HEAD` stood at. The one after a Turn, where it was taken and a ref still holds it, is also the one before the **Session**'s next Turn in the same **Working Folder**.
 _Avoid_: Checkpoint
 
 **Session Item**:

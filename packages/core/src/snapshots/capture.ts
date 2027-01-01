@@ -40,6 +40,17 @@ const objectIdOf = (args: ReadonlyArray<string>, printed: string) => {
 const objectIdPrinted = (folder: string, args: ReadonlyArray<string>, run: GitRun = {}) =>
   Effect.flatMap(git(folder, args, run), (printed) => objectIdOf(args, printed));
 
+// `rev-parse --verify --quiet` ends with 1 and says nothing where a name stands for no commit
+// (https://git-scm.com/docs/git-rev-parse); any other failure tells nothing of the name.
+const commitNamed = (folder: string, name: string) =>
+  objectIdPrinted(folder, ["rev-parse", "--verify", "--quiet", `${name}^{commit}`]).pipe(
+    Effect.asSome,
+    Effect.catchIf(
+      (failed) => failed.code === 1 && failed.stderr === "",
+      () => Effect.succeedNone,
+    ),
+  );
+
 const onIndexFile = <A>(file: string, act: () => Promise<A>) =>
   Effect.uninterruptible(
     Effect.tryPromise({ try: act, catch: (cause) => new IndexFileFailed({ file, cause }) }),
@@ -102,19 +113,15 @@ const unmarkAssumedUnchanged = Effect.fnUntraced(function* (folder: string, run:
 // `<tree>:<path>` names the tree a tree holds at that path, and `rev-parse --verify --quiet`
 // exits with 1 when there is none (https://git-scm.com/docs/gitrevisions#_specifying_revisions);
 // `mktree` with nothing to read writes the empty tree (https://git-scm.com/docs/git-mktree).
-const treeOfFolder = Effect.fnUntraced(function* (folder: string, run: GitRun, prefix: string) {
-  const whole = yield* objectIdPrinted(folder, ["write-tree"], run);
-  if (prefix === "") {
-    return whole;
-  }
+export const treeBelow = (folder: string, whole: string, prefix: string) => {
   const below = ["rev-parse", "--verify", "--quiet", `${whole}:${prefix.slice(0, -1)}`];
-  return yield* objectIdPrinted(folder, below).pipe(
+  return objectIdPrinted(folder, below).pipe(
     Effect.catchIf(
       (failed) => failed.code === 1,
       () => objectIdPrinted(folder, ["mktree"]),
     ),
   );
-});
+};
 
 const unmergedEntry = /^\d{6} [0-9a-f]{40}(?:[0-9a-f]{24})? [123]\t(.+)$/su;
 
@@ -142,6 +149,7 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
     Effect.gen(function* () {
       const { folder } = place;
       const repository = yield* repositoryOf(folder);
+      const headAheadOfTheFiles = yield* commitNamed(folder, "HEAD");
       const index = yield* ownIndexFor(indexFolder);
       // Git rereads a file through its filter also as it writes an index that holds the file
       // as new as the index itself (https://git-scm.com/docs/racy-git).
@@ -151,9 +159,22 @@ export const commitOf = (place: SnapshotPlace, indexFolder: string) =>
       yield* unmarkAssumedUnchanged(folder, run);
       yield* git(folder, ["add", "--all", "--", ".", ...filters.excluded], run);
       yield* dropConflictsLeft(repository.top, run);
-      const tree = yield* treeOfFolder(folder, run, repository.prefix);
+      const whole = yield* objectIdPrinted(folder, ["write-tree"], run);
+      const tree =
+        repository.prefix === "" ? whole : yield* treeBelow(folder, whole, repository.prefix);
       const message = `DM Bench Snapshot\n\nSession: ${place.sessionId}\nTurn: ${place.turnId}\nSide: ${place.side}\n`;
-      return yield* objectIdPrinted(folder, ["commit-tree", "--no-gpg-sign", "-m", message, tree]);
+      const parents = Option.match(headAheadOfTheFiles, {
+        onNone: () => [],
+        onSome: (commit) => ["-p", commit],
+      });
+      return yield* objectIdPrinted(folder, [
+        "commit-tree",
+        "--no-gpg-sign",
+        ...parents,
+        "-m",
+        message,
+        tree,
+      ]);
     }),
   );
 
@@ -170,21 +191,12 @@ export const pointRefAt = (place: SnapshotPlace, commit: string) =>
     ]),
   );
 
-// `rev-parse --verify --quiet` ends with 1 and says nothing where there is no such ref
-// (https://git-scm.com/docs/git-rev-parse); any other failure tells nothing of the ref.
 export const commitAtRef = (
   place: SnapshotPlace,
-): Effect.Effect<Option.Option<string>, GitFailed> => {
-  const args = ["rev-parse", "--verify", "--quiet", `${refOf(place)}^{commit}`];
-  return objectIdPrinted(place.folder, args).pipe(
-    Effect.asSome,
-    Effect.catchIf(
-      (failed) => failed.code === 1 && failed.stderr === "",
-      () => Effect.succeedNone,
-    ),
+): Effect.Effect<Option.Option<string>, GitFailed> =>
+  commitNamed(place.folder, refOf(place)).pipe(
     whereNoRepository(place.folder, Option.none<string>()),
   );
-};
 
 // `for-each-ref --points-at` lists only refs at that object
 // (https://git-scm.com/docs/git-for-each-ref#Documentation/git-for-each-ref.txt---points-atobject).

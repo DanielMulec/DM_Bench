@@ -10,6 +10,7 @@ import type {
   TurnChanges,
   TurnId,
 } from "./shapes.ts";
+import { pathsNotBroughtIn } from "./snapshots/brought-in.ts";
 import { isHeldByARef } from "./snapshots/capture.ts";
 import type { PlaceOfTurn } from "./snapshots/capture.ts";
 import { earlierHeld, makeCaptures } from "./snapshots/captures.ts";
@@ -110,7 +111,10 @@ export class Snapshots extends Context.Service<
       folder: string,
       sessionId: SessionId,
     ) => Effect.Effect<void, GitFailed>;
-    /** The list of changes from one Snapshot to the other, also once the folder itself is gone. */
+    /**
+     * The list of changes from one Snapshot to the other without the files only Git brought in, also
+     * once the folder itself is gone, and then with every file.
+     */
     readonly changesBetween: (
       folder: string,
       before: SnapshotTaken,
@@ -141,6 +145,7 @@ export class Snapshots extends Context.Service<
                 Option.getOrElse(found, () => folder),
                 before,
                 after,
+                pathsNotBroughtIn(folder, before, after),
               ),
             ),
           linesOf: linesOfTurn,
