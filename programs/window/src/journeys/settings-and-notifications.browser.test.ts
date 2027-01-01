@@ -1134,7 +1134,7 @@ describe("the Settings page", () => {
       .toHaveAccessibleDescription(text("settings.loginShellEnvironment.about"));
     await shown.click();
     await expect.element(shown).not.toBeChecked();
-    expect(await loginShellEnvironmentAtHost(host)).toBe(false);
+    await expect.poll(() => loginShellEnvironmentAtHost(host)).toBe(false);
     await closeSettingsIn(window);
     await messageBoxIn(window).fill("/");
     await expect
@@ -1152,6 +1152,7 @@ describe("the Settings page", () => {
     await expect.element(shown).toBeChecked();
     await shown.click();
     await expect.element(shown).not.toBeChecked();
+    await expect.poll(() => loginShellEnvironmentAtHost(host)).toBe(false);
     await commands.stopHost(host.url);
     const back = await startHost({
       dataFolder: host.dataFolder,
@@ -1163,7 +1164,7 @@ describe("the Settings page", () => {
     await expect.element(shown).not.toBeChecked();
     await shown.click();
     await expect.element(shown).toBeChecked();
-    expect(await loginShellEnvironmentAtHost(back)).toBe(true);
+    await expect.poll(() => loginShellEnvironmentAtHost(back)).toBe(true);
   });
 
   it("a pick of the idle time that does not reach the Host leaves it as it was, and the frame says why", async () => {

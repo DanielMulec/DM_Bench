@@ -62,7 +62,7 @@ const saveBenchSettings = Effect.fnUntraced(function* (
   if (loginShellEnvironment !== before.loginShellEnvironment) {
     yield* settings.forgetSlashCommands;
   }
-}, Effect.uninterruptible);
+});
 
 const switchGoingOnOff = Effect.fnUntraced(function* (
   state: SendingState,
@@ -86,12 +86,14 @@ const switchGoingOnOff = Effect.fnUntraced(function* (
 });
 
 export const changeBenchSettings = (state: SendingState, change: BenchSettingsChange) => {
-  if (change.continueCutTurns === undefined) {
+  if (change.continueCutTurns === undefined && change.loginShellEnvironment === undefined) {
     return saveBenchSettings(state, change);
   }
   return state.taking.withPermit(
     Effect.uninterruptible(
-      change.continueCutTurns ? saveBenchSettings(state, change) : switchGoingOnOff(state, change),
+      change.continueCutTurns === false
+        ? switchGoingOnOff(state, change)
+        : saveBenchSettings(state, change),
     ),
   );
 };

@@ -3,6 +3,7 @@ import { Deferred, Duration, Effect, Fiber, Queue, Stream } from "effect";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { BenchSettingsStore } from "./bench-settings.ts";
 import type { HostClient } from "./client/connection.ts";
 import type { HarnessAnswer, HarnessReport, TurnStart } from "./harness-contract.ts";
 import { databaseFileName } from "./host.ts";
@@ -488,6 +489,21 @@ const underSending = Effect.fnUntraced(function* () {
 
 const aWhile = Effect.repeat(Effect.yieldNow, { times: 100 });
 
+const heldOnceSaved = Effect.gen(function* () {
+  const saved = yield* Deferred.make<void>();
+  const goesOn = yield* Deferred.make<void>();
+  const around: Around = {
+    settings: (store) => ({
+      ...store,
+      change: (...asked) =>
+        Effect.tap(store.change(...asked), () =>
+          Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(goesOn)),
+        ),
+    }),
+  };
+  return { around, saved: Deferred.await(saved), goesOn: Deferred.succeed(goesOn, undefined) };
+});
+
 describe("the menu of Slash Commands opened after the login shell's environment was switched", () => {
   it.effect(
     "asks the Harness again whatever the age of the list, once for each switch, and tells every Client; after a change that leaves it as it was it does not",
@@ -534,17 +550,7 @@ describe("the menu of Slash Commands opened after the login shell's environment 
   it.effect("asks also where whoever switched it went away as it was saved", () =>
     Effect.gen(function* () {
       const harness = askedHarness();
-      const saved = yield* Deferred.make<void>();
-      const goesOn = yield* Deferred.make<void>();
-      const around: Around = {
-        settings: (store) => ({
-          ...store,
-          change: (...asked) =>
-            Effect.tap(store.change(...asked), () =>
-              Effect.andThen(Deferred.succeed(saved, undefined), Deferred.await(goesOn)),
-            ),
-        }),
-      };
+      const { around, goesOn, saved } = yield* heldOnceSaved;
       yield* Effect.gen(function* () {
         const sending = yield* Sending;
         const { sessionId, settings, untilListed } = yield* underSending();
@@ -554,17 +560,54 @@ describe("the menu of Slash Commands opened after the login shell's environment 
         const switching = yield* Effect.forkChild(
           sending.changeBenchSettings({ loginShellEnvironment: false }),
         );
-        yield* Deferred.await(saved);
+        yield* saved;
         const leaving = yield* Effect.forkChild(Fiber.interrupt(switching), {
           startImmediately: true,
         });
-        yield* Deferred.succeed(goesOn, undefined);
+        yield* goesOn;
         yield* Fiber.join(leaving);
         yield* sending.slashMenuOpened(sessionId);
 
         yield* untilListed("after the switch");
       }).pipe(Effect.provide(servicesOn(harness.adapter, yield* throwawayDataFolder, around)));
     }),
+  );
+
+  it.effect(
+    "asks once at an opening by another Client that was told of the switch before the commands were forgotten",
+    () =>
+      Effect.gen(function* () {
+        const harness = askedHarness();
+        const { around, goesOn, saved } = yield* heldOnceSaved;
+        yield* Effect.gen(function* () {
+          const sending = yield* Sending;
+          const benchSettings = yield* BenchSettingsStore;
+          const { sessionId, settings, untilListed } = yield* underSending();
+          yield* settings.ensureDeclarations(folder);
+          harness.answers.next = Effect.succeed(answerOf("small", "after the switch"));
+          const otherClientTold = yield* benchSettings.open.pipe(
+            Stream.filter(({ loginShellEnvironment }) => !loginShellEnvironment),
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+
+          const switching = yield* Effect.forkChild(
+            sending.changeBenchSettings({ loginShellEnvironment: false }),
+          );
+          yield* saved;
+          yield* Fiber.join(otherClientTold);
+          const opening = yield* Effect.forkChild(sending.slashMenuOpened(sessionId), {
+            startImmediately: true,
+          });
+          yield* aWhile;
+          yield* goesOn;
+          yield* Fiber.join(switching);
+          yield* Fiber.join(opening);
+
+          yield* untilListed("after the switch");
+          assert.strictEqual(harness.asked.length, 2);
+        }).pipe(Effect.provide(servicesOn(harness.adapter, yield* throwawayDataFolder, around)));
+      }),
   );
 });
 
