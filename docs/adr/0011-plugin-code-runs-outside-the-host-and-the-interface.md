@@ -10,7 +10,7 @@ A Plugin is added by a user to a running DM Bench and is not our code. Its progr
 ## Consequences
 
 - The wall costs memory. In Orca each plugin program took about 110 MB and each open plugin panel about 90 MB.
-- The wall protects DM Bench from a Plugin's failures, not the user's files from what a Plugin intends. Orca's approval screen says a plugin with a program has "Full access, like any app you install" and can read files, saved logins, SSH keys and the network; the program ran as a child of Orca's main process on Electron's Node (sections 2 and 8 of the probe report). What such a program can in fact reach was not run.
+- The wall protects DM Bench from a Plugin's failures, not the user's files from what a Plugin intends. Orca's approval screen says a plugin with a program has "Full access, like any app you install" and can read files, saved logins, SSH keys and the network; the program ran as a child of Orca's main process on Electron's Node (section 2 of the probe report; line 32 for the approval screen). What such a program can in fact reach was not run.
 - A Plugin adds to DM Bench. An MCP server or a skill adds to a Harness, and DM Bench passes it on. A Plugin may bring an MCP server with it.
 - The manifest, levels of trust, door functions and a store are not designed yet. What fills a Slot can change while DM Bench runs.
-- One Orca fault to avoid: switching a plugin off waited about 45 seconds while Orca restarted that plugin's looping program (observed, probe report section 50; `references/orca/src/main/plugins/`, read, not run).
+- One Orca fault to avoid: switching a plugin off waited about 45 seconds while Orca restarted that plugin's looping program (observed, probe report line 50, section 4; `references/orca/src/main/plugins/`, read, not run).

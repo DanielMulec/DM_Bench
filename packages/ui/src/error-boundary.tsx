@@ -91,7 +91,7 @@ const SoftMessage = ({
 );
 
 /**
- * A runtime fault boundary around one surface of the interface (ADR 0031): what a part inside it
+ * A runtime fault boundary around one surface of the interface (ADR 0037): what a part inside it
  * throws while it draws is logged and shows a soft message in the surface's place, with a control
  * that draws the surface again, and one that closes it where it can be closed.
  */

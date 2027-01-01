@@ -23,7 +23,7 @@ Where T3 Code or Orca shows how a thing is done, DM Bench does it that way, and 
 - **One test file:** `pnpm test <path>`. Any other tool: `pnpm exec <tool>` (`npx` stops at the pinned Node).
 - **Temporary files:** put temporary scripts, logs and backups in `.scratch/` inside this checkout, not `/tmp` (worktrees share `/tmp`).
 - **The Window's look:** Variant A of the session view prototype is the design; read `docs/agents/interface.md` before planning or building anything the Window draws.
-- **QA journeys:** `docs/agents/qa-journeys.md` lists every journey a user can take, and how to drive one. Read it before writing a QA brief or running a QA: the brief names journeys by id, and the runner reads their lines in the file itself, not a digest.
+- **QA journeys:** `docs/agents/qa-journeys.md` lists every journey a user can take, and how to drive one. Read it before writing a QA brief or running a QA: the brief names journeys by id, and the runner reads their lines in the file itself, not a digest. A commit that adds, changes or removes a journey edits its line.
 - **Hooks:** every commit runs the pre-commit hook. When it fails, fix what it reports and commit again; never skip a hook (`--no-verify`, `VP_GIT_HOOKS=0`).
 - **Closing words:** `Fixes` or `Closes` before a number in a commit's message closes that issue when the commit reaches `main`; write them only for a ticket the commit finishes.
 - **Data Folders:** `~/.dmbench` is the Installed Copy's Data Folder, and the Host uses it when no folder is named. Start a Host only on a Data Folder of its own, such as a throwaway folder or the checkout's `.dmbench`; never start anything against the Installed Copy's data.
@@ -36,7 +36,7 @@ Where T3 Code or Orca shows how a thing is done, DM Bench does it that way, and 
 - **Building:** when your brief names you the builder, build in this session; do not delegate.
 - **Launching a subagent, or briefing a session in another pane:** read `docs/agents/subagents.md` first, and again when a child stalls. It has the agents and their models, briefs, background runs, permissions, babysitting and recovery.
 - **Code review:** the `reviewer` agent has no shell; `scripts/review-round.py` writes the files it reads and saves its report. Calls are in `docs/agents/subagents.md`, "A review round's files".
-- **Read first, run for the rest:** how T3 Code, Orca or a harness behaves is read in the code under `references/`; a background subagent runs the app only for what the code cannot answer well enough. Read `docs/agents/experiments.md` before launching a run.
+- **Read first, run for the rest:** how T3 Code, Orca or a harness behaves is read in the code under `references/`; a background subagent runs the app only for what the code cannot answer well enough. Report behaviour claims read only from docs or code as "not run". Read `docs/agents/experiments.md` before launching a run.
 
 ## Local reference material
 
