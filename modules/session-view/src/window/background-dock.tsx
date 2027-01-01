@@ -65,14 +65,12 @@ export const BackgroundDock = ({
   open,
   onOpen,
   onStop,
-  onStopAll,
 }: {
   readonly tasks: ReadonlyArray<OpenTask>;
   readonly stopping: ReadonlySet<SessionItemId>;
   readonly open: boolean;
   readonly onOpen: (open: boolean) => void;
   readonly onStop: (task: SessionItemId) => void;
-  readonly onStopAll: () => void;
 }) => {
   const now = useNowEachSecond();
   const [only, ...others] = tasks;
@@ -83,35 +81,22 @@ export const BackgroundDock = ({
     others.length === 0
       ? only.task.title
       : text("session.backgroundTasks.running", { count: String(tasks.length) });
-  const head = open ? text("session.backgroundTasks") : line;
   return (
     <section
       aria-label={text("session.backgroundTasks")}
       data-background-dock={open ? "open" : "folded"}
       className="mx-3 rounded-t-xl border border-b-0 bg-panel max-md:mx-2"
     >
-      <div className="relative flex min-h-10 items-center gap-2.5 px-3.5 text-[13px]">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-label={head}
-          onClick={() => onOpen(!open)}
-          className="absolute inset-0 rounded-t-xl outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-        />
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => onOpen(!open)}
+        className="flex min-h-10 w-full items-center gap-2.5 rounded-t-xl px-3.5 text-left text-[13px] outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      >
         <Spinner className="size-3.5" />
-        <span className="min-w-0 flex-1 truncate">{head}</span>
-        {open ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            className="relative text-muted-foreground"
-            disabled={tasks.every(({ item }) => stopping.has(item.id))}
-            onClick={onStopAll}
-          >
-            {text("session.backgroundTasks.stopAll")}
-          </Button>
-        ) : null}
+        <span className="min-w-0 flex-1 truncate">
+          {open ? text("session.backgroundTasks") : line}
+        </span>
         <ChevronRightIcon
           aria-hidden
           className={cn(
@@ -119,7 +104,7 @@ export const BackgroundDock = ({
             open ? "rotate-90" : "-rotate-90",
           )}
         />
-      </div>
+      </button>
       {open ? (
         <ul className="max-h-[32dvh] overflow-y-auto pb-1.5">
           {tasks.map((task) => (

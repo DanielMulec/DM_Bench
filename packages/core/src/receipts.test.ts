@@ -342,50 +342,37 @@ describe("a Client Request that arrives twice under one id", () => {
     }),
   );
 
-  for (const [which, stop] of [
-    [
-      "one Background Task",
-      (client: HostClient, requestId: ClientRequestId, sessionId: SessionId) =>
-        client.StopBackgroundTask({ requestId, sessionId, itemId: taskId }),
-    ],
-    [
-      "all Background Tasks",
-      (client: HostClient, requestId: ClientRequestId, sessionId: SessionId) =>
-        client.StopAllBackgroundTasks({ requestId, sessionId }),
-    ],
-  ] as const) {
-    it.effect(`a Stop of ${which} asked again stops none that runs on a later stream`, () =>
-      Effect.gen(function* () {
-        const { client, dataFolder, fixture } = yield* openTestHost();
-        const sessionId = yield* newSession(client);
-        yield* send(client, sessionId, startsATask);
-        yield* untilEnded(client, sessionId, 1);
-        const requestId = newRequestId();
+  it.effect("a Stop of a Background Task asked again stops none that runs on a later stream", () =>
+    Effect.gen(function* () {
+      const { client, dataFolder, fixture } = yield* openTestHost();
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, startsATask);
+      yield* untilEnded(client, sessionId, 1);
+      const stop = { requestId: newRequestId(), sessionId, itemId: taskId };
 
-        const first = yield* Effect.exit(stop(client, requestId, sessionId));
-        yield* untilSeen(client, () => handed(fixture, "StopTask") === 1);
-        yield* Queue.offer(fixture.control, "ends");
-        yield* untilClosed(client, sessionId, taskId);
-        yield* send(client, sessionId, startsATask);
-        yield* untilEnded(client, sessionId, 2);
-        yield* untilOpen(client, sessionId, taskId);
-        const again = yield* Effect.exit(stop(client, requestId, sessionId));
-        yield* untilAllIsRead(client, sessionId, 3);
-        const handedAgain = handed(fixture, "StopTask");
-        yield* stop(client, newRequestId(), sessionId);
-        yield* untilAllIsRead(client, sessionId, 4);
+      const first = yield* Effect.exit(client.StopBackgroundTask(stop));
+      yield* untilSeen(client, () => handed(fixture, "StopTask") === 1);
+      yield* Queue.offer(fixture.control, "ends");
+      yield* untilClosed(client, sessionId, taskId);
+      yield* send(client, sessionId, startsATask);
+      yield* untilEnded(client, sessionId, 2);
+      yield* untilOpen(client, sessionId, taskId);
+      const again = yield* Effect.exit(client.StopBackgroundTask(stop));
+      yield* untilAllIsRead(client, sessionId, 3);
+      const handedAgain = handed(fixture, "StopTask");
+      yield* client.StopBackgroundTask({ sessionId, itemId: taskId });
+      yield* untilAllIsRead(client, sessionId, 4);
 
-        assert.isTrue([first, again].every(Exit.isSuccess));
-        assert.strictEqual(fixture.seen.opened, 2);
-        assert.strictEqual(handedAgain, 1);
-        assert.strictEqual(handed(fixture, "StopTask"), 2);
-        assert.strictEqual(
-          receiptsIn(dataFolder).filter((receipt) => receipt["request_id"] === requestId).length,
-          1,
-        );
-      }),
-    );
-  }
+      assert.isTrue([first, again].every(Exit.isSuccess));
+      assert.strictEqual(fixture.seen.opened, 2);
+      assert.strictEqual(handedAgain, 1);
+      assert.strictEqual(handed(fixture, "StopTask"), 2);
+      assert.strictEqual(
+        receiptsIn(dataFolder).filter((receipt) => receipt["request_id"] === stop.requestId).length,
+        1,
+      );
+    }),
+  );
 
   it.effect("an answer to a Harness Request is handed over once", () =>
     Effect.gen(function* () {
@@ -540,7 +527,6 @@ describe("an id used before", () => {
         Effect.exit(client.RenameSession({ requestId, sessionId: other, title: "Mine" })),
         Effect.exit(client.StopTurn({ requestId, sessionId })),
         Effect.exit(client.StopBackgroundTask({ requestId, sessionId, itemId: taskId })),
-        Effect.exit(client.StopAllBackgroundTasks({ requestId, sessionId })),
         Effect.exit(
           client.AnswerRequest({
             requestId,
@@ -715,7 +701,7 @@ describe("a refusal", () => {
       );
       const stopped = yield* Effect.all([
         Effect.exit(client.StopTurn({ requestId, sessionId: none })),
-        Effect.exit(client.StopAllBackgroundTasks({ requestId, sessionId: none })),
+        Effect.exit(client.StopBackgroundTask({ requestId, sessionId: none, itemId: taskId })),
       ]);
       const sent = yield* Effect.exit(
         client.SendMessage({ sessionId, itemId: SessionItemId.make("message-1"), text: "Hello." }),
@@ -1112,57 +1098,41 @@ describe("a Session whose delete is under way", () => {
     }),
   );
 
-  for (const [which, stop] of [
-    [
-      "one Background Task",
-      (client: HostClient, sessionId: SessionId) =>
-        client.StopBackgroundTask({ sessionId, itemId: taskId }),
-    ],
-    [
-      "all Background Tasks",
-      (client: HostClient, sessionId: SessionId) => client.StopAllBackgroundTasks({ sessionId }),
-    ],
-  ] as const) {
-    it.effect(`hands its stream no Stop of ${which}`, () =>
-      Effect.gen(function* () {
-        const { client, fixture } = yield* openTestHost();
-        const sessionId = yield* newSession(client);
-        yield* send(client, sessionId, startsATask);
-        yield* untilEnded(client, sessionId, 1);
-        yield* send(client, sessionId, worksOn);
-        yield* untilTurns(client, sessionId, 2);
-        const other = yield* newSession(client);
-        const opensTheOthers = yield* send(client, other, startsATask);
-        yield* untilEnded(client, other, 1);
-        fixture.holdTheStop();
+  it.effect("hands its stream no Stop of a Background Task", () =>
+    Effect.gen(function* () {
+      const { client, fixture } = yield* openTestHost();
+      const sessionId = yield* newSession(client);
+      yield* send(client, sessionId, startsATask);
+      yield* untilEnded(client, sessionId, 1);
+      yield* send(client, sessionId, worksOn);
+      yield* untilTurns(client, sessionId, 2);
+      const other = yield* newSession(client);
+      const opensTheOthers = yield* send(client, other, startsATask);
+      yield* untilEnded(client, other, 1);
+      fixture.holdTheStop();
 
-        const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
-        yield* untilSeen(client, () => handed(fixture, "StopTurn") === 1);
-        const stopped = yield* Effect.exit(stop(client, sessionId));
-        yield* stop(client, other);
-        yield* untilSeen(client, () =>
-          fixture.seen.openingMessageAtEachTaskStop.includes(opensTheOthers),
-        );
-        const taskStopsOn = [...fixture.seen.openingMessageAtEachTaskStop];
-        const meanwhile = yield* untilOpen(client, sessionId, taskId);
-        yield* Queue.offer(fixture.control, "stopEnds");
-        yield* Fiber.join(deleting);
+      const deleting = yield* Effect.forkChild(client.DeleteSession({ sessionId }));
+      yield* untilSeen(client, () => handed(fixture, "StopTurn") === 1);
+      const stopped = yield* Effect.exit(client.StopBackgroundTask({ sessionId, itemId: taskId }));
+      yield* client.StopBackgroundTask({ sessionId: other, itemId: taskId });
+      yield* untilSeen(client, () =>
+        fixture.seen.openingMessageAtEachTaskStop.includes(opensTheOthers),
+      );
+      const taskStopsOn = [...fixture.seen.openingMessageAtEachTaskStop];
+      const meanwhile = yield* untilOpen(client, sessionId, taskId);
+      yield* Queue.offer(fixture.control, "stopEnds");
+      yield* Fiber.join(deleting);
 
-        assert.isTrue(Exit.isSuccess(stopped));
-        assert.deepStrictEqual(endsOf(meanwhile), ["completed", null]);
-        assert.deepStrictEqual(taskStopsOn, [opensTheOthers]);
-        assert.deepStrictEqual(fixture.seen.inputs, [
-          `StartTurn ${worksOn}`,
-          "StopTurn",
-          "StopTask",
-        ]);
-        assert.deepStrictEqual(
-          (yield* rowsOf(client)).map(({ id }) => id),
-          [other],
-        );
-      }),
-    );
-  }
+      assert.isTrue(Exit.isSuccess(stopped));
+      assert.deepStrictEqual(endsOf(meanwhile), ["completed", null]);
+      assert.deepStrictEqual(taskStopsOn, [opensTheOthers]);
+      assert.deepStrictEqual(fixture.seen.inputs, [`StartTurn ${worksOn}`, "StopTurn", "StopTask"]);
+      assert.deepStrictEqual(
+        (yield* rowsOf(client)).map(({ id }) => id),
+        [other],
+      );
+    }),
+  );
 });
 
 describe("an id under which a request is still being carried out", () => {

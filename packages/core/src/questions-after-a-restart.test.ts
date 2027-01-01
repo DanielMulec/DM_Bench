@@ -274,13 +274,12 @@ describe("a request that waited as the Host ended", () => {
 
   const questionGivenUp = givenUpAtAStop(asksAQuestionInATask).slice(0, 1);
   it.effect.each([
-    ["StopBackgroundTask", "the task's end", [backgroundTask("interrupted")], "interrupted"],
-    ["StopAllBackgroundTasks", "the task's end", [backgroundTask("interrupted")], "interrupted"],
-    ["StopBackgroundTask", "that it is given up", questionGivenUp, "cancelled"],
-    ["StopBackgroundTask", "its Turn's end", [ended("interrupted")], "interrupted"],
+    ["the task's end", [backgroundTask("interrupted")], "interrupted"],
+    ["that it is given up", questionGivenUp, "cancelled"],
+    ["its Turn's end", [ended("interrupted")], "interrupted"],
   ] as const)(
-    "is closed for good where the user had stopped its Background Task (%s), and the Harness tells %s alone as the Host stops",
-    ([stop, , told, taskCloses]) =>
+    "is closed for good where the user had stopped its Background Task, and the Harness tells %s alone as the Host stops",
+    ([, told, taskCloses]) =>
       Effect.gen(function* () {
         const dataFolder = yield* throwawayDataFolder;
         const fixture = warmAdapterFixture();
@@ -292,9 +291,7 @@ describe("a request that waited as the Host ended", () => {
           sessionId,
           (whole) => itemIn(whole, subagentsQuestionId) !== undefined,
         );
-        yield* stop === "StopBackgroundTask"
-          ? client.StopBackgroundTask({ sessionId, itemId: taskId })
-          : client.StopAllBackgroundTasks({ sessionId });
+        yield* client.StopBackgroundTask({ sessionId, itemId: taskId });
         yield* untilSeen(client, () => fixture.seen.inputs.includes("StopTask"));
         const before = yield* wholeOf(client, sessionId);
         fixture.tellAtTheStopOnly(told);

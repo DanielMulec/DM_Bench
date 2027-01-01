@@ -124,7 +124,6 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
     const [tasksListOpen, setTasksListOpen] = useAtom(atoms.backgroundTasksOpen);
     const stoppingTasks = useAtomValue(atoms.stoppingTasks);
     const stopTask = useAtomSet(atoms.stopTask, { mode: "promiseExit" });
-    const stopAllTasks = useAtomSet(atoms.stopAllTasks, { mode: "promiseExit" });
     const [busyRequest, setBusyRequest] = useState<SessionItemId | undefined>(undefined);
     const enterSetting = Option.match(
       AsyncResult.getOrElse(useAtomValue(benchSettings), () => Option.none()),
@@ -240,7 +239,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
         const undone: UndoneStop =
           task === undefined
             ? { _tag: "NotStopped", turnId: item.turnId, request: item.id }
-            : { _tag: "TaskNotStopped", itemIds: [task] };
+            : { _tag: "TaskNotStopped", itemId: task };
         return Exit.isFailure(stopped)
           ? { ...undone, why: failureOrNotReached(stopped) }
           : undefined;
@@ -259,12 +258,8 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
           open={tasksListOpen}
           onOpen={setTasksListOpen}
           onStop={(task) =>
-            void stop({ _tag: "TaskNotStopped", itemIds: [task] }, () => stopTask(task))
+            void stop({ _tag: "TaskNotStopped", itemId: task }, () => stopTask(task))
           }
-          onStopAll={() => {
-            const itemIds = openTasks.map(({ item }) => item.id);
-            void stop({ _tag: "TaskNotStopped", itemIds }, () => stopAllTasks(itemIds));
-          }}
         />
         <TodoDock
           todos={todos}

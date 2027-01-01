@@ -485,7 +485,7 @@ describe("Background Tasks behind the Host's connection", () => {
   );
 
   it.effect(
-    "Stop all while no Turn runs hands the Harness one stop for each open task, one after another and each once, every task closes as interrupted, and the stream stays open",
+    "several Background Tasks stopped one after another while no Turn runs, one of them twice, are each handed to the Harness once, in that order, every task closes as interrupted, and the stream stays open",
     () =>
       Effect.gen(function* () {
         const harness = yield* taskingHarness(withTasks);
@@ -495,7 +495,7 @@ describe("Background Tasks behind the Host's connection", () => {
         yield* untilWhole(client, sessionId, ended(1));
 
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
-        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* client.StopBackgroundTask({ sessionId, itemId: harness.second() });
         yield* client.StopBackgroundTask({ sessionId, itemId: harness.task() });
         const whole = yield* untilWhole(client, sessionId, (held) =>
           [harness.task(), harness.second()].every((task) => closingOf(held, task) !== null),
@@ -503,9 +503,9 @@ describe("Background Tasks behind the Host's connection", () => {
 
         assert.strictEqual(closingOf(whole, harness.task()), "interrupted");
         assert.strictEqual(closingOf(whole, harness.second()), "interrupted");
-        assert.deepStrictEqual(stopsNoted(harness.noted), ["StopTask first", "StopTask second"]);
-        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* client.StopBackgroundTask({ sessionId, itemId: harness.second() });
         assert.strictEqual((yield* rowOf(client, sessionId))?.state, "idle");
+        assert.deepStrictEqual(stopsNoted(harness.noted), ["StopTask first", "StopTask second"]);
         assert.notInclude(harness.noted, "ended");
       }),
   );
@@ -667,7 +667,7 @@ describe("Background Tasks behind the Host's connection", () => {
         );
         const whileOpen = yield* wholeOf(client, sessionId);
         const notedAtTheRefusal = [...harness.noted];
-        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* client.StopBackgroundTask({ sessionId, itemId: task });
         yield* untilWhole(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
         yield* client.SendMessage({ sessionId, itemId, text: "Go on." });
         const after = yield* untilWhole(client, sessionId, ended(2));
@@ -698,7 +698,7 @@ describe("Background Tasks behind the Host's connection", () => {
   );
 
   it.effect(
-    "a stop of every Background Task while a message waits for its stream's no is not held up, and the message then opens a new stream",
+    "a stop of a Background Task while a message waits for its stream's no is not held up, and the message then opens a new stream",
     () =>
       Effect.gen(function* () {
         const answers = yield* Queue.unbounded<boolean>();
@@ -715,7 +715,7 @@ describe("Background Tasks behind the Host's connection", () => {
           client.SendMessage({ sessionId, itemId, text: "Go on." }),
         );
         yield* untilWhole(client, sessionId, () => harness.asked.length === 1);
-        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* client.StopBackgroundTask({ sessionId, itemId: task });
         yield* untilWhole(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
         const stillAsking = sending.pollUnsafe() === undefined;
         yield* Queue.offerAll(answers, [false, false]);
@@ -775,7 +775,7 @@ describe("Background Tasks behind the Host's connection", () => {
   }
 
   it.effect(
-    "a yes given while the stream's Background Tasks were stopped is old: the stream is asked again, and its no then opens a new stream",
+    "a yes given while the stream's Background Task was stopped is old: the stream is asked again, and its no then opens a new stream",
     () =>
       Effect.gen(function* () {
         const answers = yield* Queue.unbounded<boolean>();
@@ -791,7 +791,7 @@ describe("Background Tasks behind the Host's connection", () => {
           client.SendMessage({ sessionId, itemId, text: "Go on." }),
         );
         yield* untilWhole(client, sessionId, () => harness.asked.length === 1);
-        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* client.StopBackgroundTask({ sessionId, itemId: task });
         yield* untilWhole(client, sessionId, (held) => (closingOf(held, task) ?? null) !== null);
         yield* Queue.offerAll(answers, [true, false]);
         yield* Fiber.join(sending);

@@ -70,7 +70,7 @@ import { stopGrace, turnsStopWithin } from "./sending/open-streams.ts";
 import { mayFreeTheNext, takeNextQueued } from "./sending/queue.ts";
 import { turnRuns } from "./sending/stream-state.ts";
 import { lookingForSecondSnapshots, takingSecondSnapshots } from "./sending/second-snapshots.ts";
-import { stopAllTasks, stoppingTasks, stoppingTurns, stopTask, stopTurn } from "./sending/stops.ts";
+import { stoppingTasks, stoppingTurns, stopTask, stopTurn } from "./sending/stops.ts";
 import { endStream, stopForHost } from "./sending/stream-stops.ts";
 import { refuse } from "./sending/refusals.ts";
 import { renameSession, tellSeen } from "./sending/row-changes.ts";
@@ -124,12 +124,6 @@ export class Sending extends Context.Service<
      * it does nothing.
      */
     readonly stopTask: (asked: SessionItemRequest) => Effect.Effect<void, RequestIdUsed>;
-    /**
-     * Hands the Harness the stop of each open Background Task of the Session, one after another,
-     * in the order they started, each once; the running Turn goes on. While the Session is being
-     * deleted, it does nothing.
-     */
-    readonly stopAllTasks: (asked: SessionRequest) => Effect.Effect<void, RequestIdUsed>;
     /**
      * Saves the answer of a Harness Request and hands it to the Harness that waits for it. The answer
      * of a question a restart left open goes as a message of the user's, which releases no held queue.
@@ -347,7 +341,6 @@ export class Sending extends Context.Service<
         resumeQueue: (asked) => resumeQueue(state, asked),
         stop: (asked) => stopTurn(state, asked),
         stopTask: (asked) => stopTask(state, asked),
-        stopAllTasks: (asked) => stopAllTasks(state, asked),
         answer: (given) => takeAnswer(state, given),
         changeSettings: (change) => takeSettings(state, change),
         rename: (asked) => renameSession(state, asked),

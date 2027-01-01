@@ -1,5 +1,5 @@
 import { followSession, messageBoxDraft, sessionKey, WindowClient } from "@dm-bench/core/client";
-import type { HostClient, SessionRef } from "@dm-bench/core/client";
+import type { SessionRef } from "@dm-bench/core/client";
 import type {
   AnswerRefusal,
   RequestAnswer,
@@ -101,45 +101,28 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
   const stoppingTasks = Atom.keepAlive(
     Atom.make<ReadonlySet<SessionItemId>>(new Set<SessionItemId>()),
   );
-  const whileStopping = <E>(
-    tasks: ReadonlyArray<SessionItemId>,
-    get: Atom.FnContext,
-    stopping: (client: HostClient) => Effect.Effect<void, E>,
-  ) =>
-    Effect.gen(function* () {
-      const before = get(stoppingTasks);
-      const claimed = tasks.filter((id) => !before.has(id));
-      get.set(stoppingTasks, new Set([...before, ...claimed]));
-      yield* Effect.flatMap(connection, ({ client }) => stopping(client)).pipe(
-        Effect.onError(() =>
-          Effect.sync(() =>
-            get.set(
-              stoppingTasks,
-              new Set([...get(stoppingTasks)].filter((id) => !claimed.includes(id))),
-            ),
-          ),
-        ),
-      );
-    });
   const stopTask = Atom.keepAlive(
     runtime.fn(
       (task: SessionItemId, get) =>
-        whileStopping([task], get, (client) =>
-          client
-            .StopBackgroundTask({ sessionId: ref.sessionId, itemId: task })
-            .pipe(Effect.mapError(notCarriedOutOf)),
-        ),
-      { concurrent: true },
-    ),
-  );
-  const stopAllTasks = Atom.keepAlive(
-    runtime.fn(
-      (open: ReadonlyArray<SessionItemId>, get) =>
-        whileStopping(open, get, (client) =>
-          client
-            .StopAllBackgroundTasks({ sessionId: ref.sessionId })
-            .pipe(Effect.mapError(notCarriedOutOf)),
-        ),
+        Effect.gen(function* () {
+          const before = get(stoppingTasks);
+          get.set(stoppingTasks, new Set([...before, task]));
+          yield* Effect.flatMap(connection, ({ client }) =>
+            client.StopBackgroundTask({ sessionId: ref.sessionId, itemId: task }),
+          ).pipe(
+            Effect.mapError(notCarriedOutOf),
+            Effect.onError(() =>
+              Effect.sync(() => {
+                if (!before.has(task)) {
+                  get.set(
+                    stoppingTasks,
+                    new Set([...get(stoppingTasks)].filter((id) => id !== task)),
+                  );
+                }
+              }),
+            ),
+          );
+        }),
       { concurrent: true },
     ),
   );
@@ -202,7 +185,6 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     stopAsked,
     stoppingTasks,
     stopTask,
-    stopAllTasks,
     answer,
     settings,
     changeSettings,

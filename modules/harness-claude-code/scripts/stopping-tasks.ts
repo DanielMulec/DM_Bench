@@ -1,12 +1,8 @@
 import type { HostClient } from "@dm-bench/core/client";
 import type { SessionId, SessionUpdate } from "@dm-bench/core/shapes";
-import { Clock, Data, Duration, Effect, Option, Queue } from "effect";
+import { Clock, Duration, Effect, Option, Queue } from "effect";
 
 import { heldOf } from "./held.ts";
-
-class TooFewTasksToStopOneThenTheOthers extends Data.TaggedError(
-  "TooFewTasksToStopOneThenTheOthers",
-)<{ readonly tasksOpen: number }> {}
 
 // How long the journey gives Claude Code, after a task's stop, to start a Turn of its own for
 // the task's notice, as it did within 14 milliseconds of a task's end (#71), and to end its
@@ -55,28 +51,4 @@ export const stopEachTaskInTurn = Effect.fnUntraced(function* (
     yield* takeFor(tasksOpen().length === 0 ? noticeTurnWithin : Duration.seconds(3));
     yield* takeUntil(turnsEnded);
   }
-});
-
-export const stopTheFirstTaskThenTheOthersWithStopAll = Effect.fnUntraced(function* (
-  client: HostClient,
-  sessionId: SessionId,
-  received: Queue.Queue<SessionUpdate>,
-  updates: Array<SessionUpdate>,
-) {
-  const { takeFor, takeUntil, tasksOpen, turnsEnded } = followingTasks(received, updates);
-  const [first, ...others] = tasksOpen();
-  if (first === undefined || others.length === 0) {
-    return yield* new TooFewTasksToStopOneThenTheOthers({ tasksOpen: tasksOpen().length });
-  }
-  yield* client.StopBackgroundTask({ sessionId, itemId: first.id });
-  yield* takeUntil(() => !tasksOpen().some((task) => task.id === first.id));
-  if (tasksOpen().length !== others.length) {
-    return yield* new TooFewTasksToStopOneThenTheOthers({ tasksOpen: tasksOpen().length });
-  }
-  yield* takeFor(Duration.seconds(3));
-  yield* takeUntil(turnsEnded);
-  yield* client.StopAllBackgroundTasks({ sessionId });
-  yield* takeUntil(() => tasksOpen().length === 0);
-  yield* takeFor(noticeTurnWithin);
-  yield* takeUntil(turnsEnded);
 });

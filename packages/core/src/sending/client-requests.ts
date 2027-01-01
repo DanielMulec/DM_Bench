@@ -73,7 +73,6 @@ const queueMove = requestKind("MoveQueuedMessage", QueueChangeOutcome, SessionNo
 const queueResume = requestKind("ResumeQueue", Schema.Void, SessionNotFound);
 const stop = requestKind("StopTurn", Schema.Void, Schema.Never);
 const taskStop = requestKind("StopBackgroundTask", Schema.Void, Schema.Never);
-const allTasksStop = requestKind("StopAllBackgroundTasks", Schema.Void, Schema.Never);
 const answer = requestKind("AnswerRequest", Schema.Void, AnswerRefused);
 const settingsChange = requestKind("ChangeSessionSettings", Schema.Void, SettingsRefused);
 const rename = requestKind("RenameSession", Schema.Void, RenameRefused);
@@ -148,8 +147,6 @@ export const queueResumeRequest = (
 });
 
 export const stopRequest = withoutContent(stop);
-
-export const allTasksStopRequest = withoutContent(allTasksStop);
 
 export const deleteRequest = withoutContent(deletion);
 

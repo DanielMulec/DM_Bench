@@ -6,9 +6,7 @@ A line is a **candidate** until both apps were read for it and Daniel has answer
 
 ## Candidates
 
-Found on 29 December 2026 while the two apps were read for Spec: Warm Harness processes. It is older than that spec and left as it is by it. It is not checked further than the lines named, and does not have Daniel's answer.
-
-- **"Stop all" above the message box is always offered and leaves the process running.** Built in Spec 4, which records it as Daniel's answer of 25 December 2026: background tasks with Stop for one and for all. Orca offers a "Stop all" for Claude Code only while work runs that it cannot list, and it then stops each listed task and ends the process (`references/orca/src/shared/agent-session/view/structured-session-background-tasks-view.ts:76-79`, `references/orca/src/main/native-chat/agent-session-wire/termination/structured-agent-session-background-stop.ts:64-67`). T3 Code has one Stop on the line of running work, which ends the process (`references/t3code/apps/web/src/components/chat/ThreadActivityBanners.tsx:375-382`). To check: whether his answer of 25 December asks for more than the Stop on each row, which both DM Bench and Orca have.
+None. The audit below may find more.
 
 ## The audit still to do
 

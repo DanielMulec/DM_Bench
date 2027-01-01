@@ -383,7 +383,6 @@ const english = {
   "session.backgroundTasks.running": "{count} background tasks running",
   "session.backgroundTasks.stop": "Stop",
   "session.backgroundTasks.stopTask": "Stop {task}",
-  "session.backgroundTasks.stopAll": "Stop all",
   "session.backgroundTasks.stopping": "Stopping…",
   "session.backgroundTasks.notStopped.unreachable":
     "Not stopped: DM Bench cannot reach its Host. Stop the task again when it is back.",

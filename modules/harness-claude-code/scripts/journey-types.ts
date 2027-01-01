@@ -64,12 +64,6 @@ export interface JourneyOptions {
   /** The Permission Mode the Session is set to once the first Turn has ended. */
   readonly modeAfterFirst?: PermissionMode;
   /**
-   * After the last message's Turn, stops the first open Background Task as the user does, then the
-   * others with "Stop all", each time waiting for them to close and for the Turns Claude Code
-   * starts for them, then past the wait for a Turn of Claude Code's own, before the Host stops.
-   */
-  readonly stopTasks?: boolean;
-  /**
    * After the last message's Turn, stops each open Background Task in the order they started,
    * each with its own Stop once the one before it closed and the Turns Claude Code started for it
    * ended, and waits past the wait for a Turn of Claude Code's own, before the Host stops.
@@ -127,8 +121,8 @@ export interface JourneyResult {
   /** The `claude` processes left after the Host stopped. */
   readonly leftAfterStop: ReadonlyArray<ProcessIdentity>;
   /**
-   * With `awaitBackground`, `stopTasks` or `stopEachTask`, the `claude` processes running past the
-   * wait for a Turn of Claude Code's own after the background work, before the Host stopped.
+   * With `awaitBackground` or `stopEachTask`, the `claude` processes running past the wait for a
+   * Turn of Claude Code's own after the background work, before the Host stopped.
    */
   readonly runningPastTheNoticeWait: ReadonlyArray<ProcessIdentity>;
   /** With `cutLastTurn: "stopHost"`, the Session as the Host started again holds it. */

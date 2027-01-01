@@ -562,6 +562,11 @@ const refusingTheMode = (sdk: AgentSdk) => {
   return { sdk: noted, handedIn, refuse: Deferred.succeed(gate, undefined) };
 };
 
+const stopEach = (client: HostClient, sessionId: SessionId, tasks: ReadonlyArray<SessionItem>) =>
+  Effect.forEach(tasks, ({ id }) => client.StopBackgroundTask({ sessionId, itemId: id }), {
+    discard: true,
+  });
+
 const holdingTheFirstStop = (sdk: AgentSdk) => {
   const called: Array<string> = [];
   const gate = Deferred.makeUnsafe<void>();
@@ -585,15 +590,15 @@ const holdingTheFirstStop = (sdk: AgentSdk) => {
 
 describe("background tasks the user stops, in the Claude Code Harness Adapter", () => {
   it.effect(
-    "Stop all hands Claude Code the stops one after another: the second once Claude Code answered the first",
+    "two tasks stopped at once are handed to Claude Code one after another: the second once Claude Code answered the first",
     () =>
       Effect.gen(function* () {
         const holding = holdingTheFirstStop(replayRecording(stopped));
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, holding.sdk));
         const sessionId = yield* startSession(client, stopped);
-        yield* turnsOfTheStops(client, sessionId);
+        const open = tasksIn(yield* turnsOfTheStops(client, sessionId));
 
-        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* stopEach(client, sessionId, open);
         for (let asked = 0; asked < 100 && holding.called.length === 0; asked += 1) {
           yield* client.DescribeHost();
         }
@@ -803,15 +808,15 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
   );
 
   it.effect(
-    "Stop all closes every open task as interrupted, and the process stays past the notice wait and ends at the idle time",
+    "each open task stopped closes as interrupted, and the process stays past the notice wait and ends at the idle time",
     () =>
       Effect.gen(function* () {
         const playback = replayRecording(stopped);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, stopped);
-        yield* turnsOfTheStops(client, sessionId);
+        const open = tasksIn(yield* turnsOfTheStops(client, sessionId));
 
-        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* stopEach(client, sessionId, open);
         const held = yield* playUntilHeld(client, sessionId, (now) =>
           tasksIn(now).every((task) => task.closing !== null),
         );
@@ -842,12 +847,12 @@ describe("background tasks the user stops, in the Claude Code Harness Adapter", 
         const playback = replayRecording(stopped);
         const client = yield* connect(yield* hostOn(yield* throwawayDataFolder, playback));
         const sessionId = yield* startSession(client, stopped);
-        yield* turnsOfTheStops(client, sessionId);
+        const open = tasksIn(yield* turnsOfTheStops(client, sessionId));
 
         yield* client.ChangeSessionSettings({ sessionId, picks: { [modelOption]: "sonnet" } });
         const saved = (yield* settingsOf(client, sessionId)).settings;
         const whileOpen = playback.queries();
-        yield* client.StopAllBackgroundTasks({ sessionId });
+        yield* stopEach(client, sessionId, open);
         yield* playUntilHeld(client, sessionId, (now) =>
           tasksIn(now).every((task) => task.closing !== null),
         );

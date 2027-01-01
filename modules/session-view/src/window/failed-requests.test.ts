@@ -366,23 +366,13 @@ describe("how long the session view says that a Stop or an answer was not carrie
     );
   });
 
-  it("says that Background Tasks were not stopped until the Window holds none of them open, whatever others run", () => {
-    const failed: FailedRequest = {
-      _tag: "TaskNotStopped",
-      why: notReached,
-      itemIds: [task, otherTask],
-    };
-    const [closed, otherClosed] = [
-      { id: task, closed: true },
-      { id: otherTask, closed: true },
-    ];
+  it("says that a Background Task was not stopped until the Window holds it closed, whatever others run", () => {
+    const failed: FailedRequest = { _tag: "TaskNotStopped", why: notReached, itemId: task };
 
     expect(stillHolds(failed, nothingHeld)).toBe(true);
-    expect(stillHolds(failed, holding({ items: [{ id: task }, { id: otherTask }] }))).toBe(true);
-    expect(stillHolds(failed, holding({ items: [closed, { id: otherTask }] }))).toBe(true);
-    expect(stillHolds(failed, holding({ items: [closed, otherClosed] }))).toBe(false);
+    expect(stillHolds(failed, holding({ items: [{ id: task }] }))).toBe(true);
     expect(
-      stillHolds({ ...failed, itemIds: [task] }, holding({ items: [closed, { id: otherTask }] })),
+      stillHolds(failed, holding({ items: [{ id: task, closed: true }, { id: otherTask }] })),
     ).toBe(false);
   });
 

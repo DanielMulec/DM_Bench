@@ -28,7 +28,7 @@ import type { DeleteSeen, JourneyOptions, RequestReply } from "./journey-types.t
 import { heldOf } from "./held.ts";
 import { awaitGone, claudeProcesses, stillRunning } from "./processes.ts";
 import type { ProcessIdentity } from "./processes.ts";
-import { stopEachTaskInTurn, stopTheFirstTaskThenTheOthersWithStopAll } from "./stopping-tasks.ts";
+import { stopEachTaskInTurn } from "./stopping-tasks.ts";
 
 export class NoConversationNamed extends Data.TaggedError("NoConversationNamed")<{
   /** The scratch folder the first Turn ran in. */
@@ -205,10 +205,6 @@ const afterTheLastTurn = Effect.fnUntraced(function* (
   updates: Array<SessionUpdate>,
   replyToEachOpenRequest: () => Effect.Effect<void, unknown, Scope.Scope>,
 ) {
-  if (options.stopTasks === true) {
-    yield* stopTheFirstTaskThenTheOthersWithStopAll(client, sessionId, received, updates);
-    return yield* processesPastTheNoticeWait;
-  }
   if (options.stopEachTask === true) {
     yield* stopEachTaskInTurn(client, sessionId, received, updates);
     return yield* processesPastTheNoticeWait;

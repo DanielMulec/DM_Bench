@@ -3,7 +3,7 @@ import { Effect, Queue, Schema } from "effect";
 import { owedPieces } from "../owed-work/kinds.ts";
 import type { OwedWorkKind } from "../owed-work/kinds.ts";
 import { SessionItemId, TurnId } from "../shapes.ts";
-import { allTasksStopRequest, stopRequest, taskStopRequest } from "./client-requests.ts";
+import { stopRequest, taskStopRequest } from "./client-requests.ts";
 import type { SessionItemRequest, SessionRequest } from "./client-requests.ts";
 import { answersKind } from "./answers.ts";
 import { dropContinuation } from "./continuation-pieces.ts";
@@ -15,10 +15,7 @@ import { askStop, handStop } from "./stream-stops.ts";
 import type { SendingState } from "./state.ts";
 
 const turnStops = owedPieces("stopTurn", Schema.Struct({ turn: TurnId }));
-const taskStops = owedPieces(
-  "stopTasks",
-  Schema.Struct({ tasks: Schema.Array(Schema.Struct({ task: SessionItemId, turn: TurnId })) }),
-);
+const taskStops = owedPieces("stopTasks", Schema.Struct({ task: SessionItemId, turn: TurnId }));
 
 // T3 Code's interrupt passes a message on its way into the running turn, and cancels a first message
 // that was not handed over (#102).
@@ -82,61 +79,34 @@ export const stoppingTasks = (state: SendingState): OwedWorkKind =>
     atHostStart: "cancelled",
     passes: () => [state.handingOver.name, nameOnStreamKind],
     takesAlong: [answersKind],
-    carryOut: (sessionId, { tasks }) =>
+    carryOut: (sessionId, { task, turn }) =>
       state.taking.withPermit(
         Effect.sync(() => {
           const stream = state.deletions.has(sessionId) ? undefined : state.streams.get(sessionId);
-          for (const { task, turn } of tasks) {
-            if (stream?.tasks.get(task)?.id === turn) {
-              Queue.offerUnsafe(stream.given, { input: { _tag: "StopTask", task }, handed: null });
-            }
+          if (stream?.tasks.get(task)?.id === turn) {
+            Queue.offerUnsafe(stream.given, { input: { _tag: "StopTask", task }, handed: null });
           }
         }),
       ),
   });
 
-type TaskStop =
-  | { readonly of: "oneTask"; readonly asked: SessionItemRequest }
-  | { readonly of: "allTasks"; readonly asked: SessionRequest };
-
-const askTaskStops = (state: SendingState, stop: TaskStop) => {
-  const { sessionId } = stop.asked;
-  const means = (task: SessionItemId) => stop.of === "allTasks" || stop.asked.itemId === task;
-  return state.receipts.once(
-    stop.of === "allTasks" ? allTasksStopRequest(stop.asked) : taskStopRequest(stop.asked),
-    (keep) =>
-      state.taking.withPermit(
-        Effect.uninterruptible(
-          Effect.gen(function* () {
-            const stream = state.deletions.has(sessionId)
-              ? undefined
-              : state.streams.get(sessionId);
-            const meant = [...(stream?.tasks ?? [])].flatMap(([task, holder]) =>
-              means(task) ? [{ task, turn: holder.id }] : [],
-            );
-            const [one] = meant;
-            const kept =
-              stop.of === "oneTask" && one !== undefined
-                ? keep(undefined, { turnId: one.turn })
-                : keep();
-            const tasks = meant.filter(({ task }) => stream?.stopsAsked.has(task) !== true);
-            if (stream === undefined || tasks.length === 0) {
-              return yield* kept;
-            }
-            const owes = state.owedWork.owe(sessionId, taskStops.owes({ tasks }));
-            yield* state.records.inOneStep(Effect.andThen(kept, owes));
-            for (const { task } of tasks) {
-              stream.stopsAsked.add(task);
-            }
-            return yield* state.owedWork.wake(sessionId);
-          }),
-        ),
-      ),
-  );
-};
-
 export const stopTask = (state: SendingState, asked: SessionItemRequest) =>
-  askTaskStops(state, { of: "oneTask", asked });
-
-export const stopAllTasks = (state: SendingState, asked: SessionRequest) =>
-  askTaskStops(state, { of: "allTasks", asked });
+  state.receipts.once(taskStopRequest(asked), (keep) =>
+    state.taking.withPermit(
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const { itemId: task, sessionId } = asked;
+          const stream = state.deletions.has(sessionId) ? undefined : state.streams.get(sessionId);
+          const turn = stream?.tasks.get(task)?.id;
+          const kept = turn === undefined ? keep() : keep(undefined, { turnId: turn });
+          if (stream === undefined || turn === undefined || stream.stopsAsked.has(task)) {
+            return yield* kept;
+          }
+          const owes = state.owedWork.owe(sessionId, taskStops.owes({ task, turn }));
+          yield* state.records.inOneStep(Effect.andThen(kept, owes));
+          stream.stopsAsked.add(task);
+          return yield* state.owedWork.wake(sessionId);
+        }),
+      ),
+    ),
+  );

@@ -16,7 +16,7 @@ export const taskStopOptions: JourneyOptions = {
   projectTrust: false,
   permissionMode: "askForApproval",
   replies: ["allow"],
-  stopTasks: true,
+  stopEachTask: true,
 };
 
 type Held = ReturnType<typeof heldOf>;
@@ -87,7 +87,7 @@ const stopChecks = (result: JourneyResult, entries: ReadonlyArray<Entry>): Reado
         otherWhenOneClosed === null,
     ],
     [
-      "Stop all stopped the other command, which also closed as interrupted",
+      "the other command, stopped next, also closed as interrupted",
       other?.closing === "interrupted" &&
         structuredCallsOf(entries).filter((call) => "stopTask" in call).length === 2,
     ],

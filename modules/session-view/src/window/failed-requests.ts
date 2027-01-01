@@ -33,7 +33,7 @@ export type UndoneStop =
       /** The request on whose card it was pressed, which can be open after its Turn was cut. */
       readonly request: SessionItemId | null;
     }
-  | { readonly _tag: "TaskNotStopped"; readonly itemIds: ReadonlyArray<SessionItemId> };
+  | { readonly _tag: "TaskNotStopped"; readonly itemId: SessionItemId };
 
 export type QueuedChange = { readonly id: QueuedMessageId } & (
   | { readonly _tag: "Remove" }
@@ -197,7 +197,7 @@ const isUndone = (
       );
     }
     case "TaskNotStopped":
-      return failed.itemIds.some(isOpen);
+      return isOpen(failed.itemId);
     case "NotAnswered":
       return refused || isOpen(failed.itemId);
     case "QueueNotChanged":

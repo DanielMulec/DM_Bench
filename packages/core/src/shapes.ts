@@ -212,7 +212,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 44;
+export const connectionVersion = 45;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -352,14 +352,6 @@ export const HostRpcs = RpcGroup.make(
    */
   Rpc.make("StopBackgroundTask", {
     payload: { requestId, sessionId: SessionId, itemId: SessionItemId },
-    error: RequestIdUsed,
-  }),
-  /**
-   * Stops every open Background Task of the Session, handing the Harness one stop for each, one
-   * after another; the running Turn goes on. When none is open, it does nothing.
-   */
-  Rpc.make("StopAllBackgroundTasks", {
-    payload: { requestId, sessionId: SessionId },
     error: RequestIdUsed,
   }),
   /**

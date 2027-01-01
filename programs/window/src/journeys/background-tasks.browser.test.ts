@@ -232,7 +232,7 @@ describe("the list of background tasks above the message box", () => {
     expect(openTasksIn(answered)).toHaveLength(2);
   });
 
-  it("shows two tasks running once no Turn runs, with no Stop in the message box; opened, a row per task with Stop, and Stop all", async () => {
+  it("shows two tasks running once no Turn runs, with no Stop in the message box; opened, a row per task with Stop, and no other control but the one that folds it", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
 
     const ended = await throughBothTurns(window, playUntil);
@@ -243,18 +243,13 @@ describe("the list of background tasks above the message box", () => {
       .element(tasksDockLineIn(window))
       .toHaveAccessibleName(text("session.backgroundTasks.running", { count: "2" }));
     await expect.element(tasksDockLineIn(window)).toHaveAttribute("aria-expanded", "false");
-    await expect
-      .element(tasksDockIn(window).getByText(text("session.backgroundTasks.stopAll")))
-      .not.toBeInTheDocument();
 
     await tasksDockLineIn(window).click();
 
     await expect.element(tasksDockLineIn(window)).toHaveAttribute("aria-expanded", "true");
     await expect
-      .element(
-        tasksDockIn(window).getByRole("button", { name: text("session.backgroundTasks.stopAll") }),
-      )
-      .toBeVisible();
+      .element(tasksDockLineIn(window))
+      .toHaveAccessibleName(text("session.backgroundTasks"));
     const kind = text("session.task.command");
     const stop = text("session.backgroundTasks.stop");
     await expect
@@ -263,6 +258,7 @@ describe("the list of background tasks above the message box", () => {
         `running | Sleep 301 seconds in background | ${kind} | time | ${stop}`,
         `running | Sleep 300 seconds in background | ${kind} | time | ${stop}`,
       ]);
+    await expect.poll(() => tasksDockIn(window).getByRole("button").elements()).toHaveLength(3);
     await expect
       .element(
         window.getByRole("button", {
@@ -312,14 +308,16 @@ describe("the list of background tasks above the message box", () => {
       .not.toContain(text("session.task.failed"));
   });
 
-  it("Stop all empties the list, the line goes, and the Model stays open", async () => {
+  it("Stop on each of two tasks empties the list, the line goes, and the Model stays open", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: backgroundTaskStopped });
     await throughBothTurns(window, playUntil);
     await tasksDockLineIn(window).click();
 
-    await tasksDockIn(window)
-      .getByRole("button", { name: text("session.backgroundTasks.stopAll") })
-      .click();
+    for (const task of ["Sleep 301 seconds in background", "Sleep 300 seconds in background"]) {
+      await window
+        .getByRole("button", { name: text("session.backgroundTasks.stopTask", { task }) })
+        .click();
+    }
 
     await expect
       .poll(() => tasksListedIn(all).map((row) => row.split(" | ")[0]))

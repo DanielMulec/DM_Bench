@@ -42,7 +42,6 @@ export const hostHandlers = HostRpcs.toLayer(
       ResumeQueue: (asked) => sending.resumeQueue(asked),
       StopTurn: (asked) => sending.stop(asked),
       StopBackgroundTask: (asked) => sending.stopTask(asked),
-      StopAllBackgroundTasks: (asked) => sending.stopAllTasks(asked),
       AnswerRequest: (answer) =>
         Effect.flatMap(AnswerIsOut, (hostAnswered) => sending.answer({ ...answer, hostAnswered })),
       OpenSessionSettings: ({ sessionId }) => settings.open(sessionId),

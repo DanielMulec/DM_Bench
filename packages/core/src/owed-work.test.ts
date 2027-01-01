@@ -796,16 +796,15 @@ describe("a Stop, among what its Session owes", () => {
           ],
         }));
         inDatabase(dataFolder, (db) =>
-          db
-            .prepare("UPDATE owed_work SET piece = json_set(piece, '$.tasks[0].turn', 'another')")
-            .run(),
+          db.prepare("UPDATE owed_work SET piece = json_set(piece, '$.turn', 'another')").run(),
         );
         yield* list.letGo;
         yield* untilSeen(client, () => owedIn(dataFolder).length === 0);
         yield* client.DescribeHost();
 
         assert.deepStrictEqual(JSON.parse(String(saved.piece)), {
-          tasks: [{ task: taskId, turn: turns[0]?.id }],
+          task: taskId,
+          turn: turns[0]?.id,
         });
         assert.strictEqual(saved.turn, turns[0]?.id);
         assert.deepStrictEqual(fixture.seen.inputs, []);
@@ -1601,52 +1600,41 @@ describe("a Host killed", () => {
       }),
   );
 
-  for (const [which, stop] of [
-    [
-      "one Background Task",
-      (client: HostClient, sessionId: SessionId) =>
-        client.StopBackgroundTask({ sessionId, itemId: taskId }),
-    ],
-    [
-      "all Background Tasks",
-      (client: HostClient, sessionId: SessionId) => client.StopAllBackgroundTasks({ sessionId }),
-    ],
-  ] as const) {
-    it.effect(
-      `after it saved a Stop of ${which} and before it acted stops none at its next start`,
-      () =>
-        Effect.gen(function* () {
-          const dataFolder = yield* throwawayDataFolder;
-          const { client, holdTheListOf, kill, untilTheListStandsStill } =
-            yield* killableHost(dataFolder);
-          const sessionId = yield* newSession(client);
-          yield* send(client, sessionId, startsATask);
-          yield* untilEnded(client, sessionId, 1);
-          yield* holdTheListOf(sessionId);
-          yield* stop(client, sessionId);
-          yield* untilTheListStandsStill;
-          yield* kill;
-          const left = owedIn(dataFolder);
-          const saved = allRows(dataFolder, "owed_work").at(-1)?.["piece"];
+  it.effect(
+    "after it saved a Stop of a Background Task and before it acted stops none at its next start",
+    () =>
+      Effect.gen(function* () {
+        const dataFolder = yield* throwawayDataFolder;
+        const { client, holdTheListOf, kill, untilTheListStandsStill } =
+          yield* killableHost(dataFolder);
+        const sessionId = yield* newSession(client);
+        yield* send(client, sessionId, startsATask);
+        yield* untilEnded(client, sessionId, 1);
+        yield* holdTheListOf(sessionId);
+        yield* client.StopBackgroundTask({ sessionId, itemId: taskId });
+        yield* untilTheListStandsStill;
+        yield* kill;
+        const left = owedIn(dataFolder);
+        const saved = allRows(dataFolder, "owed_work").at(-1)?.["piece"];
 
-          const next = warmAdapterFixture();
-          const { client: again } = yield* hostOfItsOwn(next, dataFolder);
-          const whole = yield* wholeOf(again, sessionId);
-          yield* send(again, sessionId, startsATask);
-          yield* untilEnded(again, sessionId, 2);
-          yield* TestClock.adjust("1 minute");
-          yield* again.DescribeHost();
+        const next = warmAdapterFixture();
+        const { client: again } = yield* hostOfItsOwn(next, dataFolder);
+        const whole = yield* wholeOf(again, sessionId);
+        yield* send(again, sessionId, startsATask);
+        yield* untilEnded(again, sessionId, 2);
+        yield* TestClock.adjust("1 minute");
+        yield* again.DescribeHost();
 
-          assert.deepStrictEqual(left, ["standsStill", "stopTasks"]);
-          assert.deepStrictEqual(JSON.parse(String(saved)), {
-            tasks: [{ task: taskId, turn: whole.turns[0]?.id }],
-          });
-          assert.strictEqual(whole.items.find(({ id }) => id === taskId)?.closing, "cancelled");
-          assert.deepStrictEqual(next.seen.inputs, []);
-          assert.deepStrictEqual(owedIn(dataFolder), []);
-        }),
-    );
-  }
+        assert.deepStrictEqual(left, ["standsStill", "stopTasks"]);
+        assert.deepStrictEqual(JSON.parse(String(saved)), {
+          task: taskId,
+          turn: whole.turns[0]?.id,
+        });
+        assert.strictEqual(whole.items.find(({ id }) => id === taskId)?.closing, "cancelled");
+        assert.deepStrictEqual(next.seen.inputs, []);
+        assert.deepStrictEqual(owedIn(dataFolder), []);
+      }),
+  );
 
   it.effect(
     "while it captures the second Snapshot of a Turn that has ended captures it at its next start",

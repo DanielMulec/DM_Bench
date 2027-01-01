@@ -701,7 +701,9 @@ describe("a request other than a message whose connection is lost before its ans
     await expect
       .element(window.getByRole("alert"))
       .toHaveTextContent(text("session.backgroundTasks.notStopped.unreachable"));
-    expect(tasksListedIn(all)).toHaveLength(2);
+    await expect
+      .poll(() => tasksListedIn(all).map((row) => row.split(" | ")[0]))
+      .toEqual(["running", "running"]);
   });
 
   it("an answer is not asked again", async () => {
