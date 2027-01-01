@@ -494,19 +494,29 @@ describe("the notice that a Queued Message moved to the front", () => {
     expect(told()).toBeUndefined();
   });
 
-  it("is not told where the message left the queue before the Host's answer came", async () => {
-    const { answer, atoms, holds, registry, told } = await waitingInTheView();
-    const answers = Deferred.makeUnsafe<void>();
-    answer.now = Effect.as(Deferred.await(answers), "waitsInFront");
-    registry.set(atoms.queue.sendNow, queued);
-    await expect.poll(() => registry.get(atoms.queue.busy).has(queued)).toBe(true);
-    await holds([behindIt]);
+  it.each([
+    { beside: "no other notice", other: undefined },
+    { beside: "another notice, which stays", other: "alreadySent" },
+  ] as const)(
+    "is never told where the message left the queue before the Host's answer came, beside $beside",
+    async ({ other }) => {
+      const { answer, atoms, holds, registry, told } = await waitingInTheView();
+      const answers = Deferred.makeUnsafe<void>();
+      answer.now = Effect.as(Deferred.await(answers), "waitsInFront");
+      registry.set(atoms.queue.sendNow, queued);
+      await expect.poll(() => registry.get(atoms.queue.busy).has(queued)).toBe(true);
+      await holds([behindIt]);
+      registry.set(atoms.queue.notice, other);
+      const toldSince: Array<unknown> = [];
+      registry.subscribe(atoms.queue.notice, (notice) => toldSince.push(notice));
 
-    Deferred.doneUnsafe(answers, Effect.void);
+      Deferred.doneUnsafe(answers, Effect.void);
 
-    await expect.poll(() => registry.get(atoms.queue.busy).has(queued)).toBe(false);
-    expect(told()).toBeUndefined();
-  });
+      await expect.poll(() => registry.get(atoms.queue.busy).has(queued)).toBe(false);
+      expect(toldSince).toEqual([]);
+      expect(told()).toBe(other);
+    },
+  );
 
   it("leaves another notice that took its place as the message goes", async () => {
     const { atoms, holds, registry, told } = await waitingInTheView();

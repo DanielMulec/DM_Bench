@@ -268,48 +268,57 @@ describe("sending a Queued Message now, while no Turn runs", () => {
     );
   }
 
-  it.effect(
-    "waits for what the Harness declares after a restart, and holds back no message sent meanwhile",
-    () =>
-      Effect.gen(function* () {
-        const dataFolder = yield* throwawayDataFolder;
-        const first = yield* hostOfItsOwn(
-          adapterWith(warmAdapterFixture(), { askDeclarations: () => Effect.succeed(declaring) }),
-          dataFolder,
-        );
-        const sessionId = yield* newSession(first.client);
-        yield* untilDeclared(first.client, sessionId);
-        yield* send(first.client, sessionId, worksOn);
-        yield* first.client.ChangeSessionSettings({ sessionId, picks: { model: "big" } });
-        const id = yield* queue(first.client, sessionId, "On the big one.");
-        yield* first.client.ChangeSessionSettings({ sessionId, picks: { model: null } });
-        yield* first.stopHost;
-        const fixture = warmAdapterFixture();
-        const answers = yield* Queue.unbounded<HarnessAnswer | null>();
-        let asks = 0;
-        const askDeclarations = () => {
-          asks += 1;
-          return Queue.take(answers);
-        };
-        const { client } = yield* hostOfItsOwn(
-          adapterWith(fixture, { askDeclarations }),
-          dataFolder,
-        );
+  for (const { answer, name } of [
+    { name: "declares that", answer: declaring },
+    { name: "gives no answer", answer: null },
+  ]) {
+    it.effect(
+      `waits for what the Harness declares after a restart, holds back no message sent meanwhile, and starts its Turn on its Model where the Harness ${name}`,
+      () =>
+        Effect.gen(function* () {
+          const dataFolder = yield* throwawayDataFolder;
+          const first = yield* hostOfItsOwn(
+            adapterWith(warmAdapterFixture(), { askDeclarations: () => Effect.succeed(declaring) }),
+            dataFolder,
+          );
+          const sessionId = yield* newSession(first.client);
+          yield* untilDeclared(first.client, sessionId);
+          yield* send(first.client, sessionId, worksOn);
+          yield* first.client.ChangeSessionSettings({ sessionId, picks: { model: "big" } });
+          const id = yield* queue(first.client, sessionId, "On the big one.");
+          yield* first.client.ChangeSessionSettings({ sessionId, picks: { model: null } });
+          yield* first.stopHost;
+          const fixture = warmAdapterFixture();
+          const answers = yield* Queue.unbounded<HarnessAnswer | null>();
+          let asks = 0;
+          const askDeclarations = () => {
+            asks += 1;
+            return Queue.take(answers);
+          };
+          const { client } = yield* hostOfItsOwn(
+            adapterWith(fixture, { askDeclarations }),
+            dataFolder,
+          );
 
-        const sending = yield* onItsWay(client, sendNow(client, sessionId, id));
-        yield* untilSeen(client, () => asks === 1);
-        yield* send(client, sessionId, "Meanwhile.");
-        const meanwhile = yield* untilEnded(client, sessionId, 2);
-        yield* Queue.offer(answers, declaring);
-        const sent = yield* Fiber.join(sending);
-        const whole = yield* untilEnded(client, sessionId, 3);
+          const sending = yield* onItsWay(client, sendNow(client, sessionId, id));
+          yield* untilSeen(client, () => asks === 1);
+          yield* send(client, sessionId, "Meanwhile.");
+          const meanwhile = yield* untilEnded(client, sessionId, 2);
+          yield* Queue.offer(answers, answer);
+          const sent = yield* Fiber.join(sending);
+          const whole = yield* untilEnded(client, sessionId, 3);
 
-        assert.deepStrictEqual(textsIn(meanwhile), [worksOn, "Meanwhile."]);
-        assert.isTrue(Exit.isSuccess(sent));
-        assert.deepStrictEqual(textsIn(whole), [worksOn, "Meanwhile.", "On the big one."]);
-        assert.deepStrictEqual(endsOf(whole).slice(1), ["completed", "completed"]);
-      }),
-  );
+          assert.deepStrictEqual(textsIn(meanwhile), [worksOn, "Meanwhile."]);
+          assert.isTrue(Exit.isSuccess(sent));
+          assert.deepStrictEqual(textsIn(whole), [worksOn, "Meanwhile.", "On the big one."]);
+          assert.deepStrictEqual(endsOf(whole).slice(1), ["completed", "completed"]);
+          assert.deepStrictEqual(
+            fixture.seen.startTurns.map(({ message, picks }) => [message.text, { ...picks }]),
+            [["On the big one.", { model: "big" }]],
+          );
+        }),
+    );
+  }
 });
 
 describe("sending a Queued Message now, while a Turn runs", () => {

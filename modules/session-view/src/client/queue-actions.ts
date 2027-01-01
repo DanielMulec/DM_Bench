@@ -59,7 +59,7 @@ export const makeQueueAtoms = (
   const { beginEdit, cancelEdit, closeEditOnceSettled, editing, editOf, saveEdit } = edits;
   let movedToTheFront: QueuedMessageId | undefined;
 
-  const tellNoMoreOfOneGone = (registry: AtomRegistry.AtomRegistry) => {
+  const clearFrontNoticeIfMessageLeft = (registry: AtomRegistry.AtomRegistry) => {
     if (registry.get(notice) !== "waitsInFront") {
       movedToTheFront = undefined;
     }
@@ -128,10 +128,11 @@ export const makeQueueAtoms = (
                 }),
               ),
             );
-            if (told !== undefined) {
-              movedToTheFront = id;
+            const leftTheFront =
+              told === "waitsInFront" && !waitsIn(heldRecordOf(registry, record), id);
+            if (told !== undefined && !leftTheFront) {
+              movedToTheFront = told === "waitsInFront" ? id : undefined;
               registry.set(notice, told);
-              tellNoMoreOfOneGone(registry);
             }
           }),
         ),
@@ -273,7 +274,7 @@ export const makeQueueAtoms = (
             registry.set(pending, unsaved);
           }
           settleLostRemovals(registry);
-          tellNoMoreOfOneGone(registry);
+          clearFrontNoticeIfMessageLeft(registry);
         },
         { immediate: true },
       );
