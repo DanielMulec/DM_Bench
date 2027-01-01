@@ -1,7 +1,8 @@
 import { NoSnapshot } from "@dm-bench/core/shapes";
 import type { Turn } from "@dm-bench/core/shapes";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Logger, Option, Stream } from "effect";
+import { Effect, Layer, Logger, Option, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { chmodSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -42,7 +43,10 @@ const keepingWarnings = <A, E, R>(use: (warned: ReadonlyArray<string>) => Effect
         warned.push(parts.map((part) => JSON.stringify(part)).join(" "));
       }
     });
-    return use(warned).pipe(Effect.provide(Logger.layer([keep])));
+    const patientClock = TestClock.layer({ warningDelay: "1 hour" });
+    return Effect.scoped(use(warned)).pipe(
+      Effect.provide(Layer.merge(Logger.layer([keep]), patientClock)),
+    );
   });
 
 describe("the Snapshots beside a nested repository", () => {
