@@ -27,6 +27,7 @@ import { installShellName, windowPagePath } from "../test-support/page-names.ts"
 import { restartedHost } from "../test-support/restarted-host.ts";
 import { askHost, savedSession } from "../test-support/asking-the-host.ts";
 import type { SavedSession } from "../test-support/asking-the-host.ts";
+import { newShotNames } from "./shot-names.ts";
 
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
@@ -36,6 +37,7 @@ declare module "vite-plus/test/browser" {
 
 const shotsFolder = "../../../.shots";
 const schemes = ["light", "dark"] as const;
+const openingSize = { width: 1100, height: 800 };
 const app = "/Users/someone/code/dm-bench";
 const site = "/Users/someone/code/weather-station";
 const recipes = "/Users/someone/code/recipe-box";
@@ -111,7 +113,10 @@ const startHost = async (options?: HostOptions) => {
   return shell.host;
 };
 
-const openWindow = (address = "", height = 900, width = 1440) => {
+const openWindow = (
+  address = "",
+  { height, width }: { readonly height: number; readonly width: number } = openingSize,
+) => {
   const frame = document.createElement("iframe");
   frame.src = `${windowPagePath}${address}`;
   frame.dataset["testid"] = "window";
@@ -147,7 +152,10 @@ const settled = async (doc: Document | null) => {
   await nextFrame(view);
 };
 
+const shotNames = newShotNames();
+
 const shoot = async ({ doc }: OpenedWindow, name: string) => {
+  shotNames.take(name);
   for (const scheme of schemes) {
     await commands.colourScheme(scheme);
     await settled(doc());
@@ -232,14 +240,12 @@ const addressOf = async (host: RunningHost, sessionId: SessionId) => {
 const oneSession = async (
   recording: string,
   title: string,
-  height = 900,
-  usersOwnCommands: HostOptions["usersOwnCommands"] = [],
-  options: HostOptions = {},
+  { height = openingSize.height, ...options }: HostOptions & { readonly height?: number } = {},
 ) => {
-  const host = await startHost({ recording, usersOwnCommands, ...options });
+  const host = await startHost({ recording, ...options });
   const id = await startSession(host, app, recording);
   await rename(host, id, title);
-  const opened = openWindow(await addressOf(host, id), height);
+  const opened = openWindow(await addressOf(host, id), { ...openingSize, height });
   await expect
     .element(opened.window.getByRole("textbox", { name: text("session.messageBox") }))
     .toBeVisible();
@@ -359,23 +365,24 @@ const openTasks = (saved: SavedSession) =>
 const changesControlIn = ({ window }: OpenedWindow) =>
   window.getByRole("button", { name: text("session.changes.panel"), exact: true });
 
-const twoTurnsChanging = async (
-  width = 1440,
+const twoTurnsChanging = async ({
+  width = openingSize.width,
   folderName = "dm-bench",
-  startUpFrom: string | undefined = undefined,
-) => {
+  ...options
+}: {
+  readonly width?: number;
+  readonly folderName?: string;
+  readonly startUpFrom?: string;
+} = {}) => {
   const recording = "second-turn";
   const folder = await commands.makeRepository(
     { "scripts/check-records.py": `${lines(40, "check")}\n` },
     folderName,
   );
-  const host = await startHost({
-    recording,
-    ...(startUpFrom === undefined ? null : { startUpFrom }),
-  });
+  const host = await startHost({ recording, ...options });
   const id = await startSession(host, folder, recording);
   await rename(host, id, "Tests for the scripts and a docs site");
-  const opened = openWindow(await addressOf(host, id), 900, width);
+  const opened = openWindow(await addressOf(host, id), { ...openingSize, width });
   const messages = await commands.recordedMessages(recording);
   const changing: ReadonlyArray<FileChanges> = [
     { write: { "scripts/check-records.py": `${lines(36, "check")}\n${lines(9, "fixed")}\n` } },
@@ -398,12 +405,47 @@ const twoTurnsChanging = async (
   return { host, id, opened };
 };
 
+const answeredWithImages = async (
+  recording: string,
+  title: string,
+  width: number,
+  height: number,
+) => {
+  const host = await startHost({ recording });
+  const id = await startSession(host, app, recording);
+  await rename(host, id, title);
+  const message = await commands.recordedMessage(recording);
+  const stored = await Promise.all(
+    (await commands.recordedImages(recording)).map(({ base64 }) =>
+      Effect.runPromise(
+        hostImagesOf({ url: host.url, access: Redacted.make(host.access) }).store(bytesOf(base64)),
+      ),
+    ),
+  );
+  await sendWithImages(
+    host,
+    id,
+    message,
+    stored.map((image) => image.id),
+  );
+  await playUntil(host, id, turnEnded);
+  const picture = await drawnCircle(width, height);
+  for (const image of stored) {
+    await commands.replaceStoredImage(host.dataFolder, image.id, picture);
+  }
+  const opened = openWindow(await addressOf(host, id));
+  await expect
+    .poll(() => opened.doc()?.querySelector<HTMLImageElement>("img[data-image-id]")?.naturalWidth)
+    .toBe(width);
+  return opened;
+};
+
 describe("the Window's states, in Light and Dark", () => {
   it("the empty state", async () => {
     await startHost();
     const opened = openWindow();
     await expect.element(opened.window.getByText(text("frame.emptyState.title"))).toBeVisible();
-    await shoot(opened, "01-empty");
+    await shoot(opened, "empty");
   });
 
   it("the sidebar with every mark", async () => {
@@ -447,7 +489,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(markIn(opened, "frame.mark.working")).toBeVisible();
     await expect.element(markIn(opened, "frame.mark.failed")).toBeVisible();
     await expect.poll(() => markIn(opened, "frame.mark.finishedUnread").all().length).toBe(2);
-    await shoot(opened, "02-sidebar-marks");
+    await shoot(opened, "sidebar-marks");
   });
 
   it("a finished Turn with a Markdown answer", async () => {
@@ -455,7 +497,7 @@ describe("the Window's states, in Light and Dark", () => {
     await sendTo(host, id, await commands.recordedMessage("plain-text-answer"));
     await playUntil(host, id, turnEnded);
     await expect.element(opened.window.getByRole("heading", { name: "Teas" })).toBeVisible();
-    await shoot(opened, "03-answer-markdown");
+    await shoot(opened, "answer-markdown");
   });
 
   it("a finished Turn with its work open", async () => {
@@ -464,7 +506,7 @@ describe("the Window's states, in Light and Dark", () => {
     await answerEach(host, id, new Deny({ words: null }), turnEnded);
     await opened.window.getByRole("button", { name: /^Worked for/u }).click();
     await opened.window.getByRole("button", { name: /Bash\s*ls -a/u }).click();
-    await shoot(opened, "04-work-open");
+    await shoot(opened, "work-open");
   });
 
   it("a running Turn with a subagent", async () => {
@@ -474,7 +516,7 @@ describe("the Window's states, in Light and Dark", () => {
       saved.items.some((item) => item.subagent !== null && item.content._tag === "ToolCall"),
     );
     await expect.element(opened.window.getByRole("region", { name: /Subagent/u })).toBeVisible();
-    await shoot(opened, "05-running-subagent");
+    await shoot(opened, "running-subagent");
   });
 
   it("a permission with the change it makes", async () => {
@@ -482,7 +524,7 @@ describe("the Window's states, in Light and Dark", () => {
     await sendTo(host, id, await commands.recordedMessage("permission-allowed"));
     await playUntil(host, id, requestWaiting);
     await expect.element(requestCard(opened)).toBeVisible();
-    await shoot(opened, "06-permission");
+    await shoot(opened, "permission");
   });
 
   it("two permissions waiting", async () => {
@@ -503,7 +545,7 @@ describe("the Window's states, in Light and Dark", () => {
         ),
       )
       .toBeVisible();
-    await shoot(opened, "07-permissions-waiting");
+    await shoot(opened, "permissions-waiting");
   });
 
   it("a permission with its three answers, and its tool call allowed for the Session", async () => {
@@ -518,14 +560,14 @@ describe("the Window's states, in Light and Dark", () => {
         text("session.request.allowForSession"),
         text("session.request.deny"),
       ]);
-    await shoot(opened, "112-permission-three-answers");
+    await shoot(opened, "permission-three-answers");
 
     await answerEach(host, id, new AllowForSession({}), turnEnded);
     await workedLineIn(opened).click();
     await expect
       .element(opened.window.getByText(text("session.tool.allowedForSession")))
       .toBeVisible();
-    await shoot(opened, "114-permission-allowed-for-session");
+    await shoot(opened, "permission-allowed-for-session");
   });
 
   it("a permission for which the Harness allows no standing rule, with two answers", async () => {
@@ -536,7 +578,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .poll(() => answersOn(opened))
       .toEqual([text("session.request.allow"), text("session.request.deny")]);
-    await shoot(opened, "113-permission-two-answers");
+    await shoot(opened, "permission-two-answers");
   });
 
   it("a question, page by page, and its answers", async () => {
@@ -546,11 +588,11 @@ describe("the Window's states, in Light and Dark", () => {
     const card = requestCard(opened);
     const next = card.getByRole("button", { name: text("session.request.next") });
     await card.getByRole("radio", { name: "Tea" }).click();
-    await shoot(opened, "08-question-first");
+    await shoot(opened, "question-first");
     await next.click();
     await card.getByRole("checkbox", { name: "Biscuits" }).click();
     await card.getByRole("checkbox", { name: "Cake" }).click();
-    await shoot(opened, "09-question-second");
+    await shoot(opened, "question-second");
     await next.click();
     await card
       .getByRole("textbox", {
@@ -561,7 +603,7 @@ describe("the Window's states, in Light and Dark", () => {
     await playUntil(host, id, turnEnded);
     await noRequestCardIn(opened);
     await expect.element(workedLineIn(opened)).toBeVisible();
-    await shoot(opened, "10-question-answered");
+    await shoot(opened, "question-answered");
   });
 
   it("a question left open under its cut Turn by a restart of the Host", async () => {
@@ -575,12 +617,12 @@ describe("the Window's states, in Light and Dark", () => {
     const opened = openWindow(await addressOf(again, id));
     await expect.element(opened.window.getByText(text("session.turn.cut"))).toBeVisible();
     await requestCard(opened).getByRole("radio", { name: "Tea" }).click();
-    await shoot(opened, "145-question-after-restart");
+    await shoot(opened, "question-after-restart");
   });
 
   it("an answer the Harness did not confirm, while the Turn runs and once it was stopped", async () => {
     const recording = "question-answered";
-    const { host, id, opened } = await oneSession(recording, "Pick a drink and a cup", 900, [], {
+    const { host, id, opened } = await oneSession(recording, "Pick a drink and a cup", {
       takesNoAnswer: true,
     });
     await sendTo(host, id, await commands.recordedMessage(recording));
@@ -609,13 +651,13 @@ describe("the Window's states, in Light and Dark", () => {
       await expect.element(opened.window.getByText(text(line), { exact: true })).toBeVisible();
     };
     await answerAndLineStand("session.answerUnconfirmed.turnRuns");
-    await shoot(opened, "132-answer-unconfirmed");
+    await shoot(opened, "answer-unconfirmed");
 
     await askHost(host, (client) => client.StopTurn({ sessionId: id }));
     await playUntil(host, id, turnEnded);
     await expect.element(opened.window.getByText(text("session.turn.stopped"))).toBeVisible();
     await answerAndLineStand("session.answerUnconfirmed");
-    await shoot(opened, "133-answer-unconfirmed-turn-stopped");
+    await shoot(opened, "answer-unconfirmed-turn-stopped");
   });
 
   it("a plan to approve, and approved", async () => {
@@ -623,14 +665,14 @@ describe("the Window's states, in Light and Dark", () => {
     await sendTo(host, id, await commands.recordedMessage("plan-approved-accept-edits"));
     await playUntil(host, id, requestWaiting);
     await expect.element(requestCard(opened)).toBeVisible();
-    await shoot(opened, "11-plan");
+    await shoot(opened, "plan");
     await opened.window
       .getByRole("button", { name: text("session.request.approve"), exact: true })
       .click();
     await answerEach(host, id, new Allow({}), turnEnded);
     await noRequestCardIn(opened);
     await expect.element(workedLineIn(opened)).toBeVisible();
-    await shoot(opened, "12-plan-approved");
+    await shoot(opened, "plan-approved");
   });
 
   it("a failed Turn's notice", async () => {
@@ -640,7 +682,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByText("Not logged in · Please run /login", { exact: true }))
       .toBeVisible();
-    await shoot(opened, "13-notice-failed");
+    await shoot(opened, "notice-failed");
   });
 
   it("a message sent into a running Turn, then the Turn stopped", async () => {
@@ -650,11 +692,11 @@ describe("the Window's states, in Light and Dark", () => {
     await playUntil(host, id, toolCallRunning);
     await sendTo(host, id, second);
     await expect.element(opened.window.getByText(second)).toBeVisible();
-    await shoot(opened, "14-message-into-running-turn");
+    await shoot(opened, "message-into-running-turn");
     await askHost(host, (client) => client.StopTurn({ sessionId: id }));
     await playUntil(host, id, turnEnded);
     await expect.element(opened.window.getByText(text("session.turn.stopped"))).toBeVisible();
-    await shoot(opened, "15-stopped-message-not-taken");
+    await shoot(opened, "stopped-message-not-taken");
   });
 
   it("a message the running Turn took", async () => {
@@ -665,7 +707,7 @@ describe("the Window's states, in Light and Dark", () => {
     await sendTo(host, id, second);
     await playUntil(host, id, turnEnded);
     await expect.element(workedLineIn(opened)).toBeVisible();
-    await shoot(opened, "16-message-taken");
+    await shoot(opened, "message-taken");
   });
 
   it("the message box, written in, while a Turn runs with a picker open, the line for a Permission Mode picked then, and a message refused for it", async () => {
@@ -673,7 +715,7 @@ describe("the Window's states, in Light and Dark", () => {
     const [first = ""] = await commands.recordedMessages("message-into-turn");
     const box = opened.window.getByRole("textbox", { name: text("session.messageBox") });
     await box.fill("Also check the README for typos");
-    await shoot(opened, "17-message-box");
+    await shoot(opened, "message-box");
     await box.fill("");
     await sendTo(host, id, first);
     await playUntil(host, id, toolCallRunning);
@@ -686,7 +728,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .poll(() => opened.doc()?.querySelectorAll("[role=menuitemradio]").length ?? 0)
       .toBeGreaterThan(0);
-    await shoot(opened, "18-message-box-running-picker-open");
+    await shoot(opened, "message-box-running-picker-open");
     await opened.window
       .getByRole("menuitemradio", {
         name: text("session.permissionMode.askForApproval"),
@@ -698,7 +740,7 @@ describe("the Window's states, in Light and Dark", () => {
     });
     await expect.element(opened.window.getByText(line)).toBeVisible();
     await userEvent.unhover(mode);
-    await shoot(opened, "108-permission-mode-next-message");
+    await shoot(opened, "permission-mode-next-message");
     await expect
       .element(opened.window.getByRole("button", { name: text("session.send") }))
       .toBeEnabled();
@@ -709,14 +751,14 @@ describe("the Window's states, in Light and Dark", () => {
       .toHaveTextContent(text("session.refused.permissionModeChanged"));
     await expect.element(box).toHaveValue("Then also reply with second");
     await userEvent.unhover(box);
-    await shoot(opened, "109-message-refused-permission-mode-changed");
+    await shoot(opened, "message-refused-permission-mode-changed");
   });
 
   it("the Model menu", async () => {
     const { host, id, opened } = await oneSession("picked-model", "Pick a Model");
     await untilDeclared(host, id);
     await opened.window.getByRole("button", { name: /^Model: /u }).click();
-    await shoot(opened, "19-model-menu");
+    await shoot(opened, "model-menu");
   });
 
   it("a row's menu and the delete question", async () => {
@@ -727,23 +769,25 @@ describe("the Window's states, in Light and Dark", () => {
         name: text("frame.sessionMenu", { session: "Shopping list groups the week" }),
       })
       .click();
-    await shoot(opened, "20-row-menu");
+    await shoot(opened, "row-menu");
     await opened.window.getByRole("menuitem", { name: text("frame.delete") }).click();
     await expect.element(opened.window.getByRole("alertdialog")).toBeVisible();
-    await shoot(opened, "21-delete-question");
+    await shoot(opened, "delete-question");
   });
 
   it("the rename field, and a refused rename", async () => {
     const { opened } = await oneSession("plain-text-answer", "Scale ingredients to any servings");
     await opened.window.getByRole("navigation").getByRole("link").dblClick();
-    await shoot(opened, "22-rename");
+    await shoot(opened, "rename");
     await userEvent.keyboard("{Control>}a{/Control}{Meta>}a{/Meta}{Backspace}{Enter}");
     await expect.element(opened.window.getByRole("alert")).toBeVisible();
-    await shoot(opened, "23-rename-refused");
+    await shoot(opened, "rename-refused");
   });
 
   it("scrolled up, with Latest", async () => {
-    const { host, id, opened } = await oneSession("plain-text-answer", "Teas of the world", 520);
+    const { host, id, opened } = await oneSession("plain-text-answer", "Teas of the world", {
+      height: 520,
+    });
     await sendTo(host, id, await commands.recordedMessage("plain-text-answer"));
     await playUntil(host, id, turnEnded);
     const list = () =>
@@ -760,14 +804,14 @@ describe("the Window's states, in Light and Dark", () => {
       scroller.dispatchEvent(new Event("scroll"));
     }
     await expect.element(opened.window.getByRole("button", { name: /Latest/u })).toBeVisible();
-    await shoot(opened, "24-latest");
+    await shoot(opened, "scrolled-up-with-latest");
   });
 
   it("a narrow Window while a Turn runs", async () => {
     const recording = "message-into-turn";
     const host = await startHost({ recording });
     const id = await startSession(host, app, recording);
-    const opened = openWindow(await addressOf(host, id), 700, 640);
+    const opened = openWindow(await addressOf(host, id), { width: 640, height: 700 });
     await expect
       .element(opened.window.getByRole("textbox", { name: text("session.messageBox") }))
       .toBeVisible();
@@ -777,7 +821,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByRole("button", { name: text("session.stop") }))
       .toBeVisible();
-    await shoot(opened, "25-narrow");
+    await shoot(opened, "narrow-window-while-a-turn-runs");
   });
 
   it("the card of the files a Turn changed, folded and whole", async () => {
@@ -813,12 +857,12 @@ describe("the Window's states, in Light and Dark", () => {
     });
     await expect.element(showMore).toBeVisible();
     await userEvent.unhover(showMore);
-    await shoot(opened, "26-changes-card");
+    await shoot(opened, "changes-card");
     await showMore.click();
     const showLess = opened.window.getByRole("button", { name: text("session.changes.showLess") });
     await expect.element(showLess).toBeVisible();
     await userEvent.unhover(showLess);
-    await shoot(opened, "27-changes-card-whole");
+    await shoot(opened, "changes-card-whole");
   });
   it("the diff panel open beside the card", async () => {
     const { opened } = await turnChanging(
@@ -838,7 +882,7 @@ describe("the Window's states, in Light and Dark", () => {
       .element(panel.getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u }))
       .toBeVisible();
     await userEvent.unhover(panel);
-    await shoot(opened, "28-changes-panel");
+    await shoot(opened, "changes-panel");
   });
 
   it("the diff panel's parts for a binary file, a cut file and lines that came cut", async () => {
@@ -857,13 +901,13 @@ describe("the Window's states, in Light and Dark", () => {
     const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
     await expect.element(panel.getByRole("button", { name: /^data\/huge\.csv/u })).toBeVisible();
     await userEvent.unhover(panel);
-    await shoot(opened, "29-changes-panel-from-a-file");
+    await shoot(opened, "changes-panel-from-a-file");
     for (const name of ["assets/logo.png", "src/app.ts"]) {
       await panel.getByRole("button", { name: new RegExp(`^${name}`, "u") }).click();
     }
     await panel.getByRole("button", { name: /^data\/huge\.csv/u }).click();
     await userEvent.unhover(panel);
-    await shoot(opened, "30-changes-panel-binary-and-long");
+    await shoot(opened, "changes-panel-binary-and-long");
   });
 
   it("the diff panel when the changes are no longer available", async () => {
@@ -877,14 +921,14 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByText(text("session.changes.unavailable")))
       .toBeVisible();
-    await shoot(opened, "31-changes-unavailable");
+    await shoot(opened, "changes-unavailable");
   });
 
   it("the soft message of a fault in the sidebar", async () => {
     shell.throwing = ["sidebar"];
     const { opened } = await oneSession("plain-text-answer", "A Session beside a broken sidebar");
     await expect.element(opened.window.getByText(text("fault.sidebar"))).toBeVisible();
-    await shoot(opened, "32-fault-sidebar");
+    await shoot(opened, "fault-sidebar");
   });
 
   it("the soft message of a fault in the diff panel", async () => {
@@ -896,7 +940,7 @@ describe("the Window's states, in Light and Dark", () => {
     );
     await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
     await expect.element(opened.window.getByText(text("fault.diffPanel"))).toBeVisible();
-    await shoot(opened, "33-fault-diff-panel");
+    await shoot(opened, "fault-diff-panel");
   });
   it("the soft message of a fault in the main area", async () => {
     shell.throwing = ["mainArea"];
@@ -905,7 +949,7 @@ describe("the Window's states, in Light and Dark", () => {
     await rename(host, id, "A Session whose view is broken");
     const opened = openWindow(await addressOf(host, id));
     await expect.element(opened.window.getByText(text("fault.mainArea"))).toBeVisible();
-    await shoot(opened, "34-fault-main-area");
+    await shoot(opened, "fault-main-area");
   });
 
   it("the diff panel at a file whose lines did not fit the answer", async () => {
@@ -929,7 +973,7 @@ describe("the Window's states, in Light and Dark", () => {
     const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
     await expect.element(panel.getByText(text("session.changes.leftOut"))).toBeVisible();
     await userEvent.unhover(panel);
-    await shoot(opened, "35-changes-panel-left-out");
+    await shoot(opened, "changes-panel-left-out");
   });
   it("the diff panel when the Host cannot be reached, and a file whose lines were not read", async () => {
     const { host, opened } = await turnChanging(
@@ -941,14 +985,14 @@ describe("the Window's states, in Light and Dark", () => {
     const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
     await expect.element(panel.getByText(text("session.changes.unread"))).toBeVisible();
     await userEvent.unhover(panel);
-    await shoot(opened, "36-changes-panel-unread");
+    await shoot(opened, "changes-panel-unread");
     await panel.getByRole("button", { name: text("session.changes.close") }).click();
     await expect.poll(() => panel.query()).toBeNull();
     await commands.stopHost(host.url);
     await opened.window.getByRole("button", { name: text("session.changes.show") }).click();
     await expect.element(panel.getByText(text("session.changes.unreachable"))).toBeVisible();
     await userEvent.unhover(panel);
-    await shoot(opened, "37-changes-unreachable");
+    await shoot(opened, "changes-unreachable");
   });
   it("the diff panel from Show changes with every part open, and a long part shown whole", async () => {
     const { opened } = await turnChanging(
@@ -968,13 +1012,13 @@ describe("the Window's states, in Light and Dark", () => {
     });
     await expect.element(showAll).toBeVisible();
     await userEvent.unhover(panel);
-    await shoot(opened, "38-changes-panel-every-part-open");
+    await shoot(opened, "changes-panel-every-part-open");
     await showAll.click();
     const showLess = panel.getByRole("button", { name: text("session.diff.showLess") });
     await expect.element(showLess).toBeVisible();
     showLess.element().scrollIntoView({ block: "end" });
     await userEvent.unhover(panel);
-    await shoot(opened, "39-changes-panel-long-part-whole");
+    await shoot(opened, "changes-panel-long-part-whole");
   });
 
   it("a command in the background: running under its folded Turn, ended there, and the Turn the Harness started", async () => {
@@ -990,16 +1034,16 @@ describe("the Window's states, in Light and Dark", () => {
     await playUntil(host, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
     await expect.element(opened.window.getByText("meanwhile", { exact: true })).toBeVisible();
     await expect.element(taskRow).toBeVisible();
-    await shoot(opened, "40-background-command-running");
+    await shoot(opened, "background-command-running");
     await playUntil(host, id, (saved) => saved.turns.length === 3 && turnEnded(saved));
     await expect
       .element(opened.window.getByText(/^A background command finished\. Worked for/u))
       .toBeVisible();
-    await shoot(opened, "41-background-command-reported-back");
+    await shoot(opened, "background-command-reported-back");
     await taskRow.click();
     await expect.element(opened.window.getByText(/completed \(exit code 0\)$/u)).toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "42-background-command-ended-open");
+    await shoot(opened, "background-command-ended-open");
   });
 
   it("a command in the background cut off by a restart of the Host", async () => {
@@ -1015,7 +1059,7 @@ describe("the Window's states, in Light and Dark", () => {
     });
     const opened = openWindow(await addressOf(again, id));
     await expect.element(opened.window.getByText(text("session.task.cutOff"))).toBeVisible();
-    await shoot(opened, "43-background-command-cut-off");
+    await shoot(opened, "background-command-cut-off");
   });
 
   it("a command in the background that failed, one that was stopped, and a Turn the Harness went on with by itself", async () => {
@@ -1047,14 +1091,14 @@ describe("the Window's states, in Light and Dark", () => {
       'Background command "Run sleep 8 in background" failed with exit code 1',
     );
     await expect.element(failed.window.getByText(text("session.task.failed"))).toBeVisible();
-    await shoot(failed, "44-background-command-failed");
+    await shoot(failed, "background-command-failed");
     const stopped = await restartedAs(
       "interrupted",
       'Background command "Run sleep 8 in background" was stopped',
     );
     await expect.element(stopped.window.getByText(text("session.task.stopped"))).toBeVisible();
     await expect.element(stopped.window.getByText(/went on by itself\. Worked for/u)).toBeVisible();
-    await shoot(stopped, "45-background-command-stopped-harness-went-on");
+    await shoot(stopped, "background-command-stopped-harness-went-on");
   });
 
   it("the todo list docked above the message box, folded and open, and its row in the Turn's work", async () => {
@@ -1070,7 +1114,7 @@ describe("the Window's states, in Light and Dark", () => {
     const line = dock.getByRole("button");
     await expect.element(line).toHaveTextContent(`${text("session.todo.open")}Write a.txt0 of 3`);
     await userEvent.unhover(line);
-    await shoot(opened, "49-todo-list-folded-open-todo");
+    await shoot(opened, "todo-list-folded-open-todo");
     await playUntil(host, id, (saved) =>
       newestList(saved).some((todo) => todo.status === "inProgress"),
     );
@@ -1079,7 +1123,7 @@ describe("the Window's states, in Light and Dark", () => {
       .toHaveTextContent(`${text("session.todo.inProgress")}Write a.txt0 of 3`);
     await expect.element(line).toHaveAttribute("aria-expanded", "false");
     await userEvent.unhover(line);
-    await shoot(opened, "46-todo-list-folded");
+    await shoot(opened, "todo-list-folded");
     await playUntil(
       host,
       id,
@@ -1094,7 +1138,7 @@ describe("the Window's states, in Light and Dark", () => {
       .poll(() => opened.doc()?.querySelector("[data-todo-dock] ul [data-slot=spinner]"))
       .not.toBeNull();
     await userEvent.unhover(line);
-    await shoot(opened, "47-todo-list-open");
+    await shoot(opened, "todo-list-open");
     await line.click();
     await expect.element(line).toHaveAttribute("aria-expanded", "false");
     await playUntil(host, id, turnEnded);
@@ -1106,7 +1150,7 @@ describe("the Window's states, in Light and Dark", () => {
     await rows.last().click();
     await expect.element(rows.last()).toHaveAttribute("aria-expanded", "true");
     await userEvent.unhover(rows.last());
-    await shoot(opened, "48-todo-list-updated");
+    await shoot(opened, "todo-list-updated");
   });
 
   it("the list of background tasks docked above the message box: folded with two and with one, open, a task stopping, the pickers open, and a message refused for a change that would end the tasks", async () => {
@@ -1128,30 +1172,30 @@ describe("the Window's states, in Light and Dark", () => {
       .element(line)
       .toHaveAccessibleName(text("session.backgroundTasks.running", { count: "2" }));
     await userEvent.unhover(line);
-    await shoot(opened, "53-background-tasks-folded-two");
+    await shoot(opened, "background-tasks-folded-two");
     await line.click();
     await expect.element(line).toHaveAttribute("aria-expanded", "true");
     await userEvent.unhover(line);
-    await shoot(opened, "54-background-tasks-open");
+    await shoot(opened, "background-tasks-open");
     const stopFirst = opened.window.getByRole("button", {
       name: text("session.backgroundTasks.stopTask", { task: "Sleep 301 seconds in background" }),
     });
     await stopFirst.click();
     await expect.element(dock.getByText(text("session.backgroundTasks.stopping"))).toBeVisible();
     await userEvent.unhover(dock);
-    await shoot(opened, "55-background-tasks-stopping");
+    await shoot(opened, "background-tasks-stopping");
     await playUntil(host, id, (saved) => openTasks(saved).length === 1);
     await line.click();
     await expect.element(line).toHaveAccessibleName("Sleep 300 seconds in background");
     await userEvent.unhover(line);
-    await shoot(opened, "56-background-tasks-folded-one");
+    await shoot(opened, "background-tasks-folded-one");
     const model = opened.window.getByRole("button", { name: /^Model: /u });
     await expect.element(model).toBeEnabled();
     await model.click();
     await expect
       .poll(() => opened.doc()?.querySelectorAll("[role=menuitemradio]").length ?? 0)
       .toBeGreaterThan(0);
-    await shoot(opened, "57-background-tasks-pickers-open");
+    await shoot(opened, "background-tasks-pickers-open");
     await userEvent.keyboard("{Escape}");
     const mode = opened.window.getByRole("button", { name: /^Permission Mode: /u });
     await mode.click();
@@ -1175,7 +1219,7 @@ describe("the Window's states, in Light and Dark", () => {
       .toHaveTextContent(text("session.refused.backgroundTasksRunning"));
     await expect.element(box).toHaveValue("Now write the file under Full access.");
     await userEvent.unhover(box);
-    await shoot(opened, "105-message-refused-background-tasks-running");
+    await shoot(opened, "message-refused-background-tasks-running");
   });
 
   it("the todo list opened while it is long, scrolling", async () => {
@@ -1189,7 +1233,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(line).toHaveTextContent(`${text("session.todoList")}0 of 12`);
     await expect.element(dock.getByText("Step 12", { exact: true })).toBeInTheDocument();
     await userEvent.unhover(line);
-    await shoot(opened, "50-todo-list-open-long");
+    await shoot(opened, "todo-list-open-long");
   });
 
   it("the card of a Turn that changed more files than its list holds", async () => {
@@ -1207,7 +1251,7 @@ describe("the Window's states, in Light and Dark", () => {
     const notListed = opened.window.getByText(text("session.changes.notListed", { count: "12" }));
     await expect.element(notListed).toBeVisible();
     await userEvent.unhover(notListed);
-    await shoot(opened, "51-changes-card-not-listed");
+    await shoot(opened, "changes-card-not-listed");
   });
 
   it("the card of a Turn cut by a restart of the Host, once the Host is back", async () => {
@@ -1242,7 +1286,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByRole("region", { name: "2 files changed" }))
       .toBeVisible();
-    await shoot(opened, "52-changes-card-after-a-cut");
+    await shoot(opened, "changes-card-after-a-cut");
   });
 
   it("the line where DM Bench asked the Harness to go on, under a Turn cut by a restart of the Host", async () => {
@@ -1273,7 +1317,7 @@ describe("the Window's states, in Light and Dark", () => {
     await playUntil(again, id, (saved) => saved.turns.length === 2 && turnEnded(saved));
     await expect.element(opened.window.getByText(text("session.continued"))).toBeVisible();
     await expect.element(opened.window.getByText("harbour", { exact: true })).toBeVisible();
-    await shoot(opened, "143-continued-after-a-restart");
+    await shoot(opened, "continued-after-a-restart");
   });
 
   it("the Changes control disabled while the Session has no changes, and enabled once a Turn changed files", async () => {
@@ -1300,17 +1344,17 @@ describe("the Window's states, in Light and Dark", () => {
     await expect.element(opened.window.getByRole("heading", { name: "Teas" })).toBeVisible();
     const control = changesControlIn(opened);
     await expect.element(control).toBeDisabled();
-    await shoot(opened, "58-changes-control-disabled");
+    await shoot(opened, "changes-control-disabled");
     await playUntil(host, id, (saved) => (saved.turns[0]?.changes ?? null) !== null);
     await expect.element(control).toBeEnabled();
-    await shoot(opened, "59-changes-control-enabled");
+    await shoot(opened, "changes-control-enabled");
     await control.click();
     const panel = opened.window.getByRole("complementary", { name: text("session.changes.panel") });
     await expect
       .element(panel.getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u }))
       .toBeVisible();
     await userEvent.unhover(panel);
-    await shoot(opened, "60-changes-control-pressed");
+    await shoot(opened, "changes-control-pressed");
   });
 
   it("the Changes control under the pointer in a folder that is no Git repository", async () => {
@@ -1326,7 +1370,7 @@ describe("the Window's states, in Light and Dark", () => {
     const control = changesControlIn(opened);
     await expect.element(control).toHaveAccessibleDescription(text("session.changes.noRepository"));
     await userEvent.hover(control);
-    await shoot(opened, "97-changes-control-unavailable-under-the-pointer");
+    await shoot(opened, "changes-control-unavailable-under-the-pointer");
   });
 
   it("the pick of Turns open in the diff panel's head, and the panel as a sheet in a narrow Window", async () => {
@@ -1335,20 +1379,20 @@ describe("the Window's states, in Light and Dark", () => {
     const pick = wide.opened.window.getByRole("combobox", { name: text("session.changes.turn") });
     await pick.click();
     await expect.element(wide.opened.window.getByRole("option").first()).toBeVisible();
-    await shoot(wide.opened, "61-turn-pick-open");
+    await shoot(wide.opened, "turn-pick-open");
     await commands.endHosts();
 
-    const narrow = await twoTurnsChanging(1000);
+    const narrow = await twoTurnsChanging({ width: 1000 });
     await changesControlIn(narrow.opened).click();
     const sheet = narrow.opened.window.getByRole("dialog", { name: text("session.changes.panel") });
     await expect
       .element(sheet.getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u }))
       .toBeVisible();
     await userEvent.unhover(sheet);
-    await shoot(narrow.opened, "62-changes-sheet");
+    await shoot(narrow.opened, "changes-sheet");
     await commands.endHosts();
 
-    const phone = await twoTurnsChanging(412);
+    const phone = await twoTurnsChanging({ width: 412 });
     await changesControlIn(phone.opened).click();
     const onPhone = phone.opened.window.getByRole("dialog", {
       name: text("session.changes.panel"),
@@ -1357,15 +1401,14 @@ describe("the Window's states, in Light and Dark", () => {
       .element(onPhone.getByRole("button", { name: /^scripts\/tests\/test_check_records\.py/u }))
       .toBeVisible();
     await userEvent.unhover(onPhone);
-    await shoot(phone.opened, "63-changes-sheet-phone");
+    await shoot(phone.opened, "changes-sheet-phone");
   });
 
   it("the diff panel open in a Window as wide as the Shell opens it, beside a Project folder with a long name, under a long title and a short one", async () => {
-    const { host, id, opened } = await twoTurnsChanging(
-      1100,
-      "weather-station-sensor-readings-archive",
-      "picked-model",
-    );
+    const { host, id, opened } = await twoTurnsChanging({
+      folderName: "weather-station-sensor-readings-archive",
+      startUpFrom: "picked-model",
+    });
     await expect.element(opened.window.getByRole("button", { name: /^Model: /u })).toBeVisible();
     await expect
       .element(opened.window.getByRole("button", { name: /^Thinking level: /u }))
@@ -1377,12 +1420,12 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByRole("heading", { name: text("frame.openProject") }))
       .toHaveAttribute("title", expect.stringContaining("weather-station-sensor-readings-archive"));
-    await shoot(opened, "115-diff-panel-default-width-long-folder");
+    await shoot(opened, "diff-panel-default-width-long-folder");
     await rename(host, id, "QA renamed via slash");
     await expect
       .element(opened.window.getByRole("heading", { level: 1 }))
       .toHaveTextContent("QA renamed via slash");
-    await shoot(opened, "116-diff-panel-default-width-long-folder-short-title");
+    await shoot(opened, "diff-panel-default-width-long-folder-short-title");
   });
 
   it("a subagent in the background: open with its own rows while no Turn runs, its permission card then, and the Turn after it", async () => {
@@ -1404,14 +1447,14 @@ describe("the Window's states, in Light and Dark", () => {
     );
     await expect.element(opened.window.getByText("sleep 6", { exact: true })).toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "64-background-subagent-running-open");
+    await shoot(opened, "background-subagent-running-open");
     await playUntil(host, id, requestWaiting);
     await expect
       .element(
         requestCard(opened).getByText(text("session.subagent", { task: "Sleep then write a.txt" })),
       )
       .toBeVisible();
-    await shoot(opened, "65-background-subagent-request-no-turn-running");
+    await shoot(opened, "background-subagent-request-no-turn-running");
     await answerEach(
       host,
       id,
@@ -1423,7 +1466,7 @@ describe("the Window's states, in Light and Dark", () => {
       .toBeVisible();
     await expect.element(opened.window.getByText("written", { exact: true })).toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "66-background-subagent-reported-back-open");
+    await shoot(opened, "background-subagent-reported-back-open");
   });
 
   it("a subagent, a watch and a workflow run in the background: their rows running, and the list with each kind", async () => {
@@ -1440,7 +1483,7 @@ describe("the Window's states, in Light and Dark", () => {
         .element(opened.window.getByText(new RegExp(`^${text(kind)}`, "u")).first())
         .toBeVisible();
     }
-    await shoot(opened, "67-background-tasks-of-each-kind-running");
+    await shoot(opened, "background-tasks-of-each-kind-running");
     const dock = opened.window.getByRole("region", { name: text("session.backgroundTasks") });
     const line = dock.getByRole("button").first();
     await line.click();
@@ -1449,7 +1492,7 @@ describe("the Window's states, in Light and Dark", () => {
       .poll(() => opened.doc()?.querySelectorAll("[data-background-task] > svg").length)
       .toBe(3);
     await userEvent.unhover(line);
-    await shoot(opened, "68-background-tasks-of-each-kind-open");
+    await shoot(opened, "background-tasks-of-each-kind-open");
   });
 
   it("a watch and a workflow run that ended, each with the Turn after it", async () => {
@@ -1464,7 +1507,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(watched.opened.window.getByText(/^A watch reported back\. Worked for/u))
       .toBeVisible();
-    await shoot(watched.opened, "69-background-watch-reported-back");
+    await shoot(watched.opened, "background-watch-reported-back");
     await commands.endHosts();
     const running = "background-workflow-run";
     const { host, id, opened } = await oneSession(running, "A workflow of one small agent");
@@ -1481,7 +1524,7 @@ describe("the Window's states, in Light and Dark", () => {
       .element(opened.window.getByText('Dynamic workflow "One small agent" completed'))
       .toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "70-background-workflow-run-reported-back-open");
+    await shoot(opened, "background-workflow-run-reported-back-open");
   });
 
   it("a subagent in the background stopped from the card of its request while no Turn runs", async () => {
@@ -1508,7 +1551,7 @@ describe("the Window's states, in Light and Dark", () => {
     await taskRow.click();
     await expect.element(opened.window.getByText("sleep 8", { exact: true })).toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "71-background-subagent-stopped-from-its-request");
+    await shoot(opened, "background-subagent-stopped-from-its-request");
   });
 
   it("a Turn stopped while a subagent and a command it started ran in the background, both stopped under it, folded and with the subagent open", async () => {
@@ -1532,11 +1575,11 @@ describe("the Window's states, in Light and Dark", () => {
         .element(row.getByText(text("session.task.stopped"), { exact: true }))
         .toBeVisible();
     }
-    await shoot(opened, "110-turn-stopped-with-its-background-tasks");
+    await shoot(opened, "turn-stopped-with-its-background-tasks");
     await subagentRow.click();
     await expect.element(subagentRow).toHaveAttribute("aria-expanded", "true");
     await userEvent.unhover(subagentRow);
-    await shoot(opened, "111-turn-stopped-background-subagent-open");
+    await shoot(opened, "turn-stopped-background-subagent-open");
   });
 
   it("the soft message of a fault in an opened Background Task's card", async () => {
@@ -1551,7 +1594,7 @@ describe("the Window's states, in Light and Dark", () => {
     await taskRow.click();
     await expect.element(opened.window.getByText(text("fault.taskCard"))).toBeVisible();
     await userEvent.unhover(taskRow);
-    await shoot(opened, "72-fault-task-card");
+    await shoot(opened, "fault-task-card");
   });
 
   it("the menu of Slash Commands in a new Session: open, narrowed with a row moved to, with no match, and a Slash Command sent", async () => {
@@ -1573,7 +1616,7 @@ describe("the Window's states, in Light and Dark", () => {
 
     await box.fill("/");
     await expect.element(menu).toBeVisible();
-    await shoot(opened, "73-slash-menu-open");
+    await shoot(opened, "slash-menu-open");
 
     await box.fill("/con");
     await expect
@@ -1583,14 +1626,14 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByRole("option", { selected: true }))
       .toHaveTextContent("/configkey=valueSet a setting by key");
-    await shoot(opened, "74-slash-menu-narrowed");
+    await shoot(opened, "slash-menu-narrowed");
 
     await box.fill("/hooks");
     await expect
       .poll(() => opened.doc()?.querySelector("[role=option] span")?.textContent)
       .toBe("/update-config");
     await expect.element(box).not.toHaveAttribute("aria-activedescendant");
-    await shoot(opened, "95-slash-menu-only-descriptions");
+    await shoot(opened, "slash-menu-only-descriptions");
 
     await box.fill("/no-such-command-here");
     await expect
@@ -1600,14 +1643,14 @@ describe("the Window's states, in Light and Dark", () => {
         ),
       )
       .toBeVisible();
-    await shoot(opened, "75-slash-menu-no-match");
+    await shoot(opened, "slash-menu-no-match");
 
     await box.fill("/scratch-greeting Ada");
     await userEvent.keyboard("{Enter}");
     await playUntil(host, id, turnEnded);
     await expect.element(opened.window.getByText("hello Ada")).toBeVisible();
     await expect.element(box).toHaveAttribute("placeholder", offered);
-    await shoot(opened, "76-slash-command-sent");
+    await shoot(opened, "slash-command-sent");
   });
 
   it("thumbnails of images attached in the message box: one stored, one on its way and one that failed", async () => {
@@ -1649,7 +1692,7 @@ describe("the Window's states, in Light and Dark", () => {
     await opened.window
       .getByRole("textbox", { name: text("session.messageBox") })
       .fill("What do these screenshots show went wrong?");
-    await shoot(opened, "77-attached-thumbnails");
+    await shoot(opened, "attached-thumbnails");
     letGo?.();
   });
 
@@ -1680,7 +1723,7 @@ describe("the Window's states, in Light and Dark", () => {
       )
       .toBeVisible();
     await expect.poll(() => drawnWidthIn(again, "check-records-output.png")).toBeGreaterThan(0);
-    await shoot(again, "117-attached-image-not-shown");
+    await shoot(again, "attached-image-not-shown");
   });
 
   it("an image attached before the page was loaded, while it is read from the Host", async () => {
@@ -1703,7 +1746,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .poll(() => again.doc()?.querySelector(`[aria-label="${name}"]`)?.getAttribute("aria-busy"))
       .toBe("true");
-    await shoot(again, "118-attached-image-loading");
+    await shoot(again, "attached-image-loading");
 
     letGo?.();
     await expect.poll(() => drawnWidthIn(again, name)).toBeGreaterThan(0);
@@ -1733,7 +1776,7 @@ describe("the Window's states, in Light and Dark", () => {
       .toHaveTextContent(text("session.notSent.unreachable"));
     await expect.element(box).toHaveValue("What does this screenshot show went wrong?");
     await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored"]);
-    await shoot(opened, "119-message-not-sent");
+    await shoot(opened, "message-not-sent");
   });
 
   it("a picked file that is not attached, with why above the message box", async () => {
@@ -1746,7 +1789,7 @@ describe("the Window's states, in Light and Dark", () => {
 
     await expect.poll(() => thumbnailStates(opened)).toEqual(["Stored"]);
     await expect.element(opened.window.getByText(/^notes\.png is not attached/u)).toBeVisible();
-    await shoot(opened, "80-image-not-attached");
+    await shoot(opened, "image-not-attached");
   });
 
   it("a picked file of a wrong type and one past 10 MiB, each with its reason above the message box", async () => {
@@ -1768,7 +1811,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByText(/^full-page-capture\.png is not attached/u))
       .toBeVisible();
-    await shoot(opened, "87-image-refused-type-and-size");
+    await shoot(opened, "image-refused-type-and-size");
   });
 
   it("a 21st image, and images past 80 MiB together, each with its reason above the message box", async () => {
@@ -1789,7 +1832,7 @@ describe("the Window's states, in Light and Dark", () => {
     pasteFiles(opened, [{ name: "step-21.png", bytes: bytesOf(picture) }]);
 
     await expect.element(opened.window.getByText(/^step-21\.png is not attached/u)).toBeVisible();
-    await shoot(opened, "88-image-refused-21st");
+    await shoot(opened, "image-refused-21st");
 
     const { opened: large } = await oneSession("image-described", "Scans of the delivery notes");
     const scan = pngOfSize(10 * 1024 * 1024, bytesOf(await drawnPicture(640, 400, "#16a34a")));
@@ -1802,7 +1845,7 @@ describe("the Window's states, in Light and Dark", () => {
       .toEqual(Array.from({ length: 8 }, () => "Stored"));
     pickFiles(large, [{ name: "scan-9.png", base64: picture }]);
     await expect.element(large.window.getByText(/^scan-9\.png is not attached/u)).toBeVisible();
-    await shoot(large, "89-image-refused-together");
+    await shoot(large, "image-refused-together");
   });
 
   it("a pasted image refused where the Harness takes no images, with why above the message box", async () => {
@@ -1821,7 +1864,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByText(/^check-records-output\.png is not attached/u))
       .toBeVisible();
-    await shoot(opened, "90-image-refused-without-images");
+    await shoot(opened, "image-refused-without-images");
   });
 
   it("a dropped file refused while a permission waits, with why above the request card", async () => {
@@ -1837,7 +1880,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByText(/^release-notes\.pdf is not attached/u))
       .toBeVisible();
-    await shoot(opened, "94-image-refused-above-request-card");
+    await shoot(opened, "image-refused-above-request-card");
   });
 
   it("an image attached while a Turn runs, with Send and Stop, then sent into the Turn, shown above its message in the Turn's work, and the Turn's answer", async () => {
@@ -1858,7 +1901,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByRole("button", { name: text("session.send") }))
       .toBeEnabled();
-    await shoot(opened, "91-image-attached-while-turn-runs");
+    await shoot(opened, "image-attached-while-turn-runs");
     await userEvent.keyboard("{Enter}");
     await expect.poll(() => thumbnailStates(opened)).toEqual([]);
     await expect
@@ -1870,13 +1913,13 @@ describe("the Window's states, in Light and Dark", () => {
             ?.naturalWidth,
       )
       .toBeGreaterThan(0);
-    await shoot(opened, "92-image-sent-into-running-turn");
+    await shoot(opened, "image-sent-into-running-turn");
 
     await playUntil(host, id, turnEnded);
     await expect
       .element(opened.window.getByText(/A solid red circle on a white background\./u))
       .toBeVisible();
-    await shoot(opened, "93-image-sent-into-turn-answered");
+    await shoot(opened, "image-sent-into-turn-answered");
   });
 
   it("an image of a user's message on its way from the Host, and one the Host no longer has", async () => {
@@ -1904,7 +1947,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .poll(() => loading.doc()?.querySelector("[data-kind=UserMessage] [role=img][aria-busy]"))
       .not.toBeNull();
-    await shoot(loading, "81-message-image-loading");
+    await shoot(loading, "message-image-loading");
     letGo?.();
     shell.imageReads = undefined;
     await commands.removeStoredImage(host.dataFolder, stored.id);
@@ -1919,47 +1962,15 @@ describe("the Window's states, in Light and Dark", () => {
         }),
       )
       .toBeVisible();
-    await shoot(gone, "82-message-image-not-shown");
+    await shoot(gone, "message-image-not-shown");
   });
 
   it("an image above the user's message and its bubble, and an image alone without a bubble", async () => {
-    for (const [recording, title, shot, size] of [
-      ["image-described", "What the screenshot shows", "78-message-images", [1280, 800]],
-      ["image-alone", "A screenshot alone", "79-message-image-alone", [600, 900]],
-    ] as const) {
-      const host = await startHost({ recording });
-      const id = await startSession(host, app, recording);
-      await rename(host, id, title);
-      const message = await commands.recordedMessage(recording);
-      const stored = await Promise.all(
-        (await commands.recordedImages(recording)).map(({ base64 }) =>
-          Effect.runPromise(
-            hostImagesOf({ url: host.url, access: Redacted.make(host.access) }).store(
-              bytesOf(base64),
-            ),
-          ),
-        ),
-      );
-      await sendWithImages(
-        host,
-        id,
-        message,
-        stored.map((image) => image.id),
-      );
-      await playUntil(host, id, turnEnded);
-      const picture = await drawnCircle(size[0], size[1]);
-      for (const image of stored) {
-        await commands.replaceStoredImage(host.dataFolder, image.id, picture);
-      }
-      const opened = openWindow(await addressOf(host, id));
-      await expect
-        .poll(
-          () => opened.doc()?.querySelector<HTMLImageElement>("img[data-image-id]")?.naturalWidth,
-        )
-        .toBe(size[0]);
-      await shoot(opened, shot);
-      await commands.endHosts();
-    }
+    const described = ["image-described", "What the screenshot shows", 1280, 800] as const;
+    await shoot(await answeredWithImages(...described), "message-images");
+    await commands.endHosts();
+    const alone = ["image-alone", "A screenshot alone", 600, 900] as const;
+    await shoot(await answeredWithImages(...alone), "message-image-alone");
   });
 
   it("a command DM Bench holds back, with its notice above the message box, and with the menu above the notice", async () => {
@@ -1975,10 +1986,12 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(opened.window.getByText(text("session.commandHeldBack", { command: "clear" })))
       .toBeVisible();
-    await shoot(opened, "84-command-held-back");
+    await shoot(opened, "command-held-back");
     await commands.endHosts();
 
-    const withOwn = await oneSession(recording, "Tidy the sensor readings", 900, ["new-feature"]);
+    const withOwn = await oneSession(recording, "Tidy the sensor readings", {
+      usersOwnCommands: ["new-feature"],
+    });
     await untilDeclared(withOwn.host, withOwn.id, ({ slashCommands }) =>
       slashCommands.some((command) => command.name === "new-feature"),
     );
@@ -2004,7 +2017,7 @@ describe("the Window's states, in Light and Dark", () => {
         return menu !== undefined && notice !== undefined && menu.bottom <= notice.top;
       })
       .toBe(true);
-    await shoot(withOwn.opened, "96-command-held-back-beside-the-menu");
+    await shoot(withOwn.opened, "command-held-back-beside-the-menu");
   });
 
   it("the line across the conversation where the Harness compacted it, and what /context printed", async () => {
@@ -2025,7 +2038,7 @@ describe("the Window's states, in Light and Dark", () => {
         ),
       )
       .toBeVisible();
-    await shoot(compacted.opened, "85-compaction-line");
+    await shoot(compacted.opened, "compaction-line");
 
     const context = await oneSession("slash-context", "How full is the context");
     await sendTo(context.host, context.id, "/context");
@@ -2033,7 +2046,7 @@ describe("the Window's states, in Light and Dark", () => {
     await expect
       .element(context.window.getByRole("heading", { name: "Context Usage" }))
       .toBeVisible();
-    await shoot(context.opened, "86-command-printed");
+    await shoot(context.opened, "command-printed");
   });
 });
 
@@ -2085,28 +2098,28 @@ describe("the queue above the message box, in Light and Dark", () => {
     ]);
     await expect.element(queueOf(opened)).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "120-queue-open");
+    await shoot(opened, "queue-open");
 
     await queueOf(opened)
       .getByRole("button", { name: text("session.queue.showWhole") })
       .first()
       .click();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "121-queue-message-shown-whole");
+    await shoot(opened, "queue-message-shown-whole");
     await queueOf(opened)
       .getByRole("button", { name: text("session.queue.showLess") })
       .click();
 
     await headOfQueue(opened).click();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "122-queue-folded");
+    await shoot(opened, "queue-folded");
     await headOfQueue(opened).click();
 
     await askHost(host, (client) => client.StopTurn({ sessionId: id }));
     await playUntil(host, id, turnEnded);
     await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "123-queue-paused");
+    await shoot(opened, "queue-paused");
     await headOfQueue(opened).click();
     await expect
       .element(queueOf(opened).getByRole("button", { name: text("session.queue.resume") }))
@@ -2115,7 +2128,7 @@ describe("the queue above the message box, in Light and Dark", () => {
       .element(queueOf(opened).getByRole("button", { name: text("session.queue.clearAll") }))
       .toBeEnabled();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "140-queue-paused-folded");
+    await shoot(opened, "queue-paused-folded");
   });
 
   it("with a row's controls, by pointer and by keyboard, with one being edited, and after the edited one was sent", async () => {
@@ -2140,7 +2153,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     const [long = ""] = linedUp.map((message) => message.text);
     await userEvent.hover(rowOf(long));
     await untilControlsShow(long);
-    await shoot(opened, "134-queue-row-controls");
+    await shoot(opened, "queue-row-controls");
 
     await rowOf(long)
       .getByRole("button", { name: text("session.queue.showWhole") })
@@ -2149,7 +2162,7 @@ describe("the queue above the message box, in Light and Dark", () => {
       .element(rowOf(long).getByRole("button", { name: text("session.queue.showLess") }))
       .toBeVisible();
     await untilControlsShow(long);
-    await shoot(opened, "136-queue-row-controls-shown-whole");
+    await shoot(opened, "queue-row-controls-shown-whole");
     await rowOf(long)
       .getByRole("button", { name: text("session.queue.showLess") })
       .click();
@@ -2159,7 +2172,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     await userEvent.keyboard("{Tab}");
     await expect.element(controlOf("/compact", "moveUp")).toHaveFocus();
     await untilControlsShow("/compact");
-    await shoot(opened, "137-queue-row-controls-by-keyboard");
+    await shoot(opened, "queue-row-controls-by-keyboard");
 
     const edit = async (message: string) => {
       await userEvent.hover(rowOf(message));
@@ -2170,7 +2183,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     await box.fill(`${withPicture} Say first what differs.`);
     await userEvent.hover(window.getByRole("banner"));
     await expect.element(window.getByRole("img", { name: /Image 1/u })).toBeVisible();
-    await shoot(opened, "135-queue-row-editing");
+    await shoot(opened, "queue-row-editing");
     await rowOf(withPicture)
       .getByRole("button", { name: text("session.queue.cancelEdit") })
       .click();
@@ -2189,7 +2202,7 @@ describe("the queue above the message box, in Light and Dark", () => {
       .element(window.getByText(text("session.queue.notice.editKept"), { exact: true }))
       .toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "138-queue-edited-message-sent");
+    await shoot(opened, "queue-edited-message-sent");
   });
 
   it("cleared, with one message that had been sent and an edit that is kept", async () => {
@@ -2241,7 +2254,7 @@ describe("the queue above the message box, in Light and Dark", () => {
       .element(window.getByRole("button", { name: text("session.stop"), exact: true }))
       .not.toBeInTheDocument();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "142-queue-cleared-one-sent-edit-kept");
+    await shoot(opened, "queue-cleared-one-sent-edit-kept");
   });
 
   it("with Send now refused while a request waits", async () => {
@@ -2260,7 +2273,7 @@ describe("the queue above the message box, in Light and Dark", () => {
       .click();
     await expect.element(window.getByRole("alert")).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "139-queue-send-now-refused");
+    await shoot(opened, "queue-send-now-refused");
   });
 
   it("a message being saved", async () => {
@@ -2274,7 +2287,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
     await userEvent.hover(window.getByRole("banner"));
     await expect.element(queueOf(opened).getByText(text("session.queue.saving"))).toBeVisible();
-    await shoot(opened, "124-queue-message-being-saved");
+    await shoot(opened, "queue-message-being-saved");
   });
 
   it("long, scrolling", async () => {
@@ -2285,7 +2298,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     ]);
     await expect.poll(() => opened.doc()?.querySelectorAll("[data-queued]").length ?? 0).toBe(17);
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "125-queue-long");
+    await shoot(opened, "queue-long");
   });
 
   it("under the background tasks' line, with a row that says why it waits for them", async () => {
@@ -2304,13 +2317,13 @@ describe("the queue above the message box, in Light and Dark", () => {
     await expect.element(requestCard(opened)).toBeVisible();
     await expect.element(queueOf(opened)).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "130-queue-above-request-card");
+    await shoot(opened, "queue-above-request-card");
     await answerEach(host, id, new Allow({}), (saved) => saved.queue.held);
     await expect
       .element(queueOf(opened).getByText(text("session.queue.waitsForBackgroundTasks")))
       .toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "126-queue-waits-for-background-tasks");
+    await shoot(opened, "queue-waits-for-background-tasks");
   });
 
   it("under the todo list's line", async () => {
@@ -2323,7 +2336,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     await queueTo(host, id, linedUp.slice(0, 2));
     await expect.element(queueOf(opened)).toBeVisible();
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "127-queue-under-todo-list");
+    await shoot(opened, "queue-under-todo-list");
   });
 
   it("paused, below a Queued Message that went to no Harness", async () => {
@@ -2345,7 +2358,7 @@ describe("the queue above the message box, in Light and Dark", () => {
       .toBeVisible();
     await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "131-queued-message-not-sent");
+    await shoot(opened, "queued-message-not-sent");
   });
 
   it("paused, below a Queued Message whose Turn could not start as the Harness is missing", async () => {
@@ -2369,7 +2382,7 @@ describe("the queue above the message box, in Light and Dark", () => {
     await expect.element(window.getByText(text("session.message.notSent"))).toBeVisible();
     await expect.element(headOfQueue(opened)).toHaveTextContent(text("session.queue.paused"));
     await userEvent.hover(window.getByRole("banner"));
-    await shoot(opened, "141-queued-message-turn-not-started");
+    await shoot(opened, "queued-message-turn-not-started");
   });
 });
 
@@ -2403,7 +2416,7 @@ describe("the Settings page, in Light and Dark", () => {
 
   it("the gear at the sidebar's foot, a Project's menu open, the page at a Project, its switch locked, and the page with both rows", async () => {
     const { host, opened } = await threeProjects();
-    await shoot(opened, "98-sidebar-foot-gear");
+    await shoot(opened, "sidebar-foot-gear");
 
     await sidebarOf(opened)
       .getByRole("button", { name: text("frame.projectMenu", { project: "weather-station" }) })
@@ -2411,20 +2424,20 @@ describe("the Settings page, in Light and Dark", () => {
     await expect
       .element(opened.window.getByRole("menuitem", { name: text("frame.projectSettings") }))
       .toBeVisible();
-    await shoot(opened, "99-project-menu-open");
+    await shoot(opened, "project-menu-open");
     await opened.window.getByRole("menuitem", { name: text("frame.projectSettings") }).click();
     await expect
       .element(opened.window.getByRole("heading", { name: "weather-station" }))
       .toBeVisible();
     await expect.element(switchIn(opened, "settings.projectTrust")).toBeChecked();
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "100-project-settings-on");
+    await shoot(opened, "project-settings-on");
 
     await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: false }));
     await expect.element(switchIn(opened, "settings.projectTrust")).toBeDisabled();
     await expect.element(switchIn(opened, "settings.projectTrust")).not.toBeChecked();
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "101-project-settings-locked");
+    await shoot(opened, "project-settings-locked");
     await askHost(host, (client) => client.ChangeBenchSettings({ projectTrust: true }));
 
     await sidebarOf(opened)
@@ -2433,7 +2446,7 @@ describe("the Settings page, in Light and Dark", () => {
     await expect.element(switchIn(opened, "settings.notifications")).toBeChecked();
     await expect.element(switchIn(opened, "settings.projectTrust")).toBeChecked();
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "102-settings-page");
+    await shoot(opened, "settings-page");
   });
 
   it("the page with both switches off", async () => {
@@ -2450,7 +2463,7 @@ describe("the Settings page, in Light and Dark", () => {
       await expect.element(switchIn(opened, name)).toBeEnabled();
     }
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "104-settings-page-off");
+    await shoot(opened, "settings-page-off");
   });
 
   it("the row of the idle time, closed and with its eight choices open", async () => {
@@ -2461,14 +2474,14 @@ describe("the Settings page, in Light and Dark", () => {
     const idleTime = opened.window.getByRole("combobox", { name: text("settings.idleTime") });
     await expect.element(idleTime).toHaveTextContent(text("settings.idleTime.30"));
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "106-settings-idle-time");
+    await shoot(opened, "settings-idle-time");
 
     await idleTime.click();
     await expect.poll(() => opened.window.getByRole("option").elements().length).toBe(8);
     await userEvent.hover(
       opened.window.getByRole("option", { name: text("settings.idleTime.60") }),
     );
-    await shoot(opened, "107-settings-idle-time-open");
+    await shoot(opened, "settings-idle-time-open");
   });
 
   it("the row of what Enter does while a Turn runs, closed and with its two choices open", async () => {
@@ -2479,14 +2492,14 @@ describe("the Settings page, in Light and Dark", () => {
     const enter = opened.window.getByRole("combobox", { name: text("settings.enter") });
     await expect.element(enter).toHaveTextContent(text("settings.enter.send"));
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "128-settings-enter");
+    await shoot(opened, "settings-enter");
 
     await enter.click();
     await expect.poll(() => opened.window.getByRole("option").elements().length).toBe(2);
     await userEvent.hover(
       opened.window.getByRole("option", { name: text("settings.enter.queue") }),
     );
-    await shoot(opened, "129-settings-enter-open");
+    await shoot(opened, "settings-enter-open");
   });
 
   it("the row of going on after a restart, with its switch on", async () => {
@@ -2498,7 +2511,7 @@ describe("the Settings page, in Light and Dark", () => {
     await expect.element(goesOn).toBeChecked();
     goesOn.element().scrollIntoView({ block: "center" });
     await userEvent.hover(opened.window.getByRole("banner"));
-    await shoot(opened, "144-settings-continue-cut-turns");
+    await shoot(opened, "settings-continue-cut-turns");
   });
 
   it("the soft message of a fault in the Settings page", async () => {
@@ -2509,7 +2522,7 @@ describe("the Settings page, in Light and Dark", () => {
       .click();
     await expect.element(opened.window.getByText(text("fault.settingsPage"))).toBeVisible();
     await userEvent.hover(opened.window.getByText(text("fault.settingsPage")));
-    await shoot(opened, "103-fault-settings-page");
+    await shoot(opened, "fault-settings-page");
   });
 });
 

@@ -32,7 +32,7 @@ export default defineConfig({
       enabled: true,
       headless: true,
       provider: playwright({ contextOptions: { timezoneId: "Asia/Tokyo" } }),
-      viewport: { width: 1440, height: 900 },
+      viewport: { width: 1100, height: 800 },
       instances: [{ browser: "chromium" }],
       commands: { ...hostCommands, colourScheme },
     },
