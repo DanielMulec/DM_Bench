@@ -453,6 +453,8 @@ const fontOfBubble = (all: (selector: string) => ReadonlyArray<Element>, message
   return bubble === undefined ? undefined : getComputedStyle(bubble).fontFamily;
 };
 
+const openingsTold = () => shell.requests.filter((name) => name === "TellSlashMenuOpened").length;
+
 describe("the menu of Slash Commands", () => {
   it("opens on / at the start of a message in a new Session before its first message, with every command the Harness declares in the folder in its order but those DM Bench holds back, each row with /name, the hint for its arguments and its description, and the placeholder offers it while no Turn runs", async () => {
     const { all, told, window } = await sessionWithSlashCommands();
@@ -597,6 +599,50 @@ describe("the menu of Slash Commands", () => {
         ),
       )
       .toEqual(["/conversation"]);
+  });
+
+  it("lists a command added while no Turn ever ran once the list is five minutes old: the older list shows as the menu opens, and the command comes into the open menu with the row arrowed to still active", async () => {
+    const { all, host, told, window } = await sessionWithSlashCommands();
+    const before = told.declared.slashCommands
+      .filter(({ name }) => name !== "clear")
+      .map(({ name }) => `/${name}`);
+    await commands.addUsersOwnCommand(host.url, "just-added");
+
+    await messageBoxIn(window).fill("/");
+    await expect.poll(() => menuRowsIn(all)).toEqual({ names: before, active: 0 });
+    await commands.advanceClock(host.url, 60_000);
+    expect(menuRowsIn(all).names).toEqual(before);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    await messageBoxIn(window).fill("");
+    await commands.advanceClock(host.url, 5 * 60_000);
+
+    await messageBoxIn(window).fill("/");
+    await expect.element(slashMenuIn(window)).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.poll(() => menuRowsIn(all)).toEqual({ names: before, active: 1 });
+
+    await expect
+      .poll(async () => {
+        await commands.advanceClock(host.url, 1000);
+        return menuRowsIn(all);
+      })
+      .toEqual({ names: [...before, "/just-added"], active: 1 });
+  });
+
+  it("tells the Host once that the user opened it, not for each letter, also while no Slash Command is known", async () => {
+    const { view, window } = await sessionInWindow({ recording: "tool-calls" });
+    await messageBoxIn(window).fill("no command");
+    await afterTwoFrames(view());
+    expect(openingsTold()).toBe(0);
+    await messageBoxIn(window).fill("/");
+    await expect.poll(openingsTold).toBe(1);
+    await userEvent.keyboard("co");
+    await expect.element(messageBoxIn(window)).toHaveValue("/co");
+    await afterTwoFrames(view());
+
+    await expect.element(slashMenuIn(window)).not.toBeInTheDocument();
+    expect(openingsTold()).toBe(1);
   });
 
   it("stands above why the last request failed", async () => {

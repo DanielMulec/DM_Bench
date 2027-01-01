@@ -1,0 +1,461 @@
+import { assert, describe, it } from "@effect/vitest";
+import { Deferred, Duration, Effect, Queue, Stream } from "effect";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+import type { HostClient } from "./client/connection.ts";
+import type { HarnessAnswer, HarnessReport, TurnStart } from "./harness-contract.ts";
+import { databaseFileName } from "./host.ts";
+import { Settings } from "./settings.ts";
+import { HarnessOption, modelOption, OptionValue, SessionId, SlashCommand } from "./shapes.ts";
+import type { SettingsOfSession } from "./shapes.ts";
+import { servicesUnderSending, startedSession } from "./test-support/host-services.ts";
+import { newSession, send } from "./test-support/sessions.ts";
+import { untilEnded, untilHolds } from "./test-support/waits.ts";
+import {
+  connect,
+  ended,
+  hostOfItsOwn,
+  taken,
+  throwawayDataFolder,
+  toMillis,
+} from "./test-support/warm-streams.ts";
+
+const folder = "/Users/someone/code/app";
+const otherFolder = "/Users/someone/code/site";
+
+const named = (...names: ReadonlyArray<string>) =>
+  names.map(
+    (name) =>
+      new SlashCommand({
+        name,
+        description: `The ${name} command`,
+        argumentHint: "",
+        otherNames: [],
+        origin: "user",
+      }),
+  );
+
+const answerOf = (model: string, ...names: ReadonlyArray<string>): HarnessAnswer => ({
+  slashCommands: named(...names),
+  declare: () => ({
+    options: [
+      new HarnessOption({
+        id: modelOption,
+        name: null,
+        values: [new OptionValue({ id: model, name: model })],
+      }),
+    ],
+    unsupportedModes: [],
+  }),
+});
+
+const askedHarness = () => {
+  const asked: Array<string> = [];
+  const streams: Array<Queue.Queue<HarnessReport>> = [];
+  const seen = { interrupted: 0 };
+  const answers = {
+    next: Effect.succeed<HarnessAnswer | null>(answerOf("small", "first")),
+  };
+  const adapter = {
+    name: "A Harness that is asked",
+    capabilities: [],
+    installCommand: "install it",
+    signInCommand: "sign it in",
+    conversationRetentionSetting: "keepFor",
+    permissionModes: ["askForApproval"] as const,
+    plan: false,
+    askDeclarations: (workingFolder: string) =>
+      Effect.suspend(() => {
+        asked.push(workingFolder);
+        return answers.next;
+      }).pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            seen.interrupted += 1;
+          }),
+        ),
+      ),
+    runTurn: (start: TurnStart) => ({
+      reports: Stream.unwrap(
+        Effect.gen(function* () {
+          const reports = yield* Queue.unbounded<HarnessReport>();
+          streams.push(reports);
+          return Stream.concat(
+            Stream.make(taken(start.message.id), ended("completed")),
+            Stream.fromQueue(reports),
+          );
+        }),
+      ),
+      takesTurn: () => Effect.succeed(true),
+    }),
+  };
+  const lastStream = () => streams.at(-1) ?? assert.fail("No stream is open.");
+  return {
+    adapter,
+    answers,
+    asked,
+    seen,
+    reports: (report: HarnessReport) => Queue.offer(lastStream(), report),
+    endsItsProcess: Effect.suspend(() => Effect.asVoid(Queue.shutdown(lastStream()))),
+    module: { id: "asked", harnessAdapter: () => adapter },
+  };
+};
+
+const commandsIn = ({ declared }: SettingsOfSession) =>
+  declared.slashCommands.map(({ name }) => name);
+
+const modelsIn = ({ declared }: SettingsOfSession) =>
+  declared.options.flatMap(({ values }) => values.map(({ id }) => id));
+
+const following = Effect.fnUntraced(function* (client: HostClient, sessionId: SessionId) {
+  const told: Array<SettingsOfSession> = [];
+  yield* client.OpenSessionSettings({ sessionId }).pipe(
+    Stream.runForEach((settings) => Effect.sync(() => told.push(settings))),
+    Effect.forkScoped,
+  );
+  const newest: Effect.Effect<ReadonlyArray<SettingsOfSession>> = client.DescribeHost().pipe(
+    Effect.orDie,
+    Effect.map(() => told.slice(-1)),
+  );
+  const untilLists = (...names: ReadonlyArray<string>) =>
+    untilHolds({
+      awaited: `the Slash Commands ${names.join(", ")}`,
+      look: newest,
+      holds: ([last]) => last !== undefined && commandsIn(last).join() === names.join(),
+      told: (seen = []) => seen.map(commandsIn).join(),
+    }).pipe(Effect.map(([last]) => last ?? assert.fail("No settings were told.")));
+  return { told, untilLists };
+});
+
+const opens = (client: HostClient, sessionId: SessionId) =>
+  Effect.andThen(client.TellSlashMenuOpened({ sessionId }), client.DescribeHost());
+
+const atRest = Effect.fnUntraced(function* () {
+  const harness = askedHarness();
+  const { client, dataFolder, host, stopHost } = yield* Effect.gen(function* () {
+    const dataFolder = yield* throwawayDataFolder;
+    return { dataFolder, ...(yield* hostOfItsOwn(harness, dataFolder)) };
+  });
+  const sessionId = yield* newSession(client, folder);
+  const settings = yield* following(client, sessionId);
+  yield* settings.untilLists("first");
+  return { client, dataFolder, harness, host, sessionId, settings, stopHost };
+});
+
+const minutes = (count: number, seconds = 0) =>
+  toMillis(Duration.toMillis(Duration.minutes(count)) + seconds * 1000);
+
+const untilAsked = (
+  client: HostClient,
+  { asked }: ReturnType<typeof askedHarness>,
+  times: number,
+  between: Effect.Effect<unknown, never> = client.DescribeHost().pipe(Effect.orDie),
+) =>
+  untilHolds({
+    awaited: `${times} askings of the Harness`,
+    look: Effect.sync(() => asked.length),
+    holds: (count) => count >= times,
+    between,
+    told: (count) => `${count} askings`,
+  });
+
+const savedRows = (dataFolder: string) => {
+  const db = new DatabaseSync(join(dataFolder, databaseFileName), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .all()
+      .map(({ name }) => [name, db.prepare(`SELECT * FROM "${String(name)}"`).all()]);
+  } finally {
+    db.close();
+  }
+};
+
+describe("the menu of Slash Commands opened while no Harness process runs in the folder", () => {
+  it.effect(
+    "asks the Harness again once the Slash Commands are five minutes old and not before, takes them alone of the answer, and tells a list that differs to every Client",
+    () =>
+      Effect.gen(function* () {
+        const { client, harness, host, sessionId, settings } = yield* atRest();
+        const otherClient = yield* connect(host);
+        const inAnotherSession = yield* newSession(otherClient, folder);
+        const elsewhere = yield* following(otherClient, inAnotherSession);
+        yield* elsewhere.untilLists("first");
+        harness.answers.next = Effect.succeed(answerOf("big", "first", "second"));
+
+        yield* minutes(4, 59.999);
+        yield* opens(client, sessionId);
+        const before = harness.asked.length;
+        yield* minutes(5);
+        yield* opens(client, sessionId);
+        const here = yield* settings.untilLists("first", "second");
+        const there = yield* elsewhere.untilLists("first", "second");
+
+        assert.strictEqual(before, 1);
+        assert.deepStrictEqual(harness.asked, [folder, folder]);
+        assert.deepStrictEqual(
+          [here, there].map((told) => modelsIn(told)),
+          [["small"], ["small"]],
+        );
+      }),
+  );
+
+  it.effect("tells nothing when the answer equals the list, and then waits five minutes anew", () =>
+    Effect.gen(function* () {
+      const { client, harness, sessionId, settings } = yield* atRest();
+      const toldBefore = settings.told.length;
+      harness.answers.next = Effect.succeed(answerOf("big", "first"));
+
+      yield* minutes(6);
+      yield* opens(client, sessionId);
+      yield* untilAsked(client, harness, 2);
+      yield* minutes(10, 59);
+      yield* opens(client, sessionId);
+      const beforeItIsOldAgain = harness.asked.length;
+      const toldAfter = settings.told.length;
+      yield* minutes(11);
+      harness.answers.next = Effect.succeed(answerOf("big", "second"));
+      yield* opens(client, sessionId);
+      const last = yield* settings.untilLists("second");
+
+      assert.strictEqual(beforeItIsOldAgain, 2);
+      assert.strictEqual(toldAfter, toldBefore);
+      assert.strictEqual(settings.told.length, toldBefore + 1);
+      assert.strictEqual(last.revision, (settings.told[toldBefore - 1]?.revision ?? 0) + 1);
+    }),
+  );
+
+  it.effect("joins openings that overlap into one asking, also the folder's first", () =>
+    Effect.gen(function* () {
+      const harness = askedHarness();
+      const { client } = yield* hostOfItsOwn(harness);
+      const sessionId = yield* newSession(client, folder);
+      const inAnotherSession = yield* newSession(client, folder);
+      const openedTogether = Effect.all(
+        [opens(client, sessionId), opens(client, inAnotherSession), opens(client, sessionId)],
+        { concurrency: "unbounded" },
+      );
+      const first = yield* Deferred.make<HarnessAnswer>();
+      harness.answers.next = Deferred.await(first);
+
+      yield* openedTogether;
+      const settings = yield* following(client, sessionId);
+      yield* openedTogether;
+      const askedAtFirst = harness.asked.length;
+      yield* Deferred.succeed(first, answerOf("small", "first"));
+      const declared = yield* settings.untilLists("first");
+      const second = yield* Deferred.make<HarnessAnswer>();
+      harness.answers.next = Deferred.await(second);
+      yield* minutes(5);
+      yield* openedTogether;
+      yield* openedTogether;
+      const askedAgain = harness.asked.length;
+      yield* Deferred.succeed(second, answerOf("small", "second"));
+      yield* settings.untilLists("second");
+
+      assert.strictEqual(askedAtFirst, 1);
+      assert.deepStrictEqual(modelsIn(declared), ["small"]);
+      assert.strictEqual(askedAgain, 2);
+    }),
+  );
+
+  it.effect(
+    "keeps the list when the asking fails, asks at an opening 10 seconds later, after three failures in a row only five minutes later, and counts anew after an answer",
+    () =>
+      Effect.gen(function* () {
+        const { client, harness, sessionId, settings } = yield* atRest();
+        const askedAt: Array<number> = [];
+        const opensAt = Effect.fnUntraced(function* (seconds: number) {
+          const before = harness.asked.length;
+          yield* minutes(0, seconds);
+          yield* opens(client, sessionId);
+          if (harness.asked.length > before) {
+            askedAt.push(seconds);
+          }
+        });
+        const fails = Effect.succeed(null);
+        harness.answers.next = fails;
+
+        yield* Effect.forEach([300, 309, 310, 319, 320, 330, 619, 620], opensAt);
+        const listed = settings.told.at(-1);
+        harness.answers.next = Effect.succeed(answerOf("small", "second"));
+        yield* opensAt(920);
+        yield* settings.untilLists("second");
+        harness.answers.next = Effect.die("The Harness Adapter broke.");
+        yield* Effect.forEach([1219, 1220, 1229, 1230, 1240, 1250, 1539, 1540], opensAt);
+
+        assert.deepStrictEqual(listed && commandsIn(listed), ["first"]);
+        assert.deepStrictEqual(askedAt, [300, 310, 320, 620, 920, 1220, 1230, 1240, 1540]);
+      }),
+  );
+
+  it.effect(
+    "asks again after the folder's first asking failed, and then lists Slash Commands without Harness Options",
+    () =>
+      Effect.gen(function* () {
+        const harness = askedHarness();
+        harness.answers.next = Effect.succeed(null);
+        const { client } = yield* hostOfItsOwn(harness);
+        const sessionId = yield* newSession(client, folder);
+        const settings = yield* following(client, sessionId);
+        yield* untilAsked(client, harness, 1);
+        harness.answers.next = Effect.succeed(answerOf("small", "first"));
+
+        yield* minutes(0, 9);
+        yield* opens(client, sessionId);
+        const before = harness.asked.length;
+        yield* minutes(0, 10);
+        yield* opens(client, sessionId);
+        const last = yield* settings.untilLists("first");
+
+        assert.strictEqual(before, 1);
+        assert.deepStrictEqual(modelsIn(last), []);
+      }),
+  );
+
+  it.effect("saves nothing, no Receipt either, and does nothing for an unknown Session", () =>
+    Effect.gen(function* () {
+      const { client, dataFolder, harness, sessionId, settings } = yield* atRest();
+      const before = savedRows(dataFolder);
+      harness.answers.next = Effect.succeed(answerOf("small", "second"));
+
+      yield* minutes(5);
+      yield* opens(client, SessionId.make("00000000-0000-4000-8000-000000000000"));
+      const askedForNone = harness.asked.length;
+      yield* opens(client, sessionId);
+      yield* settings.untilLists("second");
+
+      assert.strictEqual(askedForNone, 1);
+      assert.deepStrictEqual(savedRows(dataFolder), before);
+    }),
+  );
+
+  it.effect("ends the asking under way when the Host stops", () =>
+    Effect.gen(function* () {
+      const { client, harness, sessionId, stopHost } = yield* atRest();
+      harness.answers.next = Effect.never;
+      yield* minutes(5);
+      yield* opens(client, sessionId);
+      yield* untilAsked(client, harness, 2);
+
+      yield* stopHost;
+
+      assert.strictEqual(harness.seen.interrupted, 1);
+    }),
+  );
+});
+
+describe("the menu of Slash Commands opened beside a Harness process", () => {
+  it.effect(
+    "asks nothing while the process of any Session in the folder runs, asks for another folder, and once the process has ended replaces the list a Turn declared",
+    () =>
+      Effect.gen(function* () {
+        const { client, harness, sessionId, settings } = yield* atRest();
+        const inAnotherSession = yield* newSession(client, folder);
+        const inOtherFolder = yield* newSession(client, otherFolder);
+        yield* send(client, inAnotherSession, "Hello.");
+        yield* untilEnded(client, inAnotherSession, 1);
+        yield* harness.reports({
+          _tag: "HarnessAnswered",
+          answer: answerOf("of the Turn", "declared by a Turn"),
+        });
+        yield* settings.untilLists("declared by a Turn");
+        harness.answers.next = Effect.succeed(answerOf("big", "asked"));
+
+        yield* minutes(10);
+        yield* opens(client, sessionId);
+        yield* opens(client, inAnotherSession);
+        const askedBesideIt = [...harness.asked];
+        yield* opens(client, inOtherFolder);
+        const askedForTheOther = [...harness.asked];
+        yield* harness.endsItsProcess;
+        yield* untilAsked(client, harness, 3, opens(client, sessionId).pipe(Effect.orDie));
+        const last = yield* settings.untilLists("asked");
+
+        assert.deepStrictEqual(askedBesideIt, [folder]);
+        assert.deepStrictEqual(askedForTheOther, [folder, otherFolder]);
+        assert.deepStrictEqual(modelsIn(last), ["of the Turn"]);
+      }),
+  );
+
+  it.effect.each([
+    ["an answer", answerOf("big", "older")],
+    ["a failure", null],
+  ] as const)("drops %s of an asking that a process's own report overtook", ([, older]) =>
+    Effect.gen(function* () {
+      const { client, harness, sessionId, settings } = yield* atRest();
+      const overtaken = yield* Deferred.make<HarnessAnswer | null>();
+      harness.answers.next = Deferred.await(overtaken);
+      yield* minutes(5);
+      yield* opens(client, sessionId);
+      yield* untilAsked(client, harness, 2);
+
+      yield* send(client, sessionId, "Hello.");
+      yield* untilEnded(client, sessionId, 1);
+      yield* harness.reports({
+        _tag: "SlashCommandsChanged",
+        slashCommands: named("reported since"),
+      });
+      yield* settings.untilLists("reported since");
+      const told = settings.told.length;
+      yield* Deferred.succeed(overtaken, older);
+      yield* harness.endsItsProcess;
+      yield* minutes(9, 59);
+      yield* Effect.repeat(opens(client, sessionId), { times: 20 });
+
+      assert.strictEqual(settings.told.length, told);
+      assert.strictEqual(harness.asked.length, 2);
+    }),
+  );
+});
+
+describe("the Slash Commands forgotten", () => {
+  it.effect(
+    "stay listed, are asked again at the next refresh whatever their age, and take nothing of an answer that was on its way",
+    () =>
+      Effect.gen(function* () {
+        const harness = askedHarness();
+        const onItsWay = yield* Deferred.make<HarnessAnswer>();
+        yield* Effect.gen(function* () {
+          const settings = yield* Settings;
+          const sessionId = yield* startedSession;
+          const listed = Effect.map(settings.declarations(sessionId), ({ slashCommands }) =>
+            slashCommands.map(({ name }) => name),
+          );
+          const untilListed = (name: string) =>
+            untilHolds({
+              awaited: `the Slash Command ${name}`,
+              look: listed,
+              holds: (names) => names.join() === name,
+              between: Effect.yieldNow,
+            });
+          yield* settings.ensureDeclarations(folder);
+          yield* settings.refreshSlashCommands(folder);
+          const askedWhileFresh = harness.asked.length;
+
+          yield* settings.forgetSlashCommands;
+          const whileForgotten = yield* listed;
+          harness.answers.next = Deferred.await(onItsWay);
+          yield* settings.refreshSlashCommands(folder);
+          yield* untilHolds({
+            awaited: "the asking",
+            look: Effect.sync(() => harness.asked.length),
+            holds: (count) => count === 2,
+            between: Effect.yieldNow,
+          });
+          yield* settings.forgetSlashCommands;
+          harness.answers.next = Effect.succeed(answerOf("small", "after the switch"));
+          yield* settings.refreshSlashCommands(folder);
+          yield* untilListed("after the switch");
+          yield* Deferred.succeed(onItsWay, answerOf("small", "before the switch"));
+          yield* Effect.repeat(Effect.yieldNow, { times: 100 });
+
+          assert.strictEqual(askedWhileFresh, 1);
+          assert.deepStrictEqual(whileForgotten, ["first"]);
+          assert.strictEqual(harness.asked.length, 3);
+          assert.deepStrictEqual(yield* listed, ["after the switch"]);
+        }).pipe(Effect.provide(servicesUnderSending(harness.adapter, yield* throwawayDataFolder)));
+      }),
+  );
+});

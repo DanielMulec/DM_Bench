@@ -238,6 +238,7 @@ export default defineConfig({
           "modules/session-view/src/window/host-image.tsx",
           "modules/session-view/src/window/image-intake.tsx",
           "modules/session-view/src/window/session-view.tsx",
+          "modules/session-view/src/window/slash-menu.tsx",
           "modules/session-view/src/window/use-queue.ts",
           "modules/session-view/src/window/diff-panel.tsx",
           "modules/session-view/src/window/session-columns.tsx",

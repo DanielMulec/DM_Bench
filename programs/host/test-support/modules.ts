@@ -49,7 +49,17 @@ const notingReadMessages = (sdk: AgentSdk, read: Array<string>): AgentSdk => ({
 
 export type UsersOwnCommand = string | { readonly name: string; readonly description: string };
 
-/** The user's own commands stand beside the recorded ones; each message read is noted as JSON. */
+const listedCommandOf = (command: UsersOwnCommand) => ({
+  ...(typeof command === "string"
+    ? { name: command, description: `The user's own ${command}` }
+    : command),
+  argumentHint: "",
+});
+
+/**
+ * The user's own commands stand beside the recorded ones, as the list holds them at each asking; each
+ * message read is noted as JSON.
+ */
 export const replayingHostModules = (
   recording: string,
   usersOwnCommands: ReadonlyArray<UsersOwnCommand> = [],
@@ -58,19 +68,16 @@ export const replayingHostModules = (
 ): ReadonlyArray<HostModule> => {
   const sdk = notingReadMessages(replayRecording(recording), read);
   const answering = startUpFrom === undefined ? sdk.startUp : replayRecording(startUpFrom).startUp;
-  const own = usersOwnCommands.map((command) => ({
-    ...(typeof command === "string"
-      ? { name: command, description: `The user's own ${command}` }
-      : command),
-    argumentHint: "",
-  }));
   const startUp: typeof sdk.startUp = (workingFolder) =>
-    Effect.map(answering(workingFolder), (answer) => ({
-      ...answer,
-      commands: [...(answer.commands ?? []), ...own],
-    }));
-  const asRecorded = own.length === 0 && startUpFrom === undefined;
-  return [withoutTrust(claudeCodeAdapter({ sdk: asRecorded ? sdk : { ...sdk, startUp } }))];
+    Effect.map(answering(workingFolder), (answer) =>
+      usersOwnCommands.length === 0
+        ? answer
+        : {
+            ...answer,
+            commands: [...(answer.commands ?? []), ...usersOwnCommands.map(listedCommandOf)],
+          },
+    );
+  return [withoutTrust(claudeCodeAdapter({ sdk: { ...sdk, startUp } }))];
 };
 
 /**

@@ -159,6 +159,7 @@ export const openRequestOn = (
 };
 
 export interface OpenStream extends StreamState {
+  readonly workingFolder: string;
   readonly fiber: Fiber.Fiber<void>;
 }
 

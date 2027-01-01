@@ -20,6 +20,7 @@
     "live-check:outside": "node scripts/outside-live-check.ts",
     "live-check:queue-after-a-kill": "node scripts/queue-after-a-kill-live-check.ts",
     "live-check:sent-again": "node scripts/sent-again-live-check.ts",
+    "live-check:skill-added": "node scripts/skill-added-live-check.ts",
     "live-check:stop": "node scripts/stop-live-check.ts",
     "live-check:allow-for-session": "node scripts/allow-for-session-live-check.ts",
     "live-check:default-model": "node scripts/default-model-live-check.ts",

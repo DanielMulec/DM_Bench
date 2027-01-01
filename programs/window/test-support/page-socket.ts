@@ -142,6 +142,7 @@ const requestsWithoutAnId = new Set([
   "OpenChangedTurns",
   "ChangesOfTurn",
   "ChangeBenchSettings",
+  "TellSlashMenuOpened",
 ]);
 
 const payloadOf = (message: object): object =>

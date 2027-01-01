@@ -1,25 +1,13 @@
-import {
-  Context,
-  Deferred,
-  Effect,
-  FiberSet,
-  Layer,
-  Option,
-  PubSub,
-  Ref,
-  Schema,
-  Semaphore,
-  Stream,
-} from "effect";
+import { Context, Effect, Layer, Option, PubSub, Schema, Semaphore, Stream } from "effect";
 import { SqlSchema } from "effect/sql";
 
 import { Database } from "./database/database.ts";
 import type { HarnessAnswer } from "./harness-contract.ts";
 import { HarnessSlot } from "./harness-slot.ts";
-import { recordProjectTrust } from "./project-trust.ts";
 import { Projects } from "./projects.ts";
-import { declarationsOf, nothingKept } from "./settings/declarations.ts";
+import { declarationsOf } from "./settings/declarations.ts";
 import type { Declarations, KeptInFolder } from "./settings/declarations.ts";
+import { makeFolderDeclarations } from "./settings/folder-declarations.ts";
 import {
   PermissionMode,
   SessionId,
@@ -128,6 +116,18 @@ export class Settings extends Context.Service<
       folder: string,
       slashCommands: ReadonlyArray<SlashCommand>,
     ) => Effect.Effect<void>;
+    /**
+     * Asks the Harness again for the Slash Commands of the Working Folder, without waiting for it,
+     * unless it is being asked or those kept are not old enough; the Host's stop ends the asking. Of
+     * the answer the Harness Options are not taken, and every Client is told when it differs.
+     */
+    readonly refreshSlashCommands: (folder: string) => Effect.Effect<void>;
+    /**
+     * Takes the Slash Commands kept for every Working Folder as out of date, so that the next
+     * `refreshSlashCommands` asks. They stay listed until then, and an answer already on its way
+     * brings none.
+     */
+    readonly forgetSlashCommands: Effect.Effect<void>;
   }
 >()("dm-bench/core/Settings") {
   static readonly layer = Layer.effect(
@@ -139,9 +139,12 @@ export class Settings extends Context.Service<
       const published = yield* PubSub.unbounded<Published>();
       const savesInOrder = yield* Semaphore.make(1);
       let revision = 0;
-      const kept = yield* Ref.make<ReadonlyMap<string, KeptInFolder>>(new Map());
-      const asking = yield* FiberSet.make<void>();
-      const asked = new Map<string, Deferred.Deferred<void>>();
+      const inFolders = yield* makeFolderDeclarations(savesInOrder, (folder, kept) =>
+        Effect.suspend(() => {
+          revision += 1;
+          return PubSub.publish(published, { _tag: "Declared", folder, kept, revision });
+        }),
+      );
       const harness = Option.map(slot, ({ id }) => id);
 
       const fixed = Option.match(slot, {
@@ -194,16 +197,8 @@ export class Settings extends Context.Service<
           );
         }).pipe(sql.withTransaction, Effect.orDie);
 
-      const keptIn = (folder: Option.Option<string>) =>
-        Effect.map(Ref.get(kept), (all) =>
-          Option.match(folder, {
-            onNone: () => nothingKept,
-            onSome: (path) => all.get(path) ?? nothingKept,
-          }),
-        );
-
       const declarations = (sessionId: SessionId) =>
-        Effect.map(Effect.flatMap(folderOf(sessionId), keptIn), (inFolder) =>
+        Effect.map(Effect.flatMap(folderOf(sessionId), inFolders.keptIn), (inFolder) =>
           declarationsOf(fixed, inFolder),
         );
 
@@ -284,92 +279,6 @@ export class Settings extends Context.Service<
           .withPermit(PubSub.publish(published, { _tag: "Gone", sessionId }))
           .pipe(Effect.asVoid);
 
-      const keep = (folder: string, next: (before: KeptInFolder) => KeptInFolder | undefined) =>
-        savesInOrder.withPermit(
-          Effect.uninterruptible(
-            Effect.gen(function* () {
-              const all = yield* Ref.get(kept);
-              const changed = next(all.get(folder) ?? nothingKept);
-              if (changed === undefined) {
-                return;
-              }
-              yield* Ref.set(kept, new Map(all).set(folder, changed));
-              revision += 1;
-              yield* PubSub.publish(published, {
-                _tag: "Declared",
-                folder,
-                kept: changed,
-                revision,
-              });
-              const waitedFor = asked.get(folder);
-              if (waitedFor !== undefined && Option.isSome(changed.answer)) {
-                yield* Deferred.succeed(waitedFor, undefined);
-              }
-            }),
-          ),
-        );
-
-      const keepAskedUnlessTurnDeclared = (folder: string, answer: HarnessAnswer) =>
-        keep(folder, (before) =>
-          Option.isSome(before.answer)
-            ? undefined
-            : {
-                answer: Option.some(answer),
-                slashCommands: before.commandsByATurn ? before.slashCommands : answer.slashCommands,
-                commandsByATurn: before.commandsByATurn,
-              },
-        );
-
-      const answered = (folder: string, answer: HarnessAnswer) =>
-        keep(folder, () => ({
-          answer: Option.some(answer),
-          slashCommands: answer.slashCommands,
-          commandsByATurn: true,
-        }));
-
-      const slashCommandsChanged = (folder: string, slashCommands: ReadonlyArray<SlashCommand>) =>
-        keep(folder, (before) => ({ answer: before.answer, slashCommands, commandsByATurn: true }));
-
-      const askOnce = (folder: string) =>
-        Effect.suspend(() => {
-          const before = asked.get(folder);
-          if (before !== undefined) {
-            return Effect.succeed(before);
-          }
-          const done = Deferred.makeUnsafe<void>();
-          asked.set(folder, done);
-          const ask = Option.match(slot, {
-            onNone: () => Effect.void,
-            onSome: ({ adapter }) =>
-              recordProjectTrust(
-                adapter,
-                folder,
-                (beside) => FiberSet.run(asking, beside),
-                projects.projectTrustOn,
-              ).pipe(
-                Effect.andThen(() => adapter.askDeclarations(folder)),
-                Effect.flatMap((answer) =>
-                  answer === null ? Effect.void : keepAskedUnlessTurnDeclared(folder, answer),
-                ),
-              ),
-          });
-          return Effect.as(
-            FiberSet.run(asking, Effect.ensuring(ask, Deferred.succeed(done, undefined))),
-            done,
-          );
-        }).pipe(Effect.uninterruptible);
-
-      const ensureDeclarations = (folder: string) =>
-        savesInOrder
-          .withPermit(
-            Effect.flatMap(keptIn(Option.some(folder)), ({ answer }) =>
-              Option.isSome(answer)
-                ? Effect.succeed(Effect.void)
-                : Effect.map(askOnce(folder), Deferred.await),
-            ),
-          )
-          .pipe(Effect.flatten);
-
       const open = (sessionId: SessionId): Stream.Stream<SettingsOfSession, SessionNotFound> =>
         Stream.unwrap(
           Effect.gen(function* () {
@@ -379,7 +288,7 @@ export class Settings extends Context.Service<
                   Effect.all([PubSub.subscribe(published), of(sessionId), folderOf(sessionId)]),
                   ([subscribed, saved, inFolder]) =>
                     Effect.map(
-                      keptIn(inFolder),
+                      inFolders.keptIn(inFolder),
                       (now) => [subscribed, saved, inFolder, now, revision] as const,
                     ),
                 ),
@@ -387,7 +296,7 @@ export class Settings extends Context.Service<
             if (Option.isNone(first) || Option.isNone(folder)) {
               return yield* new SessionNotFound({ sessionId });
             }
-            yield* askOnce(folder.value);
+            yield* inFolders.askOnce(folder.value);
             const later = Stream.fromSubscription(subscription).pipe(
               Stream.filter((entry) =>
                 entry._tag === "Declared"
@@ -461,12 +370,14 @@ export class Settings extends Context.Service<
         declarations,
         settledNow,
         forQueued,
-        ensureDeclarations,
+        ensureDeclarations: inFolders.ensureAnswer,
         save,
         change,
         open,
-        answered,
-        slashCommandsChanged,
+        answered: inFolders.answered,
+        slashCommandsChanged: inFolders.slashCommandsChanged,
+        refreshSlashCommands: inFolders.refreshSlashCommands,
+        forgetSlashCommands: inFolders.forgetSlashCommands,
         gone,
       });
     }),

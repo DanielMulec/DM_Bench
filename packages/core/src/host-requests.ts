@@ -48,6 +48,7 @@ export const hostHandlers = HostRpcs.toLayer(
       ChangeSessionSettings: (change) => sending.changeSettings(change),
       RenameSession: (asked) => sending.rename(asked),
       TellSessionSeen: (asked) => sending.seen(asked),
+      TellSlashMenuOpened: ({ sessionId }) => sending.slashMenuOpened(sessionId),
       OpenBenchSettings: () => benchSettings.open,
       ChangeBenchSettings: (change) => sending.changeBenchSettings(change),
       ChangeProjectTrust: ({ projectId, projectTrust, requestId }) =>

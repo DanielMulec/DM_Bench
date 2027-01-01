@@ -14,8 +14,8 @@ import {
 } from "./shapes.ts";
 
 const committed = {
-  version: 46,
-  shape: "ec59217d4441a1dbcca5cefcf0a3ff2131618ec6bac780ffe3b1da24f7b1cdfa",
+  version: 47,
+  shape: "acf48f5c29c8aa7f2e733741c7abbf3787487adac403ecb08207f10e7febfbb0",
 };
 
 const versionToCommit =

@@ -224,7 +224,7 @@ const openStreamAfterTheOneBefore = Effect.fnUntraced(function* (
       nameAfterStream,
     ),
   );
-  const opened: OpenStream = Object.assign(stream, { fiber });
+  const opened: OpenStream = Object.assign(stream, { fiber, workingFolder: folder });
   streams.set(sessionId, opened);
   fiber.addObserver(() => {
     leaveTheList(messagesOf(opened.turn));

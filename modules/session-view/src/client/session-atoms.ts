@@ -163,6 +163,16 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
       { concurrent: true },
     ),
   );
+  const tellSlashMenuOpened = runtime.atom(
+    Effect.flatMap(connection, ({ client }) =>
+      client.TellSlashMenuOpened({ sessionId: ref.sessionId }),
+    ).pipe(
+      Effect.ignore({
+        log: "Warn",
+        message: "The Host was not told that the menu of Slash Commands opened",
+      }),
+    ),
+  );
   const changedTurns = followed((client) => client.OpenChangedTurns({ sessionId: ref.sessionId }));
   const panel = Atom.keepAlive(Atom.make<PanelAt | null>(null));
   const todoListOpen = Atom.keepAlive(Atom.make(false));
@@ -192,6 +202,7 @@ const makeFor = (runtime: Atom.AtomRuntime<WindowClient>, ref: SessionRef) => {
     answer,
     settings,
     changeSettings,
+    tellSlashMenuOpened,
     changedTurns,
     panel,
     todoListOpen,

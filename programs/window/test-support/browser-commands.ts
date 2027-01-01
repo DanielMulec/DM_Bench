@@ -32,6 +32,7 @@ declare module "vite-plus/test/browser" {
       message: string,
       marked: boolean,
     ) => Promise<LeftAtTheHandOver>;
+    addUsersOwnCommand: (url: string, command: string) => Promise<void>;
     readByTheHarness: (url: string, message: string) => Promise<boolean>;
     copyDataFolder: (
       dataFolder: string,

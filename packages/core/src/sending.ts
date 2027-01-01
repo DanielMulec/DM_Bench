@@ -75,6 +75,7 @@ import { endStream, stopForHost } from "./sending/stream-stops.ts";
 import { refuse } from "./sending/refusals.ts";
 import { renameSession, tellSeen } from "./sending/row-changes.ts";
 import { takeSettings } from "./sending/settings-change.ts";
+import { slashMenuOpened } from "./sending/slash-menu.ts";
 import type { SendingState } from "./sending/state.ts";
 import { changeBenchSettings } from "./sending/withdrawing.ts";
 
@@ -149,6 +150,12 @@ export class Sending extends Context.Service<
     readonly changeBenchSettings: (change: BenchSettingsChange) => Effect.Effect<void>;
     /** Keeps that the user sees the Session as `Projects.seen` does. */
     readonly seen: (asked: Seen) => Effect.Effect<void, SessionNotFound | RequestIdUsed>;
+    /**
+     * Has the Slash Commands of the Session's Working Folder asked again as
+     * `Settings.refreshSlashCommands` does, while no stream of any Session there is open, which
+     * would report them itself. For a Session the Host does not have, it does nothing.
+     */
+    readonly slashMenuOpened: (sessionId: SessionId) => Effect.Effect<void>;
     /**
      * Deletes the Session, which takes nothing more from then on, as one the Host does not have; once
      * its Turn, stream, title call and name write end or reach the Host's limit, it is removed, and
@@ -345,6 +352,7 @@ export class Sending extends Context.Service<
         rename: (asked) => renameSession(state, asked),
         changeBenchSettings: (change) => changeBenchSettings(state, change),
         seen: (asked) => tellSeen(state, asked),
+        slashMenuOpened: (sessionId) => slashMenuOpened(state, sessionId),
         delete: (asked) => deleteSession(state, asked),
       });
     }),

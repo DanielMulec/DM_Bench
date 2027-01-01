@@ -292,6 +292,7 @@ export const makeSessionView = ({ runtime }: WindowServices) => {
       besideHeldBack: heldBack !== null,
       draft,
       onDraft: setDraft,
+      tellOpened: atoms.tellSlashMenuOpened,
     });
     const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
       if (slashMenu.onKeyDown(event)) {

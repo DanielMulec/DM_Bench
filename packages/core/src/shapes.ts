@@ -212,7 +212,7 @@ export {
 } from "./shapes/turns.ts";
 
 /** The version of the connection: a Client and a Host of different versions refuse each other. */
-export const connectionVersion = 46;
+export const connectionVersion = 47;
 
 /** The path on the Host's port where the connection is opened. */
 export const connectionPath = "/connection";
@@ -399,6 +399,12 @@ export const HostRpcs = RpcGroup.make(
     payload: { requestId, sessionId: SessionId, endedTurn: Schema.NullOr(TurnId) },
     error: Schema.Union([SessionNotFound, RequestIdUsed]),
   }),
+  /**
+   * Tells the Host that the user opened the menu of Slash Commands in the Session. It is answered at
+   * once; where the Host then asks the Harness for them again, `OpenSessionSettings` tells a list
+   * that differs. It is no Client Request: it changes nothing of the user's and saves nothing.
+   */
+  Rpc.make("TellSlashMenuOpened", { payload: { sessionId: SessionId } }),
   /**
    * DM Bench's own settings, then again after every change of them, to every Client that
    * subscribed.

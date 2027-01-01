@@ -79,13 +79,18 @@ interface Started {
   readonly dataFolder: string;
   /** The messages the Harness of a played recording read from the Host, as JSON. */
   readonly read: Array<string>;
+  readonly usersOwnCommands: Array<UsersOwnCommand>;
   readonly runtime: ManagedRuntime.ManagedRuntime<TestClock.TestClock, never>;
   readonly scope: Scope.Closeable;
   readonly starting: Fiber.Fiber<CoreHost, unknown>;
   stopped: Promise<void> | undefined;
 }
 
-const modulesOf = (options: HostOptions, read: Array<string>) => {
+const modulesOf = (
+  options: HostOptions,
+  read: Array<string>,
+  usersOwnCommands: ReadonlyArray<UsersOwnCommand>,
+) => {
   const recording = options.recording === undefined ? plainTextAnswer : options.recording;
   if (options.harnessMissing === true) {
     return missingHarnessModules();
@@ -104,7 +109,7 @@ const modulesOf = (options: HostOptions, read: Array<string>) => {
   }
   return options.harnessStops === true
     ? stoppingHostModules(recording)
-    : replayingHostModules(recording, options.usersOwnCommands, options.startUpFrom, read);
+    : replayingHostModules(recording, usersOwnCommands, options.startUpFrom, read);
 };
 
 const startingOrRunning = new Set<Started>();
@@ -151,6 +156,7 @@ const startHost = async (page: TestPage, options: HostOptions = {}): Promise<Run
   const dataFolder = options.dataFolder ?? newDataFolder(sessionId);
   const access = options.access ?? randomBytes(24).toString("base64url");
   const read: Array<string> = [];
+  const usersOwnCommands = [...(options.usersOwnCommands ?? [])];
   const scope = Scope.makeUnsafe();
   const runtime = ManagedRuntime.make(
     Layer.merge(TestClock.layer({ warningDelay: "1 hour" }), loggingInto(logOf(sessionId))),
@@ -162,7 +168,7 @@ const startHost = async (page: TestPage, options: HostOptions = {}): Promise<Run
         dataFolder,
         port: options.port ?? 0,
         access: Redacted.make(access),
-        modules: modulesOf(options, read),
+        modules: modulesOf(options, read, usersOwnCommands),
       }),
     ).pipe(Scope.provide(scope)),
   );
@@ -170,6 +176,7 @@ const startHost = async (page: TestPage, options: HostOptions = {}): Promise<Run
     startedBy: sessionId,
     dataFolder,
     read,
+    usersOwnCommands,
     runtime,
     scope,
     starting,
@@ -418,6 +425,10 @@ export const hostCommands = {
   stopHostMovingClock: (_context: unknown, url: string) => stopHostMovingClock(url),
   readByTheHarness: (_context: unknown, url: string, message: string) =>
     running.get(url)?.read.includes(JSON.stringify(message)) ?? false,
+  /** Adds a command of the user's own, which the Harness lists when it is asked the next time. */
+  addUsersOwnCommand: (_context: unknown, url: string, command: string) => {
+    running.get(url)?.usersOwnCommands.push(command);
+  },
   endHosts: (page: TestPage) => endHosts(page),
   /** The last lines the page's Hosts logged since `forgetHostLog`, also those of ended ones. */
   hostLog: (page: TestPage) => hostLog(page),

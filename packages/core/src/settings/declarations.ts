@@ -7,14 +7,9 @@ import type { OptionPicks, SlashCommand } from "../shapes.ts";
 export interface KeptInFolder {
   readonly answer: Option.Option<HarnessAnswer>;
   readonly slashCommands: ReadonlyArray<SlashCommand>;
-  readonly commandsByATurn: boolean;
 }
 
-export const nothingKept: KeptInFolder = {
-  answer: Option.none(),
-  slashCommands: [],
-  commandsByATurn: false,
-};
+export const nothingKept: KeptInFolder = { answer: Option.none(), slashCommands: [] };
 
 const settledPicks = (
   picks: OptionPicks,

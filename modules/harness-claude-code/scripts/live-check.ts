@@ -90,6 +90,7 @@ import {
   ownCommandSent,
   slashCommandChecks,
 } from "./live-checks/slash-commands.ts";
+import { skillAddedChecks, skillAddedHeading } from "./live-checks/skill-added.ts";
 import { taskStopChecks, taskStopOptions, taskStops } from "./live-checks/task-stops.ts";
 import {
   liveTurnStop,
@@ -118,6 +119,7 @@ import {
   thinkingChecks,
 } from "./live-checks/turns.ts";
 import { liveSessionsAtOnce } from "./sessions-at-once.ts";
+import { liveSkillAdded } from "./skill-added-journey.ts";
 
 const writeJourney = (options: JourneyOptions) =>
   Effect.scoped(liveJourney(agentSdk, allowedWrite, options));
@@ -202,6 +204,7 @@ const program = Effect.gen(function* () {
   );
   const snapshotted = yield* Effect.scoped(liveSnapshotJourney(agentSdk));
   const ownCommand = yield* Effect.scoped(liveJourney(agentSdk, ownCommandSent, ownCommandOptions));
+  const skillAdded = yield* Effect.scoped(liveSkillAdded(agentSdk));
   const imaged = yield* Effect.scoped(liveJourney(agentSdk, describeTheImage, imageOptions));
   const renamed = yield* Effect.scoped(liveJourney(agentSdk, renames, renameOptions));
   const imagedIntoTurn = yield* Effect.scoped(
@@ -306,6 +309,7 @@ const program = Effect.gen(function* () {
       "The Slash Commands of a folder with a command of its own, and that command sent:",
       slashCommandChecks(ownCommand),
     )),
+    ...(yield* report(skillAddedHeading, skillAddedChecks(skillAdded))),
     ...(yield* report(
       "Claude Code's /rename with a name and without one:",
       yield* renameChecks(renamed),
@@ -356,6 +360,8 @@ const program = Effect.gen(function* () {
     ...cutTurns.flatMap(({ result }) => result.leftAtTheEnd),
     ...thought.leftAfterStop,
     ...ownCommand.leftAfterStop,
+    ...skillAdded.leftAfterTheAsking,
+    ...skillAdded.leftAfterStop,
     ...imaged.leftAfterStop,
     ...renamed.leftAfterStop,
     ...imagedIntoTurn.leftAfterStop,

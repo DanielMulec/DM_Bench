@@ -204,7 +204,8 @@ The scripts in `scripts/qa/` that the steps call start, drive and end a hidden D
 - **J-112** · H · **A Slash Command while a Turn runs.** Press Enter, and once more ⌘Enter, that time with the menu still open → Both times it waits in the queue, in the monospace font, and Send says on hover "Enter queues your message until this Turn has ended"; it runs once the Turn has ended. A path such as `/Users/someone/file` is sent into the Turn. While only a Background Task runs, a Slash Command is sent.
 - **J-113** · H · **`/rename`.** `/rename New name`, `/name New name` and `/rename` alone → the Session has Claude Code's new name as its title, as if the user had renamed it, and DM Bench does not write it back.
 - **J-114** · H · **`/compact`.** → A line across the conversation, "Context compacted from … to … tokens" with both reported counts when both are available, or "Context compacted" when either is missing; the same after a reload; the next Turn runs on the same process.
-- **J-115** · H · **A new Slash Command's file.** Add a file to the Project's `.claude/commands/` while DM Bench runs → the menu lists it within seconds, without a restart.
+- **J-115** · H · **A new Slash Command's file.** Add a file to the Project's `.claude/commands/` while Claude Code runs for a Session of the Project → the menu lists it within seconds, without a restart.
+- **J-118a** · H · **A Slash Command added while no Claude Code runs.** In a new Session, once its menu has listed the Slash Commands, add a skill to the Project's `.claude/skills/`, with no Claude Code running for any Session of the Project. (1) Open the menu at once → the older list shows, and no `claude` starts. (2) Open it again after five minutes, in two Clients → both show the older list at once, one `claude` starts and ends, and the skill comes into both open menus within seconds, without a Turn; the Models offered stay the same.
 
 ## J. Images
 

@@ -1,12 +1,16 @@
 import type { SlashCommand } from "@dm-bench/core/shapes";
 import { text } from "@dm-bench/core/texts";
 import { Listbox, ListboxEmpty, ListboxOption } from "@dm-bench/ui/listbox";
+import { useAtomMount } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { useId, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
 // The menu opens while the message begins with `/` and its first word is still being typed
 // (#68): no whitespace yet, and no further slash, which a path has.
 const typedName = (draft: string): string | undefined => /^\/([^\s/]*)$/u.exec(draft)?.[1];
+
+const nothingToTell = Atom.make(null);
 
 const slashed = (name: string): string => `/${name}`;
 
@@ -157,6 +161,7 @@ export const useSlashMenu = ({
   draft,
   onDraft,
   besideHeldBack,
+  tellOpened,
 }: {
   readonly commands: ReadonlyArray<SlashCommand>;
   readonly draft: string;
@@ -167,6 +172,8 @@ export const useSlashMenu = ({
    * it (#88).
    */
   readonly besideHeldBack: boolean;
+  /** Mounted while the user has the menu open, also while there is no command to list in it. */
+  readonly tellOpened: Atom.Atom<unknown>;
 }): SlashMenu => {
   const id = useId();
   const [closedAt, setClosedAt] = useState<string | undefined>(undefined);
@@ -174,7 +181,9 @@ export const useSlashMenu = ({
   if (closedAt !== undefined && closedAt !== draft) {
     setClosedAt(undefined);
   }
-  const typed = commands.length === 0 || closedAt === draft ? undefined : typedName(draft);
+  const asked = closedAt === draft ? undefined : typedName(draft);
+  useAtomMount(asked === undefined ? nothingToTell : tellOpened);
+  const typed = commands.length === 0 ? undefined : asked;
   if (chosen !== undefined && chosen.typed !== typed) {
     setChosen(undefined);
   }
