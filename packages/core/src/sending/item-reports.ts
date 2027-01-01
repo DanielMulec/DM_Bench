@@ -52,7 +52,8 @@ export const takingItemReports = (
 
   const takeTask = (report: ItemReported): Effect.Effect<void> =>
     unlessGivenUpAtTheHostsStop(report, () => {
-      const holder = stream.tasks.get(report.id) ?? turnThatTakes();
+      const ofTask = taskOfSubagentNoted(stream, report, withTasks);
+      const holder = stream.tasks.get(report.id) ?? ofTask?.holder ?? turnThatTakes();
       const itsRequestsStay = staysFromTheHostsStop(report.id);
       noteHolder(stream, report, holder);
       if (holder === undefined) {

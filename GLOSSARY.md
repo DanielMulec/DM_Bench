@@ -148,7 +148,7 @@ One thing that happened in a **Session** and is kept in its **Session Record**, 
 _Avoid_: Event, row, entry
 
 **Background Task**:
-Work a **Harness** started that goes on beside the **Turn** that started it and can go on after it, such as a command, a subagent, a workflow run or a watch. It is a **Session Item** of the Turn that started it.
+Work a **Harness** started that goes on beside the **Turn** that started it and can go on after it, such as a command, a subagent, a workflow run or a watch. The Harness's main agent or a subagent can start one. It is a **Session Item** of the Turn that started it.
 _Avoid_: Background job, async task, background process
 
 **Harness Request**:

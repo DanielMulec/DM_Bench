@@ -25,36 +25,35 @@ const isTask = (item: ItemWrite) => item.content._tag === "BackgroundTask";
 export const toolCallOfTask = (item: ItemWrite): SessionItemId | null =>
   item.content._tag === "BackgroundTask" ? item.content.toolCall : null;
 
-export const isWorkOfSubagentStartedBy = (
-  calls: ReadonlySet<SessionItemId>,
+const taskItIsWorkOf = (
   item: ItemWrite,
   items: ReadonlyMap<SessionItemId, ItemWrite>,
-): boolean => {
+  openTasksByCall: ReadonlyMap<SessionItemId, ItemWrite>,
+): ItemWrite | undefined => {
   const passed = new Set<SessionItemId>();
-  for (let subagent = item.subagent; subagent !== null;) {
-    if (calls.has(subagent.id)) {
-      return true;
-    }
-    if (passed.has(subagent.id)) {
-      return false;
+  for (let subagent = item.subagent; subagent !== null && !passed.has(subagent.id);) {
+    const task = openTasksByCall.get(subagent.id);
+    if (task !== undefined) {
+      return task;
     }
     passed.add(subagent.id);
     subagent = items.get(subagent.id)?.subagent ?? null;
   }
-  return false;
+  return undefined;
 };
 
 export const isTaskOrItsWork = (
   items: ReadonlyMap<SessionItemId, ItemWrite>,
   tasks?: ReadonlySet<SessionItemId>,
 ) => {
-  const isSelectedTask = (item: ItemWrite) => isTask(item) && tasks?.has(item.id) !== false;
-  const calls = new Set(
+  const openTasksByCall = new Map(
     [...items.values()].flatMap((item) => {
-      const call = item.closing === null && isSelectedTask(item) ? toolCallOfTask(item) : null;
-      return call === null ? [] : [call];
+      const call = item.closing === null ? toolCallOfTask(item) : null;
+      return call === null ? [] : [[call, item] as const];
     }),
   );
-  return (item: ItemWrite): boolean =>
-    isSelectedTask(item) || isWorkOfSubagentStartedBy(calls, item, items);
+  return (item: ItemWrite): boolean => {
+    const task = isTask(item) ? item : taskItIsWorkOf(item, items, openTasksByCall);
+    return task !== undefined && tasks?.has(task.id) !== false;
+  };
 };

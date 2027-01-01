@@ -661,6 +661,90 @@ describe("a subagent in the background", () => {
   });
 });
 
+const subagentStoppedWithItsCommand = "subagent-stopped-with-its-command";
+
+const subagentsCommandStopped = "subagents-background-command-stopped";
+
+const rowsOnTheCard = (all: (selector: string) => ReadonlyArray<Element>, title: string) => {
+  const card = all("[data-kind=BackgroundTask]").find(
+    (row) => row.querySelector("button .truncate")?.textContent === title,
+  );
+  return [...(card?.querySelectorAll("[data-kind]") ?? [])].map((row) => [
+    row.getAttribute("data-kind"),
+    row.querySelector("button .truncate, .font-medium")?.textContent,
+    row.getAttribute("data-state"),
+  ]);
+};
+
+describe("a command a subagent left running in the background", () => {
+  it("has a row of its own in the list, beside the subagent's and the main agent's, and its card stands inside the subagent's card, in the place of its tool call", async () => {
+    const { all, playUntil, window } = await sessionInWindow({
+      recording: subagentStoppedWithItsCommand,
+    });
+    const [message = ""] = await commands.recordedMessages(subagentStoppedWithItsCommand);
+    await sendIn(window, message);
+    await playUntil((saved) => turnEnded(saved) && openTasksIn(saved).length === 3);
+    await expect
+      .element(tasksDockLineIn(window))
+      .toHaveTextContent(text("session.backgroundTasks.running", { count: "3" }));
+    await tasksDockLineIn(window).click();
+    const stop = text("session.backgroundTasks.stop");
+
+    await expect
+      .poll(() => tasksListedIn(all).map((row) => row.replace(/ \| [\dhms ]+ \| /u, " | time | ")))
+      .toEqual([
+        `running | Find the flaky tests | ${text("session.task.subagent")} | time | ${stop}`,
+        `running | Start the preview server | ${text("session.task.command")} | time | ${stop}`,
+        `running | Run the tests in watch mode | ${text("session.task.command")} | time | ${stop}`,
+      ]);
+    await expect
+      .poll(() => taskRowsIn(all).map((row) => row.text?.slice(0, 20)))
+      .toEqual(["Find the flaky tests", "Start the preview se"]);
+
+    await turnIn(window)
+      .getByRole("button", { name: /^Find the flaky tests/u })
+      .click();
+    await expect
+      .poll(() => rowsOnTheCard(all, "Find the flaky tests"))
+      .toEqual([
+        ["Thinking", text("session.thought"), null],
+        ["BackgroundTask", "Run the tests in watch mode", "running"],
+        ["ToolCall", "Bash", "running"],
+      ]);
+  });
+
+  it("stays listed once the subagent has ended, and Stop on its row stops it: the row goes, and its card on the subagent's says it was stopped", async () => {
+    const { all, playUntil, window } = await sessionInWindow({
+      recording: subagentsCommandStopped,
+    });
+    const [message = ""] = await commands.recordedMessages(subagentsCommandStopped);
+    await sendIn(window, message);
+    const ended = await playUntil(turnEnded);
+    expect(openTasksIn(ended)).toHaveLength(1);
+    await expect.element(tasksDockLineIn(window)).toHaveTextContent("Watch the build");
+    await turnIn(window)
+      .getByRole("button", { name: /^Check the folder/u })
+      .click();
+    await expect
+      .poll(() => rowsOnTheCard(all, "Check the folder"))
+      .toEqual([["BackgroundTask", "Watch the build", "running"]]);
+
+    await tasksDockLineIn(window).click();
+    await window
+      .getByRole("button", {
+        name: text("session.backgroundTasks.stopTask", { task: "Watch the build" }),
+      })
+      .click();
+    const stopped = await playUntil((saved) => openTasksIn(saved).length === 0);
+
+    expect(stopped.turns[0]?.end?.reason).toBe("completed");
+    await expect.poll(() => tasksDockIn(window).query()).toBeNull();
+    await expect
+      .poll(() => rowsOnTheCard(all, "Check the folder")[0])
+      .toEqual(["BackgroundTask", "Watch the build", "interrupted"]);
+  });
+});
+
 describe("the list of background tasks, with each kind", () => {
   it("shows a subagent, a watch and a workflow run each with its icon and words, and Stop stops each", async () => {
     const { all, playUntil, window } = await sessionInWindow({ recording: eachKindStopped });

@@ -1,5 +1,5 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { HarnessReport } from "@dm-bench/core/host";
+import type { HarnessReport, SubagentOfItem } from "@dm-bench/core/host";
 import { BackgroundTask } from "@dm-bench/core/shapes";
 import type { BackgroundTaskKind, ItemClosing, SessionItemId } from "@dm-bench/core/shapes";
 import { DateTime, Option, Schema } from "effect";
@@ -18,6 +18,7 @@ const TaskStarted = Schema.Struct({
   task_type: Schema.optional(Schema.String),
   prompt: Schema.optional(Schema.String),
   ambient: Schema.optional(Schema.Boolean),
+  parent_task_id: Schema.optional(Schema.String),
 });
 const TaskUpdated = Schema.Struct({
   subtype: Schema.Literal("task_updated"),
@@ -67,6 +68,8 @@ interface SeenTask {
   readonly id: SessionItemId;
   /** Whether it runs in the background, where it was started or moved to. */
   background: boolean;
+  /** The subagent that started it, or null when the main agent did. */
+  readonly owner: SubagentOfItem | null;
   content: BackgroundTask;
 }
 
@@ -87,6 +90,12 @@ const closingOf = (status: typeof TaskNotification.Type.status): ItemClosing => 
 const backgroundFromStart = (kind: BackgroundTaskKind, told: boolean | undefined): boolean =>
   kind === "watch" || kind === "workflowRun" || told === true;
 
+// Claude Code starts no Turn of its own for the end of a subagent's command or watch, which it tells
+// that subagent, and does for a subagent's subagent whose owner was stopped
+// (`subagents-background-command.jsonl`, `subagents-tasks-of-each-kind.jsonl`; #120).
+const isToldToItsSubagent = ({ content, owner }: SeenTask): boolean =>
+  owner !== null && (content.kind === "command" || content.kind === "watch");
+
 const changed = (
   task: BackgroundTask,
   change: Pick<BackgroundTask, "activity" | "endLine" | "ranForMillis">,
@@ -105,6 +114,7 @@ export class BackgroundTasks {
   readonly #now: () => number;
   readonly #seen = new Map<string, SeenTask>();
   readonly #runs = new Map<string, SessionItemId>();
+  readonly #callsOfSubagents = new Map<string, string>();
   readonly #ambient = new Set<string>();
   #live: ReadonlySet<string> = new Set();
   readonly #notifiedWhileLive = new Set<string>();
@@ -163,10 +173,12 @@ export class BackgroundTasks {
       this.#ambient.has(message.task_id) ||
       call === undefined ||
       starter === null ||
-      kind === null ||
-      call.subagent !== null
+      kind === null
     ) {
       return [];
+    }
+    if (kind === "subagent" && message.tool_use_id !== undefined) {
+      this.#callsOfSubagents.set(message.task_id, message.tool_use_id);
     }
     const id = taskItemId(conversation, message.task_id);
     if (message.run_id !== undefined) {
@@ -175,6 +187,7 @@ export class BackgroundTasks {
     this.#seen.set(message.task_id, {
       id,
       background: backgroundFromStart(kind, message.is_backgrounded),
+      owner: this.#subagentNamed(message.parent_task_id, conversation) ?? call.subagent,
       content: new BackgroundTask({
         kind,
         title: message.description,
@@ -190,6 +203,11 @@ export class BackgroundTasks {
       }),
     });
     return this.#reported(message.task_id, null);
+  }
+
+  #subagentNamed(taskId: string | undefined, conversation: string): SubagentOfItem | null {
+    const call = taskId === undefined ? undefined : this.#callsOfSubagents.get(taskId);
+    return call === undefined ? null : this.#toolCalls.subagentOf(call, conversation);
   }
 
   #updated(message: typeof TaskUpdated.Type): ReadonlyArray<HarnessReport> {
@@ -234,7 +252,7 @@ export class BackgroundTasks {
     });
     const reports = this.#reported(message.task_id, closingOf(message.status));
     this.#seen.delete(message.task_id);
-    if (reports.length > 0) {
+    if (reports.length > 0 && !isToldToItsSubagent(seen)) {
       this.#endedSinceTurnBegan.push(seen.id);
     }
     return reports;
@@ -243,7 +261,7 @@ export class BackgroundTasks {
   #reported(taskId: string, closing: ItemClosing | null): ReadonlyArray<HarnessReport> {
     const seen = this.#seen.get(taskId);
     return seen?.background === true
-      ? [itemReported(seen.id, taskId, null, seen.content, closing)]
+      ? [itemReported(seen.id, taskId, seen.owner, seen.content, closing)]
       : [];
   }
 

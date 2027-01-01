@@ -1507,6 +1507,39 @@ describe("the Window's states, in Light and Dark", () => {
     await shoot(opened, "background-tasks-of-each-kind-open");
   });
 
+  it("a command a subagent left running: its row in the list beside the others, and its card inside the subagent's card, running and once it was stopped", async () => {
+    const recording = "subagent-stopped-with-its-command";
+    const { host, id, opened } = await oneSession(recording, "Find the flaky tests");
+    const { picks } = await commands.recordedSettings(recording);
+    await untilDeclared(host, id);
+    await askHost(host, (client) => client.ChangeSessionSettings({ sessionId: id, picks }));
+    await sendTo(host, id, await commands.recordedMessage(recording));
+    await playUntil(host, id, (saved) => turnEnded(saved) && openTasks(saved).length === 3);
+    const subagentsCard = opened.window
+      .getByRole("region", { name: text("session.items") })
+      .getByRole("button", { name: /^Find the flaky tests/u });
+    await subagentsCard.click();
+    await expect
+      .element(opened.window.getByRole("button", { name: /^Run the tests in watch mode/u }))
+      .toBeVisible();
+    const dock = opened.window.getByRole("region", { name: text("session.backgroundTasks") });
+    const line = dock.getByRole("button").first();
+    await line.click();
+    await expect.element(line).toHaveAttribute("aria-expanded", "true");
+    await userEvent.unhover(line);
+    await shoot(opened, "subagents-background-command-running");
+    await dock
+      .getByRole("button", {
+        name: text("session.backgroundTasks.stopTask", { task: "Find the flaky tests" }),
+      })
+      .click();
+    await playUntil(host, id, (saved) => openTasks(saved).length === 1 && turnEnded(saved));
+    await expect
+      .element(opened.window.getByText(text("session.task.stopped"), { exact: true }).nth(1))
+      .toBeVisible();
+    await shoot(opened, "subagents-background-command-stopped");
+  });
+
   it("a watch and a workflow run that ended, each with the Turn after it", async () => {
     const watching = "background-watch-and-commands";
     const watched = await oneSession(watching, "Two sleeps and a watch");

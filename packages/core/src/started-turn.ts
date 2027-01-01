@@ -72,9 +72,9 @@ interface AnswerToSave {
 export interface StartedTurn {
   readonly id: TurnId;
   /**
-   * Saves a report of the Turn. Its end closes what `RecordedItems.closeAtTheEnd` says, no Background
-   * Task's; a failed one holds the queue. A task's end closes its subagent's open items, its requests not
-   * where `requestsStay`. Another conversation than its own starts a new one, for later Turns too.
+   * Saves a report of the Turn. Its end closes what `RecordedItems.closeAtTheEnd` says; a failed one holds
+   * the queue. A task's end closes its subagent's items, requests not where `requestsStay`. Neither closes
+   * another Background Task. Another conversation than its own starts a new one, for later Turns too.
    */
   readonly take: (report: TurnReport, requestsStay?: boolean) => Effect.Effect<void>;
   /** Saves what changed of the Turn and its Session Items since the last save. */

@@ -32,12 +32,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   openTaskOf,
+  openTasksOf,
   shownSession,
   turnRunning,
   unansweredFromNow,
   waitingRequests,
 } from "./shown-session.ts";
-import type { PendingMessage } from "./shown-session.ts";
+import type { PendingMessage, WorkRow } from "./shown-session.ts";
 
 const turnId = TurnId.make("a-turn");
 const turn = (ended: boolean) =>
@@ -779,6 +780,81 @@ describe("the answer of a Turn that has ended", () => {
       kept: [],
       answer: [],
     });
+  });
+});
+
+const rowIds = (rows: ReadonlyArray<WorkRow> | undefined) => rows?.map((row) => row.item.id);
+const shownTurnOf = (ended: boolean, items: ReadonlyArray<SessionItem>) => {
+  const [, shown] = shownSession(
+    { queue: emptyQueue, newestChange: 7, items, turns: [turn(ended)] },
+    [],
+  );
+  return shown?._tag === "Turn" ? shown : undefined;
+};
+
+describe("a Background Task a subagent started", () => {
+  const ofTheSubagent = new ItemSubagent({ id: SessionItemId.make("the-agent"), parent: null });
+  const call = item(
+    "the-bash",
+    4,
+    new ToolCall({ tool: "Bash", asked: "sleep 8", result: "", refused: false }),
+    ofTheSubagent,
+  );
+  const read = item(
+    "the-read",
+    5,
+    new ToolCall({ tool: "Read", asked: "notes.txt", result: "", refused: false }),
+    ofTheSubagent,
+  );
+  const unowned = startedTask(null);
+  const task = new SessionItem({
+    id: unowned.id,
+    rawId: unowned.rawId,
+    turnId,
+    closing: null,
+    position: 6,
+    subagent: ofTheSubagent,
+    content: unowned.content,
+  });
+  it("stands on the card of the background subagent that started it, in the place of its tool call, while the Turn runs and once it ended", () => {
+    const items = [message, agent, backgroundSubagent("completed"), answer, call, read, task];
+    const running = shownTurnOf(false, items);
+    const ended = shownTurnOf(true, items);
+
+    expect(rowIds(running?.work)).toEqual(["the-subagent-task", "the-answer"]);
+    expect(rowIds(running?.work[0]?.subagent)).toEqual(["the-task", "the-read"]);
+    expect(rowIds(ended?.work)).toEqual([]);
+    expect(ended?.kept.map((kept) => kept.item.id)).toEqual(["the-subagent-task"]);
+    expect(rowIds(ended?.kept[0]?.rows)).toEqual(["the-task", "the-read"]);
+  });
+
+  it("stands under the tool call of the subagent the Turn waited for, and folds with it", () => {
+    const ended = shownTurnOf(true, [message, agent, call, read, answer, task]);
+
+    expect(rowIds(ended?.work)).toEqual(["the-agent"]);
+    expect(rowIds(ended?.work[0]?.subagent)).toEqual(["the-task", "the-read"]);
+    expect(ended?.kept).toEqual([]);
+  });
+
+  it("stays in sight by itself where the Session does not show its subagent", () => {
+    const ended = shownTurnOf(true, [message, answer, task]);
+
+    expect(rowIds(ended?.work)).toEqual([]);
+    expect(ended?.kept.map((kept) => kept.item.id)).toEqual(["the-task"]);
+  });
+
+  it("is among the open tasks beside the others, in the order they started", () => {
+    const record = {
+      queue: emptyQueue,
+      newestChange: 7,
+      items: [message, agent, backgroundSubagent(null), call, task],
+      turns: [turn(true)],
+    };
+
+    expect(openTasksOf(record).map((open) => open.item.id)).toEqual([
+      "the-subagent-task",
+      "the-task",
+    ]);
   });
 });
 

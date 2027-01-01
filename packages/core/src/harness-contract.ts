@@ -258,7 +258,10 @@ export interface ItemReported {
   /** The id the Harness Adapter computed for it. */
   readonly id: SessionItemId;
   readonly rawId: string | null;
-  /** The subagent that made it, or null when the Harness's main agent did. */
+  /**
+   * The subagent that made it, or null when the Harness's main agent did. A Background Task a subagent
+   * started is saved in the Turn of that subagent's own task, and its end closes it, not the subagent's.
+   */
   readonly subagent: SubagentOfItem | null;
   readonly content: ItemContent;
   /** How it closed, or null while it is open. */

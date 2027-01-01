@@ -79,7 +79,10 @@ export interface ShownTurn {
    * the todo list that follow each other with nothing between them are one row, the last.
    */
   readonly work: ReadonlyArray<WorkRow>;
-  /** Once the Turn has ended, what stays in sight when its work folds, in the order it happened. */
+  /**
+   * Once the Turn has ended, what stays in sight when its work folds, in the order it happened. A
+   * Background Task a subagent started is among that subagent's rows instead.
+   */
   readonly kept: ReadonlyArray<KeptItem>;
   /**
    * Once the Turn has ended, the main agent's last answer text with those directly before it,
@@ -262,6 +265,9 @@ const shownTurn = (
     (item) => (!isTodoList(item) || runs.has(item.id)) && !(ended && isBlankText(item)),
   );
   const answer = ended ? answerOf(shown) : [];
+  const starters = new Set<string>(shown.map(subagentStartedBy));
+  const standsWithItsSubagent = ({ subagent }: SessionItem) =>
+    subagent !== null && starters.has(subagent.id);
   const stays = ended
     ? shown.filter(
         (item) =>
@@ -269,7 +275,7 @@ const shownTurn = (
           item.content._tag === "Compaction" ||
           item.content._tag === "AnswerUnconfirmed" ||
           isDecision(item) ||
-          isTask(item),
+          (isTask(item) && !standsWithItsSubagent(item)),
       )
     : [];
   const work = shown.filter(

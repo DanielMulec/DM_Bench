@@ -13,13 +13,7 @@ import { Snapshots } from "./snapshots.ts";
 import type { ConversationWrite, ItemWrite } from "./session-records/changes.ts";
 import type { MessageTaking, StartedTurn, TurnEnding, TurnToRecord } from "./started-turn.ts";
 import { HarnessStarted, TurnSnapshots } from "./shapes.ts";
-import {
-  isAnsweredRequest,
-  isOpenRequest,
-  isTaskOrItsWork,
-  isWorkOfSubagentStartedBy,
-  toolCallOfTask,
-} from "./turn-items.ts";
+import { isAnsweredRequest, isOpenRequest, isTaskOrItsWork, toolCallOfTask } from "./turn-items.ts";
 import { conversationTold } from "./turn-conversation.ts";
 import { endOnceHeldUp, failedUnexplained, followingItsEnd } from "./turn-endings.ts";
 import { usageOfBothEnds } from "./turn-usage.ts";
@@ -162,13 +156,11 @@ export const startTurn = Effect.fnUntraced(function* (run: TurnToRecord) {
     saving.withPermit(
       Effect.uninterruptible(
         Effect.suspend(() => {
-          const call = toolCallOfTask(task);
-          const ended = new Set(call === null ? [] : [call]);
+          items.change({ ...task, closing: null });
+          const endsWithIt = isTaskOrItsWork(items.byId, new Set([task.id]));
           items.close(
             "interrupted",
-            (open) =>
-              isWorkOfSubagentStartedBy(ended, open, items.byId) &&
-              !(requestsStay && isOpenRequest(open)),
+            (open) => endsWithIt(open) && !(requestsStay && isOpenRequest(open)),
           );
           items.change(task);
           return saveChanged;

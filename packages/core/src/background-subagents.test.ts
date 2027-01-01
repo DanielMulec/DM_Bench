@@ -33,6 +33,8 @@ const task = SessionItemId.make("the-subagent-task");
 const subagentsCall = SessionItemId.make("the-subagents-write");
 const subagentsRequest = SessionItemId.make("the-subagents-request");
 const ofTheSubagent = { id: agentCall, parent: null };
+const subagentsCommand = SessionItemId.make("the-subagents-command");
+const subagentsWatch = SessionItemId.make("the-subagents-watch");
 
 const item = (
   id: SessionItemId,
@@ -84,7 +86,35 @@ const request = (answered: boolean) =>
     ofTheSubagent,
   );
 
-type Control = "works" | "asks" | "ends" | "holdsTheStop" | "stopEnds";
+const taskOfTheSubagent = (
+  id: SessionItemId,
+  kind: "command" | "watch",
+  closing: ItemClosing | null,
+) =>
+  item(
+    id,
+    new BackgroundTask({
+      kind,
+      title: "Left running",
+      asked: "sleep 300",
+      toolCall: SessionItemId.make(`the-call-of-${id}`),
+      activity: null,
+      endLine: null,
+      ranForMillis: null,
+      startedAt: null,
+    }),
+    closing,
+    ofTheSubagent,
+  );
+
+type Control =
+  | "leavesTwoRunning"
+  | "watchEnds"
+  | "works"
+  | "asks"
+  | "ends"
+  | "holdsTheStop"
+  | "stopEnds";
 
 const harnessWithASubagent = Effect.fnUntraced(function* () {
   const noted: Array<string> = [];
@@ -92,6 +122,13 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
   let stopHeld = false;
   const onControl = (happened: Control): ReadonlyArray<HarnessReport> => {
     switch (happened) {
+      case "leavesTwoRunning":
+        return [
+          taskOfTheSubagent(subagentsCommand, "command", null),
+          taskOfTheSubagent(subagentsWatch, "watch", null),
+        ];
+      case "watchEnds":
+        return [taskOfTheSubagent(subagentsWatch, "watch", "completed")];
       case "works":
         return [write(null)];
       case "asks":
@@ -118,7 +155,9 @@ const harnessWithASubagent = Effect.fnUntraced(function* () {
       case "AnswerRequest":
         return [request(true), write("completed")];
       case "StopTask":
-        return [subagentTask("interrupted"), { _tag: "StreamHeld", held: false }];
+        return input.task === subagentsCommand
+          ? [taskOfTheSubagent(subagentsCommand, "command", "interrupted")]
+          : [subagentTask("interrupted"), { _tag: "StreamHeld", held: false }];
       default:
         return [];
     }
@@ -322,6 +361,49 @@ describe("a subagent in the background behind the Host's connection", () => {
 
         assert.strictEqual(itemOf(whole, subagentsRequest)?.closing, "interrupted");
         assert.strictEqual(itemOf(whole, subagentsCall)?.closing, "interrupted");
+        assert.isNull(whole.turns[1]?.end ?? null);
+        assert.deepStrictEqual(
+          harness.noted.filter((input) => input.startsWith("Stop")),
+          ["StopTask"],
+        );
+      }),
+  );
+
+  it.effect(
+    "the tasks it starts while a later Turn runs are saved in the Turn that started it, stay open when it ends, and close each at its own end or Stop",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* harnessWithASubagent();
+        const { client, first, sessionId } = yield* withASecondTurnRunning(harness);
+        const closings = (whole: WholeSession) =>
+          [task, subagentsCommand, subagentsWatch].map((id) => itemOf(whole, id)?.closing);
+        yield* Queue.offer(harness.control, "works");
+        yield* Queue.offer(harness.control, "leavesTwoRunning");
+        yield* Queue.offer(harness.control, "ends");
+        const outlived = yield* untilWhole(
+          client,
+          sessionId,
+          (whole) => itemOf(whole, task)?.closing === "completed",
+        );
+        yield* Queue.offer(harness.control, "watchEnds");
+        const watchOver = yield* untilWhole(
+          client,
+          sessionId,
+          (whole) => itemOf(whole, subagentsWatch)?.closing === "completed",
+        );
+        yield* client.StopBackgroundTask({ sessionId, itemId: subagentsCommand });
+        const whole = yield* untilWhole(
+          client,
+          sessionId,
+          (now) => itemOf(now, subagentsCommand)?.closing === "interrupted",
+        );
+
+        assert.strictEqual(itemOf(outlived, subagentsCommand)?.turnId, first);
+        assert.strictEqual(itemOf(outlived, subagentsCommand)?.subagent?.id, agentCall);
+        assert.strictEqual(itemOf(outlived, subagentsCall)?.closing, "interrupted");
+        assert.deepStrictEqual(closings(outlived), ["completed", null, null]);
+        assert.deepStrictEqual(closings(watchOver), ["completed", null, "completed"]);
+        assert.deepStrictEqual(closings(whole), ["completed", "interrupted", "completed"]);
         assert.isNull(whole.turns[1]?.end ?? null);
         assert.deepStrictEqual(
           harness.noted.filter((input) => input.startsWith("Stop")),
