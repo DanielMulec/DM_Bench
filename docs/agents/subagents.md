@@ -11,13 +11,13 @@ A goal you hand to a subagent stays yours until its result is delivered and chec
 - **Building DM Bench:** the `worker` agent, with thinking chosen by the task's complexity up to `xhigh`.
 - **Research, probes and experiments:** the `research-worker`, `scout` and `researcher` agents, on `anthropic/claude-sonnet-5-5` or `anthropic/claude-sonnet-5-6` at up to `xhigh` thinking. Escalate to `anthropic/claude-opus-5-5` or `anthropic/claude-opus-5-6` at up to `high` when Sonnet at `xhigh` falls short. Change model for a problem the model causes.
 - **Claude children run on Sonnet 5.5, Sonnet 5.6, Opus 5.5 or Opus 5.6:** also where a skill names another Claude model, and on the `claude-code` adapter. There, name the bare id on the launch: `claude-sonnet-5-5`, `claude-sonnet-5-6`, `claude-opus-5-5` or `claude-opus-5-6`; an adapter launch on a 5.6 id is not run. `subagents.modelScope` in `.pi/settings.json` rejects a launch on any model outside its list.
-- **Code review:** every sub-agent the `code-review` skill spawns is a `reviewer`, also when `/implement` or `/implement-spec` invokes the skill. `.pi/settings.json` pins it to `openai/gpt-6.2-sol` at `medium`. What it reads and how its report is saved: "A review round's files" below.
+- **Code review:** every sub-agent the `code-review` skill spawns is a `reviewer`, also when `/implement` or `/implement-spec` invokes the skill. `.pi/settings.json` sets `reviewer` to `openai/gpt-6.2-sol` at `medium`, and a review launch stays on it. What it reads and how its report is saved: "A review round's files" below.
 - **Spec parity review:** the `spec-parity-reviewer` agent; `docs/agents/reference-parity.md` has who launches it, when and with what.
 
 ## Briefs
 
-- **A Claude child, or a Fable 5.2 session in another pane:** read `docs/agents/briefs.md` before writing its brief or picking its thinking level. When it stops early, asks too much, adds what nobody asked for, skips its checks or is refused, `docs/agents/claude-fixes.md` has the remedies shared by every model and a section of Anthropic's tested texts for its model.
-- **A DeepSeek child:** DeepSeek publishes no prompt-writing guide for DeepSeek-V4.1-Flash; read `docs/agents/deepseek-prompting.md` before writing its brief or picking its thinking level.
+- **Any child, or a Fable 5.2 session in another pane:** read `docs/agents/briefs.md` before writing its brief or picking its thinking level. When a Claude child or such a session stops early, asks too much, adds what nobody asked for, skips its checks or is refused, `docs/agents/claude-fixes.md` has the remedies shared by every model and a section of Anthropic's tested texts for its model.
+- **A DeepSeek child:** read `docs/agents/deepseek-prompting.md` before writing its brief or picking its thinking level.
 
 ## Stay available to Daniel
 
@@ -79,7 +79,8 @@ Stopping or interrupting a child that runs in a managed worktree ends its conver
 Daniel's Mac is a fanless MacBook Air M4 with ten cores, four fast and six efficient. It slows itself down when hot, and sustained heat ages the battery. A child's model runs remotely; the local load is the commands it starts.
 
 - **Children at once**: up to six while they read and research, at most two while they build, test or run apps.
-- **`pnpm test`, `pnpm check` and `pnpm shots`** take their turn by themselves: `scripts/solo.ts` runs one at a time across every checkout on this Mac and caps the test workers. While one waits, it prints the id of the process that holds the lock, that process's worktree and how long it has held it. They take `timeout` alone, which counts the wait too, and never `taskpolicy -b`: under it the browser journeys and Host tests miss their time limits and fail falsely.
+- **`pnpm test`, `pnpm shots` and the test phase of `pnpm check`** take their turn by themselves: `scripts/solo.ts` runs one at a time across every checkout on this Mac and caps the test workers. The static and unused checks of `pnpm check` run unlocked. While one waits, it prints the id of the process that holds the lock, that process's folder where it can be read, and how long the lock has been held.
+- **Every test run**, these three and any other, takes `timeout` alone, which counts a wait for the lock too, and never `taskpolicy -b`: under it the browser journeys and Host tests miss their time limits and fail falsely.
 - **Other heavy commands** (builds, searches over large files) run as `taskpolicy -b timeout <seconds> <command>` when nobody is waiting on the result. `taskpolicy -b` keeps the work on the efficient cores, and the time limit ends a runaway.
 - **Each babysit check reads the machine**: the last line of `scripts/babysit.sh`. One process at 100% CPU is one core of ten, so a load of 8 means 80% of the machine.
 - **Back off** when the 5-minute load stays above 8 across two checks, or the check reports a thermal or performance warning: find the busiest process, cancel a runaway command, and launch nothing new until the load is back under 8.

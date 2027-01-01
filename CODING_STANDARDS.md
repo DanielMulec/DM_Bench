@@ -19,7 +19,7 @@ Judgement calls for review. Anything mechanical belongs in a lint rule, an impor
 
 ## Notices
 
-- An alert or failure notice clears as soon as its cause is no longer true (Turn ended, setting fits, connection restored, or Session Record reflects the request). Every new notice or Client Request includes a test for what clears it.
+- An alert or failure notice clears as soon as its cause is no longer true (Turn ended, setting fits, connection restored, or Session Record reflects the request). Every new notice (or Client Request that shows one) includes a test for what clears it.
 
 ## Whose words
 

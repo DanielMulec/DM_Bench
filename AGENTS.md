@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues for `DanielMulec/DM_Bench`, via the `gh` CLI. See `docs/agents/issue-tracker.md`. Save an issue or a spec to a file before reading it, and read the file to the end: `bash` keeps only the last 50 KB of what a command prints.
+Issues live in GitHub Issues for `DanielMulec/DM_Bench`, via the `gh` CLI. See `docs/agents/issue-tracker.md`, and save an issue or a spec to a file before reading it, as **Read an issue** there has it.
 
 ### Triage labels
 
@@ -42,7 +42,7 @@ Where T3 Code or Orca shows how a thing is done, DM Bench does it that way, and 
 
 `references/` is the gitignored, local-only home for material we keep needing: shallow clones of public code (the apps T3 Code and Orca, the harnesses' own repos and SDKs) and dated copies of vendor pages under `references/snapshots/<date>/`. `ls references/` lists it, and `.ignore` keeps it searchable: `ffgrep`, `fffind` and `rg` cover it. Move anything worth keeping from a scratch folder here: macOS empties `/tmp`. Read one when a decision turns on how it solves a problem or what a harness accepts, and write the solution fresh for DM Bench (ADR 0001). They exist only in the main checkout, so from a worktree reach them through the main checkout's path.
 
-Installed Effect source: `packages/core/node_modules/effect/src`.
+To check Effect's behaviour against the installed version, read its source: `packages/core/node_modules/effect/src`.
 
 ## Session start
 
