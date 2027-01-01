@@ -26,9 +26,14 @@ afterEach(() => {
 
 export const childTimeoutMillis = 120_000;
 
+export const throwawayFolder = (): string => {
+  const folder = mkdtempSync(join(tmpdir(), "dm-bench-checks-"));
+  copies.push(folder);
+  return folder;
+};
+
 const filesOfWorkingTree = (): string => {
-  const copy = mkdtempSync(join(tmpdir(), "dm-bench-checks-"));
-  copies.push(copy);
+  const copy = throwawayFolder();
   const files = execFileSync(
     "git",
     ["ls-files", "--cached", "--others", "--exclude-standard", "-z"],
@@ -122,6 +127,21 @@ export const runCheck = (folder: string, script: string) => {
     timeout: childTimeoutMillis,
   });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
+};
+
+/** Runs one of this checkout's own executable scripts, without the Pi session that runs the tests. */
+export const runScript = (
+  script: string,
+  args: ReadonlyArray<string>,
+  { cwd = repo, session }: { readonly cwd?: string; readonly session?: string } = {},
+) => {
+  const run = spawnSync(join(repo, "scripts", script), args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, PI_SESSION_FILE: session },
+    timeout: childTimeoutMillis,
+  });
+  return { status: run.status, stdout: run.stdout, stderr: run.stderr };
 };
 
 export const unusedCheck = (copy: string) => {

@@ -51,6 +51,16 @@ Stopping or interrupting a child that runs in a managed worktree ends its conver
 - Relaunch from the kept branch with `options.baseRef: "refs/heads/<kept branch>"`.
 - Have every child create its output file and commit it in its first minutes, then commit after each settled section.
 
+## A review round's files
+
+The `reviewer` agent has no shell, so it reads the change from files and its reports are files too. `scripts/review-round.py` makes both; `--help` lists its options.
+
+- **Before the launch**: `scripts/review-round.py prepare --out <folder> --base main --ticket <number>` writes the diff, the commits and the ticket, and prints their paths for the briefs. `--scope-file <file>` stands in for a ticket, and `--smells <file>` adds the list of smells.
+- **After both have finished**: `scripts/review-round.py save --out <report> --run-id <id> --run-id <id>` joins their reports word for word.
+- **Where Pi keeps a report**: `~/.pi/agent/sessions/<checkout>/subagent-artifacts/<run-id>_reviewer_output.md`, where `<checkout>` is the launching session's folder, the one that holds `$PI_SESSION_FILE`. Other agents' reports are there under their own names.
+
+`scripts/context-size.py` prints how many tokens your own context holds, for a report that asks for it.
+
 ## Go easy on the machine
 
 Daniel's Mac is a fanless MacBook Air M4 with ten cores, four fast and six efficient. It slows itself down when hot, and sustained heat ages the battery. A child's model runs remotely; the local load is the commands it starts.

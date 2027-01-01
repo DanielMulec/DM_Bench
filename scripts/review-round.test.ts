@@ -1,0 +1,219 @@
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vite-plus/test";
+
+import { git, plant, runScript, throwawayFolder } from "./test-support/working-tree-copies.ts";
+
+const round = (args: ReadonlyArray<string>, options: Parameters<typeof runScript>[2] = {}) =>
+  runScript("review-round.py", args, options);
+
+const committed = (folder: string, files: Record<string, string>, message: string) => {
+  plant(folder, files);
+  git(folder, ["add", "--all"]);
+  const run = git(folder, [
+    "-c",
+    "user.name=Check",
+    "-c",
+    "user.email=check@example.invalid",
+    "commit",
+    "--quiet",
+    "--message",
+    message,
+  ]);
+  expect(run.status, run.stderr).toBe(0);
+};
+
+/** A branch `work` with one commit of its own, and `main`, which went on after the branch left it. */
+const repositoryWithABranch = () => {
+  const folder = throwawayFolder();
+  git(folder, ["init", "--quiet", "--initial-branch=main"]);
+  committed(folder, { "a.txt": "one\n" }, "Start");
+  git(folder, ["checkout", "--quiet", "-b", "work"]);
+  committed(folder, { "a.txt": "zwei – 二\n" }, "Change it\n\nFor a reason.");
+  git(folder, ["checkout", "--quiet", "main"]);
+  committed(folder, { "b.txt": "elsewhere\n" }, "Go on");
+  git(folder, ["checkout", "--quiet", "work"]);
+  return folder;
+};
+
+describe("preparing a review round", () => {
+  it("writes what the branch changed, its commits, the scope and the smells, and names each file", () => {
+    const cwd = repositoryWithABranch();
+    const notes = throwawayFolder();
+    const scope = "# Scope\n\nÄ long line – 二\r\nno end of line";
+    plant(notes, { "brief.md": scope, "list.txt": "Mysterious Name\n" });
+    const out = join(throwawayFolder(), "round", "1");
+
+    const run = round(
+      [
+        "prepare",
+        "--out",
+        out,
+        "--base",
+        "main",
+        "--scope-file",
+        join(notes, "brief.md"),
+        "--smells",
+        join(notes, "list.txt"),
+      ],
+      { cwd },
+    );
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(readdirSync(out).toSorted()).toEqual([
+      "commits.txt",
+      "diff.patch",
+      "smells.txt",
+      "ticket.md",
+    ]);
+    const diff = readFileSync(join(out, "diff.patch"), "utf8");
+    expect(diff).toContain("-one\n+zwei – 二\n");
+    expect(diff).not.toContain("b.txt");
+    const commits = readFileSync(join(out, "commits.txt"), "utf8");
+    expect(commits).toMatch(/Change it\n\s+\n\s+For a reason\.\n\n a\.txt \| 2 \+-\n/u);
+    expect(commits).not.toContain("Go on");
+    expect(readFileSync(join(out, "ticket.md"), "utf8")).toBe(scope);
+    expect(readFileSync(join(out, "smells.txt"), "utf8")).toBe("Mysterious Name\n");
+    expect(run.stdout).toContain(`/ticket.md (${Buffer.byteLength(scope)} bytes)\n`);
+    expect(run.stdout.trim().split("\n")).toHaveLength(4);
+  });
+
+  it("refuses a branch without a change, unless told to take it", () => {
+    const cwd = repositoryWithABranch();
+    const out = join(throwawayFolder(), "round");
+    const args = ["prepare", "--out", out, "--base", "work"];
+
+    const refused = round(args, { cwd });
+
+    expect(refused.stderr).toContain("HEAD changes nothing since it left work");
+    expect(refused.status).toBe(1);
+    expect(existsSync(out)).toBe(false);
+    expect(round([...args, "--allow-empty"], { cwd }).status).toBe(0);
+    expect(readFileSync(join(out, "diff.patch"), "utf8")).toBe("");
+  });
+
+  it("writes nothing where a ref, or a file it is to copy, is not there or is empty", () => {
+    const cwd = repositoryWithABranch();
+    const notes = throwawayFolder();
+    plant(notes, { "empty.md": "\n" });
+    const out = join(throwawayFolder(), "round");
+
+    for (const [args, told] of [
+      [["--base", "nowhere"], "nowhere"],
+      [["--base", "main", "--head", "nowhere"], "nowhere"],
+      [["--base", "--output=x"], "--base"],
+      [["--base", "main", "--ticket-file", join(notes, "none.md")], "none.md"],
+      [["--base", "main", "--smells", join(notes, "empty.md")], "empty.md is empty"],
+    ] as const) {
+      const run = round(["prepare", "--out", out, ...args], { cwd });
+
+      expect(run.stderr).toContain(told);
+      expect(run.status).not.toBe(0);
+      expect(existsSync(out)).toBe(false);
+    }
+  });
+});
+
+const standards = "## Review\n\n- Finding: `a  b`, „so“ – 二\n\n\tindented\r\nno end of line";
+const spec = "## Review\n\nNo issues found.\n";
+
+/** A session's folder, whose reports were written in the order given. */
+const sessionWith = (reports: ReadonlyArray<readonly [file: string, content: string]>) => {
+  const session = throwawayFolder();
+  const artifacts = join(session, "subagent-artifacts");
+  mkdirSync(artifacts);
+  for (const [at, [file, content]] of reports.entries()) {
+    writeFileSync(join(artifacts, file), content);
+    utimesSync(join(artifacts, file), 1000 + at, 1000 + at);
+  }
+  return { artifacts, out: join(session, "reports", "r1.md"), session };
+};
+
+const threeRuns = () =>
+  sessionWith([
+    ["cc-3_reviewer_output.md", "An earlier round.\n"],
+    ["bb-2_reviewer_output.md", standards],
+    ["aa-1_reviewer_0_output.md", spec],
+    ["dd-4_worker_output.md", "Not a review.\n"],
+    ["dd-4_spec-parity-reviewer_output.md", "Not one of them.\n"],
+    ["bb-2_reviewer_input.md", "The brief.\n"],
+  ]);
+
+describe("saving the reports of a review round", () => {
+  it("joins the newest two word for word, found beside the running session", () => {
+    const { artifacts, out, session } = threeRuns();
+
+    const run = round(["save", "--out", out], { session: join(session, "now.jsonl") });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe(
+      `# Review reports\n\n## bb-2_reviewer_output.md\n\n${standards}\n\n## aa-1_reviewer_0_output.md\n\n${spec}`,
+    );
+    expect(run.stdout).toContain(join(artifacts, "bb-2_reviewer_output.md"));
+    expect(run.stdout).toContain(out);
+    expect(readdirSync(join(session, "reports"))).toEqual(["r1.md"]);
+  });
+
+  it("joins the runs named, in the order they are named", () => {
+    const { artifacts, out, session } = threeRuns();
+
+    const run = round([
+      "save",
+      "--out",
+      out,
+      "--artifacts-dir",
+      artifacts,
+      "--title",
+      "Round 1",
+      "--run-id",
+      "aa-1",
+      "--run-id",
+      "cc",
+    ]);
+    const headings = readFileSync(out, "utf8").match(/^# .*|^## .*_output\.md$/gmu);
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(headings).toEqual([
+      "# Round 1",
+      "## aa-1_reviewer_0_output.md",
+      "## cc-3_reviewer_output.md",
+    ]);
+    expect(round(["save", "--out", out, "--session-dir", session, "--latest", "1"]).status).toBe(0);
+    expect(readFileSync(out, "utf8")).toBe(
+      `# Review reports\n\n## aa-1_reviewer_0_output.md\n\n${spec}`,
+    );
+  });
+
+  it("keeps the file it has where a report is missing, empty or not the only one meant", () => {
+    const { artifacts, out } = sessionWith([
+      ["ab-1_reviewer_output.md", spec],
+      ["ab-2_reviewer_output.md", "\n"],
+    ]);
+    mkdirSync(join(out, ".."));
+    writeFileSync(out, "The round before.\n");
+    const nowhere = throwawayFolder();
+
+    for (const [args, told] of [
+      [["--artifacts-dir", artifacts, "--run-id", "ab-1", "--run-id", "zz"], "0 reviewer reports"],
+      [["--artifacts-dir", artifacts, "--run-id", "ab"], "- ab-2_reviewer_output.md"],
+      [["--artifacts-dir", artifacts, "--run-id", "ab-2"], "ab-2_reviewer_output.md is empty"],
+      [["--artifacts-dir", artifacts, "--latest", "3"], "2 reviewer reports"],
+      [["--artifacts-dir", nowhere, "--latest", "1"], "0 reviewer reports"],
+      [["--session-dir", nowhere], "no folder"],
+      [[], "PI_SESSION_FILE is not set"],
+    ] as const) {
+      const run = round(["save", "--out", out, ...args]);
+
+      expect(run.stderr).toContain(told);
+      expect(run.status).toBe(1);
+      expect(readFileSync(out, "utf8")).toBe("The round before.\n");
+    }
+  });
+});
