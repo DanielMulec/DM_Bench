@@ -293,6 +293,7 @@ export default defineConfig({
         test: {
           ...workers,
           name: "browser",
+          testTimeout: (process.env["CI"] ?? "") === "" ? 15_000 : 60_000,
           include: ["src/**/*.browser.test.ts"],
           globalSetup: [buildBeforeJourneys],
           // Vitest 5.1.2 applies this limit to `expect.poll` alone, not to `expect.element`.

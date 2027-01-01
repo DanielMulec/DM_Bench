@@ -18,6 +18,7 @@ import {
   hostOfItsOwn,
   newSession,
   notRead,
+  requestsAskedOn,
   send,
   takenInSilence,
   throwawayDataFolder,
@@ -46,13 +47,26 @@ export const hostNow = (
 export const isConfirmed = (dataFolder: string, id: SessionItemId) => () =>
   knownOf(dataFolder, id) === "confirmed";
 
+export const openRequestsIn = (dataFolder: string, sessionId: SessionId) =>
+  inDatabase(dataFolder, (db) =>
+    db
+      .prepare(
+        `SELECT id FROM session_items
+         WHERE session_id = ? AND kind = 'HarnessRequest' AND closing IS NULL ORDER BY position`,
+      )
+      .all(sessionId),
+  ).map((row) => row["id"]);
+
 const sessionIn = (client: HostClient, folder: string) =>
   client.ProjectForFolder({ folder }).pipe(
     Effect.flatMap(({ id }) => client.StartSession({ projectId: id })),
     Effect.map(({ id }) => id),
   );
 
-/** Leaves a Turn running in a Session whose conversation the Turn before it began. */
+/**
+ * Leaves a Turn running in a Session whose conversation the Turn before it began, with every Harness
+ * Request saved that the Turn opens.
+ */
 export const leaveRunning = Effect.fnUntraced(function* (
   client: HostClient,
   dataFolder: string,
@@ -66,6 +80,11 @@ export const leaveRunning = Effect.fnUntraced(function* (
   if (text !== takenInSilence) {
     yield* untilSeen(client, isConfirmed(dataFolder, running));
   }
+  const asked = requestsAskedOn(text);
+  yield* untilSeen(client, () => {
+    const open = openRequestsIn(dataFolder, sessionId);
+    return asked.every((id) => open.includes(id));
+  });
   return sessionId;
 });
 
