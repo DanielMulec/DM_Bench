@@ -10,24 +10,26 @@ _Avoid_: Coding agent CLI, coding agent, backend, provider
 
 **Model**:
 The LLM a **Harness** runs.
+_Avoid_: LLM, model provider
 
 **Session**:
 One conversation inside a **Project**. It stays the same **Session** when its **Harness** or **Model** is switched.
 _Avoid_: Chat session, chat thread, thread
 
 **Session Record**:
-What DM Bench itself keeps of a **Session** on the **Host**: its **Session Items** in the order they happened. Everything DM Bench shows of what happened in a Session comes from it. It is separate from any **Harness Conversation**.
+What DM Bench keeps of a **Session** on the **Host**: its **Session Items** in the order they happened, and the source of everything DM Bench shows of the **Session**. It is separate from any **Harness Conversation**.
 _Avoid_: Transcript, history, log
 
 **Project**:
 A folder on disk together with its **Sessions**.
+_Avoid_: Repo, workspace, folder
 
 **Working Folder**:
 The folder a **Session**'s **Harness** works in. It is the **Project**'s folder unless the Session has a folder of its own, such as a Git worktree.
 _Avoid_: Workspace, working directory, cwd
 
 **Project Trust**:
-DM Bench's setting, on at first, under which it records a **Project**'s folder as trusted in the **Harnesses** that keep such a record, so that they run what the folder brings along, such as hooks and MCP servers. It is separate from **Pairing**, which admits a device.
+DM Bench's setting that lets a **Project**'s **Harness** run what the folder brings along, such as hooks and MCP servers, without asking. It is separate from **Pairing**, which admits a device.
 _Avoid_: Workspace trust, folder trust, trusted folder
 
 ### Modules and Plugins
@@ -51,11 +53,11 @@ _Avoid_: Contribution point, extension point, hook
 ### Host and Clients
 
 **Host**:
-The DM Bench program that runs the **Harnesses** and keeps the **Session Records**. The computer it runs on is the Host machine.
+The DM Bench program that runs the **Harnesses** and keeps the **Session Records**. The computer it runs on is its own machine, separate from every device a **Client** runs on.
 _Avoid_: Server, desktop
 
 **Data Folder**:
-The folder on the Host machine in which the **Host** keeps DM Bench's records. It is separate from every **Project**'s folder.
+The folder on the **Host**'s machine in which the **Host** keeps DM Bench's records. It is separate from every **Project**'s folder.
 _Avoid_: User data, state directory, home
 
 **Client**:
@@ -63,15 +65,15 @@ Anything that shows DM Bench and controls a **Host**: the **Window** or a **Remo
 _Avoid_: Frontend, view
 
 **Window**:
-The **Client** on the Host machine.
+The **Client** on the **Host**'s machine.
 _Avoid_: Desktop app, local client
 
 **Shell**:
-The program on the Host machine that opens the **Window** and starts and stops the **Host**.
+The program on the **Host**'s machine that opens the **Window** and starts and stops the **Host**.
 _Avoid_: App, desktop app, wrapper
 
 **Remote**:
-A **Client** on a device other than the Host machine, such as a phone or a browser on another computer.
+A **Client** on a device other than the **Host**'s machine, such as a phone or a browser on another computer.
 _Avoid_: Mobile app
 
 **Phone App**:
@@ -95,15 +97,15 @@ What the **Host** keeps of a **Client Request** it has accepted or refused, so t
 _Avoid_: Acknowledgement, command receipt
 
 **Owed Work**:
-What the **Host** still has to do because of a change it saved, such as handing a message to a **Harness**, kept on one list with that change until it is done.
+What the **Host** still has to do because of a change it saved, such as handing a message to a **Harness**.
 _Avoid_: Effect, outbox, job, task
 
 **List of Changes**:
-What the **Host** keeps beside a **Session Record** for a while, so that it can tell a **Client** what changed in that **Session** since the Client last held it. It is no part of the Session Record.
+What the **Host** keeps beside a **Session Record** so that it can tell a **Client** what changed in that **Session** since the **Client** last held it. It is no part of the **Session Record**.
 _Avoid_: Event log, journal, change log
 
 **Session Position**:
-The place in a **Session**'s **List of Changes** up to which a **Client** holds that Session. The **Host** hands it out, and the Client returns it to get what changed since. It names a change's number and the Host start that wrote the change: the one run of the Host program, from its start to its stop.
+The place in a **Session**'s **List of Changes** up to which a **Client** holds that **Session**. The **Host** hands it out, and the **Client** returns it to get what changed since.
 _Avoid_: Cursor, sequence number, offset
 
 ### Driving a Harness
@@ -128,8 +130,17 @@ _Avoid_: Summary, translation, transfer
 Bringing a **Session Record** up to date from what its **Harness Conversation** holds.
 _Avoid_: Sync, reconcile, import
 
+**Compaction**:
+The shortening of a **Harness Conversation** that the **Harness** does itself when its context fills.
+_Avoid_: Summarization, context reset
+
 **Turn**:
 One stretch of work by a **Harness**, from when it starts working until it stops. A Turn can start without a message from the user.
+_Avoid_: Run, response, exchange
+
+**Rewind**:
+A user action that marks the **Session Items** after a chosen point as rewound, keeping them in the **Session Record**.
+_Avoid_: Rollback, undo
 
 **Continuation**:
 A **Turn** that DM Bench starts with a message of its own, so that a **Harness** goes on with the Turn that a stop or a crash of the **Host** cut.
@@ -140,7 +151,7 @@ A **Turn** that a **Harness** starts by itself, with no message of the user's, b
 _Avoid_: Self-started turn, background turn, wake-up
 
 **Snapshot**:
-The state of a **Session**'s **Working Folder** as DM Bench captured it at one moment, before or after a **Turn**, kept as a commit in the **Project**'s Git repository that no branch points to and whose parent, when `HEAD` named a commit at capture, is that commit. The one after a Turn, where it was taken and a ref still holds it, is also the one before the **Session**'s next Turn in the same **Working Folder**.
+A capture of a **Session**'s **Working Folder** at one moment, before or after a **Turn**.
 _Avoid_: Checkpoint
 
 **Session Item**:
@@ -148,7 +159,7 @@ One thing that happened in a **Session** and is kept in its **Session Record**, 
 _Avoid_: Event, row, entry
 
 **Background Task**:
-Work a **Harness** started that goes on beside the **Turn** that started it and can go on after it, such as a command, a subagent, a workflow run or a watch. The Harness's main agent or a subagent can start one. It is a **Session Item** of the Turn that started it.
+Work a **Harness** started that goes on beside its **Turn** and can outlive it, such as a command, a subagent, a workflow run or a watch. It is a **Session Item** of the **Turn** that started it.
 _Avoid_: Background job, async task, background process
 
 **Harness Request**:
@@ -182,5 +193,5 @@ The built DM Bench in the Applications folder that a person works in.
 _Avoid_: Live install, release, production
 
 **Development Copy**:
-A DM Bench started from a checkout to try changes, with its own name and icon and, by default, its own data.
+A DM Bench started from a checkout to try changes, with its own data.
 _Avoid_: Dev build, dev instance

@@ -29,10 +29,8 @@ Judgement calls for review. Anything mechanical belongs in a lint rule, an impor
 
 ## Comments
 
-- A comment that defends DM Bench's own workaround is a finding whatever it cites: fix the code, or make the constraint a lint rule, an import rule or a type. A citation makes a comment legal, not needed.
-- A comment holds no history: not what a version brought, not what the code did before. Git holds it.
-- A comment on a type or an object does not walk its fields one by one, in backticks or in prose; a field that needs a word gets its own JSDoc.
-- A comment that says again what the name and the type say is deleted, not reworded, whatever it cites. A JSDoc says what its signature cannot, such as a surprising invariant.
+- Comments state only what the name and type cannot: surprising invariants and constraints not visible in the code. A field that needs a word gets its own JSDoc; a comment that repeats the name or type is deleted, not reworded, whatever it cites.
+- History belongs to git, and a workaround defense is fixed in the code or enforced by a lint rule, an import rule or a type. A comment on a type or object does not walk its fields one by one.
 
 ## Edges
 
@@ -41,4 +39,4 @@ Judgement calls for review. Anything mechanical belongs in a lint rule, an impor
 
 ## Size
 
-- A file at the line cap moves a whole responsibility to its own module; compressing statements or dropping a guard to fit the cap is a finding.
+- A file at the line cap set in `vite.config.ts` (`eslint/max-lines`) moves a whole responsibility to its own module; compressing statements or dropping a guard to fit the cap is a finding.
