@@ -1,9 +1,10 @@
-import { Effect } from "effect";
+import { Duration, Effect } from "effect";
 
 import { git, isObjectId, recordsOf, unreadable } from "./git.ts";
 
-// The limit of the spec (#115), which is T3 Code's.
+// The limits of the spec (#115), which are T3 Code's.
 export const movesOfHeadRead = 512;
+export const readingHeadsLogTakesAtMost = Duration.seconds(1);
 
 export interface LoggedMove {
   readonly commit: string;

@@ -11,7 +11,7 @@ import {
   unreadable,
 } from "./git.ts";
 import type { GitFailed, GitRun } from "./git.ts";
-import { movesLogged, movesOfHeadRead } from "./ref-moves.ts";
+import { movesLogged, movesOfHeadRead, readingHeadsLogTakesAtMost } from "./ref-moves.ts";
 import type { LoggedMove } from "./ref-moves.ts";
 
 export type LogOfHead = ReadonlyArray<LoggedMove>;
@@ -20,6 +20,7 @@ const movesInSecond = (log: LogOfHead, second: string) => log.filter(({ at }) =>
 
 export const readLogOfHead = (folder: string, head: string): Effect.Effect<LogOfHead> =>
   movesLogged(folder, [`--max-count=${movesOfHeadRead}`, "HEAD", "--"]).pipe(
+    Effect.timeout(readingHeadsLogTakesAtMost),
     Effect.map((log) => (log[0]?.commit === head ? log : [])),
     Effect.catch((error) =>
       Effect.as(Effect.logDebug("The log of HEAD was not read for a Snapshot.", error), []),
@@ -150,8 +151,26 @@ export const startOnTheBranchLandedOn = Effect.fnUntraced(
   ),
 );
 
-// A Snapshot after a change of branch has the Turn's start as its second parent (#124).
-export const startOfTurn = (folder: string, before: SnapshotTaken, after: SnapshotTaken) =>
-  Effect.map(commitNamed(folder, `${after.commit}^2`), (start) =>
-    Option.isSome(start) ? new SnapshotTaken({ commit: start.value }) : before,
+const secondParentOf = (folder: string, commit: string) => commitNamed(folder, `${commit}^2`);
+
+// A Snapshot after a change of branch has the Turn's start as its second parent, and that one has the
+// Snapshot before it was made from as its own (#124).
+export const startOfTurn = (
+  folder: string,
+  before: SnapshotTaken,
+  after: SnapshotTaken,
+): Effect.Effect<SnapshotTaken> =>
+  Effect.gen(function* () {
+    const start = yield* secondParentOf(folder, after.commit);
+    if (Option.isNone(start)) {
+      return before;
+    }
+    const madeFrom = yield* secondParentOf(folder, start.value);
+    return Option.contains(madeFrom, before.commit)
+      ? new SnapshotTaken({ commit: start.value })
+      : before;
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.as(Effect.logWarning("Where a Turn's list starts could not be told.", error), before),
+    ),
   );

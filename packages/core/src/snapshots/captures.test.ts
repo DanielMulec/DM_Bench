@@ -19,6 +19,35 @@ import { throwawayDataFolder } from "../test-support/warm-streams.ts";
 
 const noneBefore = new NoSnapshot({ reason: "failed" });
 
+describe("the Snapshot before a Turn", () => {
+  it.effect("is captured where reading the log of `HEAD` does not end in a second", () =>
+    Effect.gen(function* () {
+      const repository = yield* repositoryWithAGitThatHangs("--max-count=512 HEAD");
+      yield* withSearchPath(repository.searchPath);
+      const context = yield* Layer.build(Snapshots.layer(yield* throwawayDataFolder));
+      const turn = {
+        folder: repository.folder,
+        sessionId: SessionId.make(randomUUID()),
+        turnId: TurnId.make(randomUUID()),
+      };
+      yield* Effect.gen(function* () {
+        const snapshots = yield* Snapshots;
+        yield* repository.hangFromNowOn;
+        const capturing = yield* Effect.forkChild(
+          snapshots.captureFirst(turn, Effect.succeed(true)),
+        );
+        yield* untilTheGit(repository, repository.hangs);
+
+        yield* TestClock.adjust("1 second");
+        const outcome = Option.getOrUndefined(yield* Fiber.join(capturing));
+
+        assert.strictEqual(outcome?._tag, "SnapshotTaken");
+        assert.lengthOf(repository.refsWithCommits(), 1);
+      }).pipe(Effect.provideContext(context));
+    }),
+  );
+});
+
 describe("the Snapshot after a Turn", () => {
   it.live("is told once its ref stands, and no later capture replaces it", () =>
     Effect.gen(function* () {

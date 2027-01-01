@@ -75,12 +75,7 @@ const linesOfTurn = (turn: TurnOfFolder) =>
       return yield* unavailable;
     }
     const { after, before } = turn;
-    const start = yield* startOfTurn(there.folder, before, after).pipe(
-      Effect.tapError((failed) =>
-        Effect.logWarning("Where a Turn's list starts could not be told.", failed),
-      ),
-      Effect.mapError(() => unavailable),
-    );
+    const start = yield* startOfTurn(there.folder, before, after);
     const listed = yield* changesFrom(turn.folder, there.folder, start, after).pipe(
       Effect.tapError((failed) =>
         Effect.logWarning("The list of a Turn's changes could not be worked out again.", failed),

@@ -1,12 +1,9 @@
-import { Array as Arr, Duration, Effect } from "effect";
+import { Array as Arr, Effect } from "effect";
 
 import { commitsListed, gitReadingAtMost, recordsOf, textIn } from "./git.ts";
 import type { GitFailed } from "./git.ts";
-import { movesLogged, movesOfHeadRead } from "./ref-moves.ts";
+import { movesLogged, movesOfHeadRead, readingHeadsLogTakesAtMost } from "./ref-moves.ts";
 import type { LoggedMove } from "./ref-moves.ts";
-
-// The limit of the spec (#115), which is T3 Code's.
-const readingHeadsLogTakesAtMost = Duration.seconds(1);
 
 const commitsAskedForAtOnce = 256;
 

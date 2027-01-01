@@ -872,6 +872,59 @@ describe("a change of branch is not replayed, and what it left behind is listed"
   );
 });
 
+describe("the diff panel starts at the Snapshot before the Turn", () => {
+  it.effect("where Git fails to tell the start on the branch landed on", () =>
+    Effect.gen(function* () {
+      const folder = yield* repository(committed);
+      branchWith(folder, "other", { "other.txt": "other\n" }, gitYearsAgoIn);
+      commit(folder, { "left.txt": "left\n" });
+      const { client, sessionId, turn } = yield* turnIn(folder, () => {
+        goTo(folder, "other");
+        write(folder, { "n.txt": "new\n" });
+      });
+
+      const panel = yield* withGit(
+        `case "$*" in *"^2^{commit}"*) exit 128;; esac\nexec "$realGit" "$@"`,
+        () => client.ChangesOfTurn({ sessionId, turnId: turn!.id }),
+      );
+
+      assert.deepStrictEqual(pathsOf(turn), ["n.txt"]);
+      assert.deepStrictEqual(pathsIn(panel), {
+        listed: ["left.txt", "n.txt"],
+        withLines: ["left.txt", "n.txt"],
+      });
+    }),
+  );
+
+  for (const { parents, what } of [
+    { what: "no second parent", parents: ["HEAD"] },
+    { what: "another commit as its second parent", parents: ["HEAD~1", "HEAD"] },
+  ]) {
+    it.effect(`where the second parent of the Snapshot after has ${what}`, () =>
+      Effect.gen(function* () {
+        const folder = yield* repository(committed);
+        commit(folder, { "mine.txt": "mine\n" });
+        const { client, sessionId, turn } = yield* turnIn(folder, () =>
+          write(folder, { "n.txt": "new\n" }),
+        );
+        const after = commitOf(turn?.snapshots?.after ?? undefined);
+        const asParents = parents.flatMap((parent) => ["-p", parent]);
+        const args = ["commit-tree", ...asParents, "-m", "Another", "HEAD~1^{tree}"];
+        const another = gitIn(folder, ...args).trim();
+        gitIn(folder, "replace", "--graft", after, "HEAD", another);
+
+        const panel = yield* client.ChangesOfTurn({ sessionId, turnId: turn!.id });
+
+        assert.strictEqual(
+          parentsOf(folder, turn?.snapshots?.after ?? undefined).split(" ")[1],
+          another,
+        );
+        assert.deepStrictEqual(pathsIn(panel), { listed: ["n.txt"], withLines: ["n.txt"] });
+      }),
+    );
+  }
+});
+
 describe("a reset during a Turn", () => {
   it.effect("backwards has what it removed in the Turn's list", () =>
     Effect.gen(function* () {
